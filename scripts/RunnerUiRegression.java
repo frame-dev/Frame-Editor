@@ -17,7 +17,10 @@ public class RunnerUiRegression {
    if(component instanceof Container c)for(Component child:c.getComponents())result.addAll(find(child,type));
    return result;
  }
- public static void main(String[] args)throws Exception{
+ public static void main(String[] args){
+   try{run(args);System.exit(0);}catch(Throwable failure){failure.printStackTrace();System.exit(1);}
+ }
+ private static void run(String[] args)throws Exception{
    if(args.length!=1)throw new IllegalArgumentException("Pass the packaged extension directory");
    if(java.awt.GraphicsEnvironment.isHeadless())throw new IllegalStateException("Graphical desktop required");
    Yaml.install();
@@ -37,6 +40,7 @@ public class RunnerUiRegression {
    Path readme=Files.writeString(root.resolve("README.md"),"# Runner fixture");
    var ref=new java.util.concurrent.atomic.AtomicReference<Editor>();
    var failure=new java.util.concurrent.atomic.AtomicReference<Throwable>();
+   try{
    SwingUtilities.invokeAndWait(()->{
     try{
      Editor e=new Editor(new String[]{root.toString()});ref.set(e);
@@ -66,7 +70,6 @@ public class RunnerUiRegression {
      e.actions.get("run").actionPerformed(null);
     }catch(Exception ex){throw new RuntimeException(ex);}
    });
-   try{
      for(int i=0;i<300&&!Files.isRegularFile(root.resolve("marker.txt"));i++)Thread.sleep(100);
      check(Files.isRegularFile(root.resolve("marker.txt")),"Project runner did not execute C# source");
      check(Files.readString(root.resolve("marker.txt")).equals("verified"),"Wrong C# project output");
@@ -107,7 +110,6 @@ public class RunnerUiRegression {
      });
      Thread.sleep(500);
      check(!Files.exists(root.resolve("marker.txt")),"Disabled runner unexpectedly ran");
-   }finally{SwingUtilities.invokeAndWait(()->ref.get().dispose());}
-   System.exit(0);
+   }finally{if(ref.get()!=null)SwingUtilities.invokeAndWait(()->ref.get().dispose());}
  }
 }
