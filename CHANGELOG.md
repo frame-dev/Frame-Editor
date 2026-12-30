@@ -12,6 +12,7 @@
 - Searchable Settings, editable menu/toolbar/activity-bar order and keyboard shortcuts, advanced configuration editing with validation before saving.
 
 ### Stability, performance and usability
+- Prevent duplicate caret notifications from cancelling valid completion requests; retain recovered results without stealing compositor focus.
 - Complete missing safe Java public-type filename moves when the language server returns only text edits; preserve collision and workspace-boundary checks.
 - Recover normal window geometry on WSLg when restoring a saved maximized window; never override ordinary user moves or resizes.
 - Responsive side/bottom tool layouts: stack Tests, Git and Notifications in narrow docks; compact Debugger tabs and adaptive tool controls.

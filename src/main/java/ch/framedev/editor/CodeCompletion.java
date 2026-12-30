@@ -32,7 +32,16 @@ public final class CodeCompletion extends AutoCompletion {
         public void removeUpdate(javax.swing.event.DocumentEvent event) { invalidateRequest(); }
         public void changedUpdate(javax.swing.event.DocumentEvent event) {}
     };
-    private final javax.swing.event.CaretListener caretGuard = event -> invalidateRequest();
+    // Swing/RSyntax can deliver a second caret notification during layout or
+    // highlighting after the editor position has already been committed. Only
+    // a real dot/mark change invalidates a request; text edits still cancel.
+    private int caretDot = -1, caretMark = -1;
+    private final javax.swing.event.CaretListener caretGuard = event -> {
+        if (caretDot == event.getDot() && caretMark == event.getMark()) return;
+        caretDot = event.getDot();
+        caretMark = event.getMark();
+        invalidateRequest();
+    };
     private final java.awt.event.FocusAdapter focusGuard = new java.awt.event.FocusAdapter() {
         @Override public void focusLost(java.awt.event.FocusEvent event) { invalidateRequest(); }
     };
@@ -91,6 +100,8 @@ public final class CodeCompletion extends AutoCompletion {
         super.install(component);
         component.addKeyListener(inputGuard);
         component.getDocument().addDocumentListener(inputChanges);
+        caretDot = component.getCaret().getDot();
+        caretMark = component.getCaret().getMark();
         component.addCaretListener(caretGuard);
         component.addFocusListener(focusGuard);
         if (component instanceof RSyntaxTextArea area) {
@@ -176,7 +187,7 @@ public final class CodeCompletion extends AutoCompletion {
         var provider = (Provider) getCompletionProvider();
         if (!isPopupVisible()) {
             provider.serverItems = List.of();
-            displaySuggestions(area);
+            if (area.isFocusOwner()) displaySuggestions(area);
         }
         if (server == null || !server.available() || area.getDocument().getLength() > 1_000_000) {
             if (server != null && !server.available()) status.accept("Language server unavailable; see Code > Language server manager");
@@ -194,7 +205,7 @@ public final class CodeCompletion extends AutoCompletion {
                 snapshot,
                 position,
                 items -> {
-                    if (ticket != requestGeneration || requestedServer != server || requestedServer.connectionGeneration() < 0 || !area.isFocusOwner()
+                    if (ticket != requestGeneration || requestedServer != server || requestedServer.connectionGeneration() < 0
                             || caret != area.getCaretPosition()
                             || !snapshot.equals(area.getText())) return;
                     if (items.isEmpty()) { status.accept("Language server: no matching suggestions"); return; }
@@ -205,6 +216,11 @@ public final class CodeCompletion extends AutoCompletion {
                     status.accept("Language server: " + items.size() + " suggestions");
                     provider.serverStart = caret - provider.getAlreadyEnteredText(area).length();
                     provider.serverPosition = position;
+                    // Cache a valid explicit response even if the OS window is
+                    // inactive (e.g. menu invocation, WSLg activation changes).
+                    // Actual focus loss still cancels via focusGuard; never open
+                    // an overlay in an editor that doesn't own keyboard focus.
+                    if (!area.isFocusOwner()) return;
                     setHideOnNoText(false);
                     try {
                         displaySuggestions(area);

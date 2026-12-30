@@ -114,7 +114,7 @@ final class InlineCompletionPopup {
     boolean visible() { return layer != null && overlay.getParent() == layer; }
 
     void show(List<Completion> results) {
-        if (results.isEmpty() || !area.isShowing()
+        if (results.isEmpty() || !area.isShowing() || !area.isFocusOwner()
                 || area.getRootPane() == null) { hide(); return; }
         try {
             var rect = area.modelToView2D(area.getCaretPosition());

@@ -75,12 +75,40 @@ class LspRecoveryGuiTest {
             });
             long typed=TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start);
             await(()->tab.server.connectionGeneration()>=2,"language server did not recover");
-            onEdt(()->{editor.actions.get("complete").actionPerformed(null);return null;});
-            await(()->tab.completion.getCompletionProvider().getCompletions(tab.area).stream()
-                    .anyMatch(s->s.getInputText().equals("launch2")),"completion did not return after reconnect");
+            // WSLg may give focus back to the host compositor during reconnect.
+            // Programmatic explicit completion must still cache a valid response;
+            // the overlay must never show in an inactive editor.
+            onEdt(()->{
+                editor.actions.get("complete").actionPerformed(null);
+                // WSLg can issue another caret change notification after a layout
+                // even though the document, dot and mark are unchanged. The
+                // explicit request must survive this notification.
+                int dot=tab.area.getCaret().getDot(), mark=tab.area.getCaret().getMark();
+                var repeated=new javax.swing.event.CaretEvent(tab.area) {
+                    @Override public int getDot(){return dot;}
+                    @Override public int getMark(){return mark;}
+                };
+                for(var listener:tab.area.getCaretListeners())listener.caretUpdate(repeated);
+                return null;
+            });
+            try {
+                await(()->tab.completion.getCompletionProvider().getCompletions(tab.area).stream()
+                        .anyMatch(s->s.getInputText().equals("launch2")),"completion did not return after reconnect");
+            } catch(AssertionError failure) {
+                throw new AssertionError(onEdt(()->"Generation="+tab.server.connectionGeneration()
+                        +" documentVersion="+tab.server.documentVersion()+" focus="+tab.area.isFocusOwner()
+                        +" caret="+tab.area.getCaretPosition()+" progress="+tab.server.progress()
+                        +" status="+editor.status.getText()+" choices="
+                        +tab.completion.getCompletionProvider().getCompletions(tab.area).stream().map(c->c.getInputText()).toList()
+                        +" fixture launches="+Files.readAllLines(log).size()),failure);
+            }
+            onEdt(()->{
+                if(!tab.area.isFocusOwner())assertFalse(tab.completion.isPopupVisible(),"inactive editor must not show completion");
+                return null;
+            });
             assertFalse(onEdt(()->tab.completion.getCompletionProvider().getCompletions(tab.area).stream()
                     .anyMatch(s->s.getInputText().equals("launch1"))),"stale prior transport suggestion");
-            System.out.println("EDITOR CRASH NOTIFICATION, TYPING AND RECOVERED COMPLETION VERIFIED; editor edit "+typed+" ms");
+            System.out.println("EDITOR CRASH NOTIFICATION, TYPING AND RECOVERED COMPLETION VERIFIED; editor edit "+typed+" ms; owns focus="+onEdt(()->tab.area.isFocusOwner()));
         } finally {
             onEdt(()->{editor.dispose();return null;});
             LanguageServers.awaitShutdowns();
