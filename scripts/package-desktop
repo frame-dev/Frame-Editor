@@ -10,15 +10,16 @@ case "$os" in
 esac
 if [[ -n ${JAVA_HOME:-} ]]; then export PATH="$JAVA_HOME/bin:$PATH"; fi
 if [[ ${SKIP_BUILD:-0} != 1 ]]; then mvn clean package; fi
-out="$PWD/target/desktop"
+build="${FRAME_BUILD_DIR:-$PWD/target}"
+out="$build/desktop"
 mkdir -p "$out"
-stage=$(mktemp -d "$PWD/target/pack.XXXXXXXX")
+stage=$(mktemp -d "$build/pack.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/input"
-cp target/FrameEditor.jar "$stage/input"
-javac -cp target/FrameEditor.jar -d "$stage" scripts/FrameIcon.java
+cp "$build/FrameEditor.jar" "$stage/input"
+javac -cp "$build/FrameEditor.jar" -d "$stage" scripts/FrameIcon.java
 icon() {
-    java -Djava.awt.headless=true -cp "$stage:target/FrameEditor.jar" ch.framedev.ui.FrameIcon "$1" "$2"
+    java -Djava.awt.headless=true -cp "$stage:$build/FrameEditor.jar" ch.framedev.ui.FrameIcon "$1" "$2"
 }
 if [[ "$os" == Darwin ]]; then
     icons="$stage/Frame.iconset"

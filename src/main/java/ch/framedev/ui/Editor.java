@@ -788,6 +788,14 @@ public class Editor extends JFrame {
 
     // Open documents use real paths. Moving a link itself leaves its target unchanged.
     void relocateTabs(Path source, Path destination) {
+        // Resolve parent aliases even after a file or folder was deleted or moved.
+        // macOS /var vs /private/var and Windows short 8.3 directory names are the same paths.
+        try { source = ExplorerFiles.physical(source.toAbsolutePath().normalize()); }
+        catch(IOException ex){ source=source.toAbsolutePath().normalize(); }
+        if(destination!=null) {
+            try { destination=ExplorerFiles.physical(destination.toAbsolutePath().normalize()); }
+            catch(IOException ex){destination=destination.toAbsolutePath().normalize();}
+        }
         for (var d : new ArrayList<>(documents.values())) {
             if (d.path == null || !d.path.startsWith(source)) continue;
             if (destination == null && !d.dirty) {

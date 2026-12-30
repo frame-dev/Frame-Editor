@@ -210,6 +210,8 @@ Alternatively, to also install the Maven artifact into your local Maven reposito
 mvn clean install -Pdesktop
 ```
 
+On Windows, native packaging runs directly from Java using JDK `jpackage` and ZIP support; it does not invoke PowerShell scripts or require changing the execution policy.
+
 **Do not stop at `mvn clean package -Pdesktop`:** `package` finishes before the native `verify` step runs.
 
 | Build host | Output under `target/desktop/` | How to launch |
@@ -233,7 +235,22 @@ Each extension module produces a separate JAR in its own `target/` directory. Th
 
 ### 4. Build all operating systems on GitHub Actions
 
-The manual **Desktop packages** workflow builds downloadable artifacts on native Windows, macOS and Linux runners. Open the repository's Actions tab, select the workflow and run it when you need packages for multiple operating systems. No public release is published automatically.
+The manual **Desktop packages** workflow builds on native Windows, macOS and Linux runners in parallel. It defaults to a private GitHub **pre-release** rather than Actions artifacts, so successful packages can be downloaded from the repository's Releases page even if Actions artifact storage is exhausted. A draft is used during the build and published only when every platform job succeeds. The workflow verifies that the repository is private before publishing.
+
+From any operating system with an authenticated GitHub CLI:
+
+```sh
+gh workflow run desktop.yml --repo frame-dev/Frame-Editor -f distribution=release
+gh run list --repo frame-dev/Frame-Editor --workflow desktop.yml
+```
+
+After the workflow completes, open **Releases** in the private repository, or replace RUN_ID with the successful workflow run's ID:
+
+```sh
+gh release download desktop-RUN_ID --repo frame-dev/Frame-Editor --dir target/desktop
+```
+
+The release contains the native archives and all individual language extension JARs plus their combined ZIP. To use Actions artifacts instead, choose **artifact** in the workflow form (or `-f distribution=artifact`); artifact storage limits apply. The workflow uses separate native runners, not cross-compilation on the Windows host. Actions minutes and storage are subject to the GitHub plan and usage limits.
 
 ## Run configuration manager
 

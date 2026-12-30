@@ -1,9 +1,46 @@
 name: Desktop packages
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      distribution:
+        description: Download destination
+        type: choice
+        options:
+          - release
+          - artifact
+        default: release
+        required: true
+
 permissions:
   contents: read
+
 jobs:
+  prepare-release:
+    if: inputs.distribution == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Prepare a private draft pre-release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: desktop-${{ github.run_id }}
+        run: |
+          # Never publish a release from this workflow in a public repository.
+          test "$(gh api "repos/$GH_REPO" --jq .private)" = true
+          if ! gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GH_REPO" --target "$GITHUB_SHA" \
+              --draft --prerelease --title "Frame Editor desktop build ${GITHUB_RUN_NUMBER}" \
+              --notes "Native Windows, macOS and Linux packages. This build is published only after all platform jobs succeed."
+          fi
+
   package:
+    needs: prepare-release
+    if: always() && (needs.prepare-release.result == 'success' || needs.prepare-release.result == 'skipped')
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -24,13 +61,58 @@ jobs:
       - if: runner.os != 'Linux'
         run: mvn -B -Pdesktop install
       - run: mvn -B -f extensions/pom.xml package
+
+      - name: Upload native packages to private draft release
+        if: inputs.distribution == 'release'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: desktop-${{ github.run_id }}
+        run: |
+          test "$(gh api "repos/$GH_REPO" --jq .private)" = true
+          gh release upload "$TAG" target/desktop/* --repo "$GH_REPO" --clobber
+      - name: Upload individual extension JARs and combined ZIP
+        if: inputs.distribution == 'release' && runner.os == 'Linux'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: desktop-${{ github.run_id }}
+        run: |
+          zip -j target/FrameEditor-Language-Extensions.zip extensions/*/target/*.jar
+          gh release upload "$TAG" target/FrameEditor-Language-Extensions.zip extensions/*/target/*.jar \
+            --repo "$GH_REPO" --clobber
+
       - uses: actions/upload-artifact@v4
+        if: inputs.distribution == 'artifact'
         with:
           name: FrameEditor-${{ matrix.os }}
           path: target/desktop/*
           if-no-files-found: error
+          retention-days: 1
       - uses: actions/upload-artifact@v4
+        if: inputs.distribution == 'artifact' && runner.os == 'Linux'
         with:
-          name: FrameEditor-language-extensions-${{ matrix.os }}
+          name: FrameEditor-language-extensions
           path: extensions/**/target/*.jar
           if-no-files-found: error
+          retention-days: 1
+
+  publish-release:
+    needs: [prepare-release, package]
+    if: inputs.distribution == 'release' && success()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish successfully built private pre-release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: desktop-${{ github.run_id }}
+        run: |
+          test "$(gh api "repos/$GH_REPO" --jq .private)" = true
+          gh release edit "$TAG" --repo "$GH_REPO" --draft=false --prerelease
+          gh release view "$TAG" --repo "$GH_REPO" --json url,isDraft,assets

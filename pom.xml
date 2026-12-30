@@ -205,7 +205,7 @@
             <groupId>org.codehaus.mojo</groupId><artifactId>exec-maven-plugin</artifactId><version>3.6.3</version>
             <executions><execution><id>package-native-desktop</id><phase>verify</phase><goals><goal>exec</goal></goals>
             <configuration><executable>java</executable>
-                <arguments><argument>${project.basedir}/scripts/PackageDesktop.java</argument></arguments>
+                <arguments><argument>${project.basedir}/scripts/PackageDesktop.java</argument><argument>${project.build.directory}</argument></arguments>
                 <workingDirectory>${project.basedir}</workingDirectory></configuration>
             </execution></executions>
         </plugin></plugins></build></profile>

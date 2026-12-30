@@ -806,7 +806,7 @@ class EditorTest {
                         editor.open(second);
                         editor.views.split(JSplitPane.HORIZONTAL_SPLIT, true);
                         assertEquals(1, editor.views.other.getTabCount());
-                        assertEquals(second, editor.current().path);
+                        assertEquals(second.toRealPath(), editor.current().path);
                         editor.current().area.append(" draft");
                         var state = editor.sessions.capture(false);
                         editor.views.merge();

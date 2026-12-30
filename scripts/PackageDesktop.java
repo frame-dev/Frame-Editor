@@ -1,15 +1,105 @@
+import java.io.IOException;
+import java.io.BufferedOutputStream;
 import java.nio.file.*;
 import java.util.*;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+
 class PackageDesktop {
     public static void main(String[] args) throws Exception {
-        Path root=Path.of("").toAbsolutePath();
-        String os=System.getProperty("os.name");
-        List<String> cmd=os.startsWith("Windows")
-                ? List.of("powershell.exe","-NoProfile","-File",root.resolve("scripts/package-desktop.ps1").toString())
-                : List.of("bash",root.resolve("scripts/package-desktop").toString());
-        var process=new ProcessBuilder(cmd).directory(root.toFile()).inheritIO();
-        process.environment().put("SKIP_BUILD","1");
-        process.environment().put("JAVA_HOME",System.getProperty("java.home"));
-        System.exit(process.start().waitFor());
+        Path root = Path.of("").toAbsolutePath().normalize();
+        Path build = args.length == 0 ? root.resolve("target") : root.resolve(args[0]).toAbsolutePath().normalize();
+        if (System.getProperty("os.name").startsWith("Windows")) {
+            packageWindows(root, build);
+        } else {
+            var process = new ProcessBuilder("bash", root.resolve("scripts/package-desktop").toString())
+                    .directory(root.toFile()).inheritIO();
+            process.environment().put("SKIP_BUILD", "1");
+            process.environment().put("FRAME_BUILD_DIR", build.toString());
+            process.environment().put("JAVA_HOME", System.getProperty("java.home"));
+            int exit = process.start().waitFor();
+            if (exit != 0) throw new IOException("Native desktop packaging failed: " + exit);
+        }
+    }
+
+    private static void packageWindows(Path root, Path build) throws Exception {
+        Path jar = build.resolve("FrameEditor.jar");
+        if (!Files.isRegularFile(jar)) throw new IOException("Build "+jar+" first.");
+        Path jpackage = Path.of(System.getProperty("java.home"), "bin", "jpackage.exe");
+        if (!Files.isRegularFile(jpackage)) {
+            String configured = System.getenv("JAVA_HOME");
+            if (configured != null && !configured.isBlank())
+                jpackage = Path.of(configured, "bin", "jpackage.exe");
+        }
+        if (!Files.isRegularFile(jpackage))
+            throw new IOException("Use a full JDK 25 or newer containing jpackage and jlink.");
+
+        Path out = build.resolve("desktop");
+        Files.createDirectories(out);
+        Path temp = Path.of(System.getProperty("java.io.tmpdir")).toRealPath();
+        Path stage = Files.createTempDirectory(temp, "frame-desktop-").toRealPath();
+        if (!stage.getParent().equals(temp) || !stage.getFileName().toString().startsWith("frame-desktop-"))
+            throw new IOException("Unexpected temporary packaging path: " + stage);
+        String architecture = System.getProperty("os.arch").toLowerCase(Locale.ROOT);
+        String arch = architecture.equals("aarch64") || architecture.equals("arm64") ? "arm64" : "x64";
+        Path destination = out.resolve("FrameEditor-Windows-" + arch + ".zip");
+        Path localZip = stage.resolve("FrameEditor.zip");
+        Path pending = null;
+        try {
+            Path input = Files.createDirectory(stage.resolve("input"));
+            Path images = Files.createDirectory(stage.resolve("image"));
+            Files.copy(jar, input.resolve("FrameEditor.jar"));
+            var command = new ArrayList<>(List.of(jpackage.toString(), "--type", "app-image", "--name", "FrameEditor",
+                    "--vendor", "FrameDev", "--app-version", "1.0.0", "--input", input.toString(),
+                    "--main-jar", "FrameEditor.jar", "--main-class", "ch.framedev.Main", "--dest", images.toString(),
+                    "--java-options", "--enable-native-access=ALL-UNNAMED"));
+            String configuredRuntime = System.getenv("FRAME_PACKAGE_RUNTIME");
+            if (configuredRuntime != null && !configuredRuntime.isBlank()) {
+                Path runtime = Path.of(configuredRuntime).toRealPath();
+                if (!Files.isRegularFile(runtime.resolve("bin/java.exe"))
+                        || !Files.isRegularFile(runtime.resolve("bin/javac.exe")))
+                    throw new IOException("FRAME_PACKAGE_RUNTIME must include java.exe and javac.exe.");
+                command.addAll(List.of("--runtime-image", runtime.toString()));
+            } else {
+                command.addAll(List.of("--add-modules",
+                        "java.se,jdk.unsupported,jdk.jdi,jdk.compiler,jdk.zipfs,jdk.crypto.ec,jdk.charsets,jdk.localedata,jdk.jartool,jdk.management",
+                        "--jlink-options", "--strip-debug --no-man-pages --no-header-files"));
+            }
+            int exit = new ProcessBuilder(command).directory(root.toFile()).inheritIO().start().waitFor();
+            if (exit != 0) throw new IOException("jpackage failed with exit code " + exit);
+            Path image = images.resolve("FrameEditor");
+            if (!Files.isRegularFile(image.resolve("FrameEditor.exe"))
+                    || !Files.isRegularFile(image.resolve("runtime/bin/java.exe"))
+                    || !Files.isRegularFile(image.resolve("runtime/bin/javac.exe")))
+                throw new IOException("Incomplete native application image: executable, Java or javac missing.");
+            Files.copy(root.resolve("THIRD-PARTY-NOTICES.txt"), image.resolve("THIRD-PARTY-NOTICES.txt"));
+            try (var zip = new ZipOutputStream(new BufferedOutputStream(Files.newOutputStream(localZip), 1024 * 1024));
+                 var files = Files.walk(image)) {
+                for (Path path : files.sorted().toList()) {
+                    if (Files.isSymbolicLink(path))
+                        throw new IOException("Unexpected symbolic link in Windows application image: " + path);
+                    String entry = images.relativize(path).toString().replace(java.io.File.separatorChar, '/');
+                    boolean directory = Files.isDirectory(path);
+                    ZipEntry item = new ZipEntry(entry + (directory ? "/" : ""));
+                    item.setLastModifiedTime(Files.getLastModifiedTime(path));
+                    zip.putNextEntry(item);
+                    if (!directory) Files.copy(path, zip);
+                    zip.closeEntry();
+                }
+            }
+            // Compress locally, then copy the complete ZIP to the target drive. Avoid many tiny SMB writes.
+            System.out.println("Copying Windows archive to " + out);
+            pending = Files.createTempFile(out, "FrameEditor-Windows-", ".partial");
+            Files.copy(localZip, pending, StandardCopyOption.REPLACE_EXISTING);
+            if (Files.size(localZip) != Files.size(pending)) throw new IOException("Incomplete ZIP copy.");
+            Files.move(pending, destination, StandardCopyOption.REPLACE_EXISTING);
+            System.out.println("Portable Windows bundle: " + destination);
+        } finally {
+            if (pending != null) Files.deleteIfExists(pending);
+            // stage is a newly created, verified directory under java.io.tmpdir.
+            try (var files = Files.walk(stage)) {
+                for (Path path : files.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
+            }
+        }
     }
 }
