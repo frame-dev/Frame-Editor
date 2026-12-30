@@ -118,9 +118,9 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y xvfb xauth zip g++ gdb cmake
           fi
-          xvfb-run -a -s '-screen 0 1440x1000x24' mvn -B -Pdesktop "-Dframe.build.number=${{ github.run_number }}" -Dframe.live.extension.activation=true -Dframe.live.managed.tools=true -Dframe.live.catalog=true install
+          xvfb-run -a -s '-screen 0 1440x1000x24' mvn -B -Pdesktop "-Dframe.build.number=${{ github.run_number }}" -Dframe.live.extension.activation=true -Dframe.live.managed.tools=true -Dframe.live.catalog=true -Dframe.live.xml=true install
       - if: runner.os != 'Linux'
-        run: mvn -B -Pdesktop "-Dframe.build.number=${{ github.run_number }}" "-Dframe.live.extension.activation=true" "-Dframe.live.managed.tools=true" install
+        run: mvn -B -Pdesktop "-Dframe.build.number=${{ github.run_number }}" "-Dframe.live.extension.activation=true" "-Dframe.live.managed.tools=true" "-Dframe.live.xml=true" install
       - name: Verify force-refresh against isolated dependency caches
         if: runner.os == 'Linux'
         run: python -B scripts/test_dependency_repair.py

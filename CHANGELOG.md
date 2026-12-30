@@ -8,6 +8,11 @@
 - Provide bounded extension-owned text consoles with progress, input, explicit process launch and Stop; release owned resources on disable/profile switching.
 - Expose immutable workspace events including project/active tab changes and specific file open/save/close events, revision-checked document access, and typed string, boolean, integer and choice settings with validated persistent forms.
 
+### Language tooling and indentation
+- Fix JSON and YAML managed Node startup on Debian and schema completion matching for quoted values. Verify real separate LSPs, schema diagnostics and Ctrl+Space actions.
+- Add built-in, checksum-verified Eclipse LemMinX XML language server, including Maven POM schema completion and validation, with no global install required.
+- Show a clickable indentation selector in the editor status bar for one to four spaces; XML/YAML default to two, with persisted language preferences, matching tab updates and formatting.
+
 ### Project runners, formatting and samples
 - Extend ProjectRunner with advisory project detection markers, user-selectable configuration templates, managed tool provisioning during launch, bounded lifecycle/output callbacks and source diagnostics. Keep the existing 1.0.2 functional runner contract compatible.
 - Update official language runner descriptors, action contributions and formatter integrations. Preserve XML mixed content and JSON/YAML scalar semantics during formatting.

@@ -40,7 +40,7 @@ class XmlLanguageServerSmokeTest {
       var managerCommand=ManagedLanguageServers.command("xml",List.of("lemminx"));
       assertTrue(managerCommand.stream().anyMatch(s->s.endsWith("lemminx-0.31.2.jar")));
       assertTrue(editor.languageExtensionEnabled("xml"));assertTrue(editor.config.servers.containsKey("xml"));
-      var server=doc.server;
+      var server=doc.server; assertEquals("lemminx",server.serverName());
       boolean found=false;
       while(System.nanoTime()<deadline&&!found){
           try{

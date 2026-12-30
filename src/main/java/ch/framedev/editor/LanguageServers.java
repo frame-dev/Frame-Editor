@@ -25,6 +25,18 @@ import javax.swing.SwingUtilities;
 /** Shares one stdio server per workspace and command. All protocol calls run off the EDT. */
 public final class LanguageServers implements AutoCloseable {
     private record Key(Path root, List<String> command, String language) {}
+    private static String displayServerName(List<String> command) {
+        String executable=command.getFirst();
+        try {
+            String name=Path.of(executable).getFileName().toString();
+            int jar=command.indexOf("-jar");
+            if((name.equalsIgnoreCase("java")||name.equalsIgnoreCase("java.exe"))&&jar>=0&&jar+1<command.size()){
+                String file=Path.of(command.get(jar+1)).getFileName().toString();
+                if(file.startsWith("lemminx-")&&file.endsWith(".jar"))return "lemminx";
+            }
+            return name;
+        }catch(RuntimeException invalid){return executable;}
+    }
 
     public record Failure(String server, Path workspace, String detail, boolean retrying, int attempt) {}
     private volatile Consumer<Failure> failureListener = ignored -> {};
@@ -258,9 +270,7 @@ public final class LanguageServers implements AutoCloseable {
         public boolean available() { return !closed && !session.stopped; }
         public String progress() { return session.progressState; }
         public String serverName() {
-            String command = session.key.command().getFirst();
-            try { return Path.of(command).getFileName().toString(); }
-            catch (RuntimeException invalid) { return command; }
+            return displayServerName(session.key.command());
         }
         public void listenProgress(Consumer<String> listener) { progressListener = listener; listener.accept(progress()); }
 
@@ -878,9 +888,7 @@ public final class LanguageServers implements AutoCloseable {
         }
 
         private void report(String message, boolean retry, int attempt) {
-            String serverName = key.command().getFirst();
-            try { serverName = Path.of(serverName).getFileName().toString(); }
-            catch (InvalidPathException ignored) { /* retain the original configured command */ }
+            String serverName = displayServerName(key.command());
             var event = new Failure(serverName,key.root(),message,retry,attempt);
             SwingUtilities.invokeLater(() -> {
                 if (!explicitlyClosed && !attached.isEmpty()) failureListener.accept(event);
