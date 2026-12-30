@@ -425,9 +425,13 @@ class EditorTest {
     }
 
     private static void await(Callable<Boolean> condition) throws Exception {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        await(condition,20,"Timed out waiting for editor condition");
+    }
+
+    private static void await(Callable<Boolean> condition,long seconds,String failure) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
         while (!onEdt(condition)) {
-            if (System.nanoTime() >= deadline) fail("Timed out waiting for terminal");
+            if (System.nanoTime() >= deadline) fail(failure);
             Thread.sleep(35);
         }
     }
@@ -1276,7 +1280,7 @@ class EditorTest {
                     }
                 }
                 return false;
-            });
+            },75,"Timed out waiting for actual JDT Quick Fix choices");
             await(() -> tab.area.getText().contains(result));
             System.out.println("DIAGNOSTIC HOVER QUICK FIX VERIFIED: " + wanted);
         } finally {

@@ -240,6 +240,12 @@ public final class LanguageServers implements AutoCloseable {
                 String text,
                 BiFunction<TextDocumentService, TextDocumentIdentifier, CompletableFuture<T>>
                         request) {
+            return query(text,request,15);
+        }
+
+        public <T> CompletableFuture<T> query(String text,
+                BiFunction<TextDocumentService,TextDocumentIdentifier,CompletableFuture<T>> request,
+                long timeoutSeconds) {
             var result = new CompletableFuture<T>();
             if (closed || session.stopped)
                 return CompletableFuture.failedFuture(
@@ -278,7 +284,7 @@ public final class LanguageServers implements AutoCloseable {
                                                 text.length() - text.lastIndexOf('\n') - 1);
                             }
                             request.apply(service, new TextDocumentIdentifier(uri))
-                                    .orTimeout(15, TimeUnit.SECONDS)
+                                    .orTimeout(timeoutSeconds, TimeUnit.SECONDS)
                                     .whenComplete(
                                             (value, error) -> {
                                                 if (error != null)
@@ -289,7 +295,7 @@ public final class LanguageServers implements AutoCloseable {
                             result.completeExceptionally(ex);
                         }
                     });
-            return result.orTimeout(48, TimeUnit.SECONDS);
+            return result.orTimeout(Math.max(48,timeoutSeconds+35), TimeUnit.SECONDS);
         }
 
         public void sync(String text) {

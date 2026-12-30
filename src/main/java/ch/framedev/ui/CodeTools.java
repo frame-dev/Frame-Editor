@@ -347,7 +347,7 @@ final class CodeTools {
         var server = d.server;
         int rev = d.revision;
         e.status.setText("Waiting for " + d.language + " server…");
-        server.query(d.area.getText(), op)
+        server.query(d.area.getText(), op, 45)
                 .whenCompleteAsync(
                         (value, error) -> {
                             if (d.server != server || !feedback.containsKey(d)) return;
