@@ -35,6 +35,7 @@ final class ExtensionHost implements AutoCloseable {
     private final Map<String,List<RunnerEntry>> runners = new LinkedHashMap<>();
     List<RunnerEntry> allRunners(){return runners.values().stream().flatMap(List::stream).toList();}
     List<RunnerEntry> runners(String language){return runners.values().stream().flatMap(List::stream).filter(r->r.language().equalsIgnoreCase(language)).toList();}
+    private final Map<String,List<ExtensionSettings.Owner>> settingOwners = new LinkedHashMap<>();
     private final Map<String,List<FormatterEntry>> formatters = new LinkedHashMap<>();
     List<FormatterEntry> formatters(String language) { return formatters.values().stream().flatMap(List::stream).filter(f -> f.language().equalsIgnoreCase(language)).toList(); }
     private record Loaded(URLClassLoader loader, Lifetime lifetime, List<FrameExtension> plugins, List<String> actions, List<ProvisionTask> provisioners, Map<String,String> panels, Map<String,ExtensionConsolePanel> consoles) {}
@@ -295,6 +296,7 @@ final class ExtensionHost implements AutoCloseable {
         var loader = new URLClassLoader(new java.net.URL[]{jar.toUri().toURL()}, FrameExtension.class.getClassLoader());
         var lifetime = new Lifetime();
         var plugins = new ArrayList<FrameExtension>();
+        var stagedSettings = new ArrayList<ExtensionSettings.Owner>();
         var stagedFormatters = new ArrayList<FormatterEntry>();
         var stagedRunners = new ArrayList<RunnerEntry>();
         var stagedProvisioners = new ArrayList<ProvisionTask>();
@@ -314,7 +316,21 @@ final class ExtensionHost implements AutoCloseable {
                 plugins.add(plugin);
                 if (plugin.apiVersion() != 1 || !plugin.id().matches("[a-zA-Z0-9_.-]+"))
                     throw new IOException("Unsupported extension API or invalid extension ID");
+                String settingsOwnerId = plugin.id();
+                var schema = new LinkedHashMap<String,ExtensionSetting<?>>();
                 plugin.activate(new ExtensionContext() {
+                    public void registerSetting(ExtensionSetting<?> setting) {
+                        requireUi();
+                        if (!lifetime.initializing) throw new IllegalStateException("Register settings during activation");
+                        Objects.requireNonNull(setting);
+                        if (schema.size() >= 64 || schema.putIfAbsent(setting.id(),setting) != null)
+                            throw new IllegalArgumentException("Duplicate or excessive extension setting: "+setting.id());
+                    }
+                    public <T> T settingValue(ExtensionSetting<T> setting) throws IOException {
+                        lifetime.check();
+                        if (schema.get(setting.id()) != setting) throw new IllegalArgumentException("Setting not registered by this extension");
+                        return ExtensionSettings.read(settingsOwnerId,setting);
+                    }
                     public Path projectFolder() { lifetime.check(); return editor.projectDirectory(); }
                     public Optional<Path> activeFile() { lifetime.check(); return Optional.ofNullable(editor.current()).map(d -> d.path); }
                     public Optional<String> activeText() { lifetime.check(); return Optional.ofNullable(editor.current()).map(d -> d.area.getText()); }
@@ -586,6 +602,12 @@ final class ExtensionHost implements AutoCloseable {
                         commands.add(key);
                     }
                 });
+                if (!schema.isEmpty()) {
+                    if (stagedSettings.stream().anyMatch(o->o.id().equals(settingsOwnerId))
+                            || settingOwners.values().stream().flatMap(List::stream).anyMatch(o->o.id().equals(settingsOwnerId)))
+                        throw new IOException("Duplicate settings owner: "+plugin.id());
+                    stagedSettings.add(new ExtensionSettings.Owner(settingsOwnerId,plugin.name(),List.copyOf(schema.values())));
+                }
             }
             if (plugins.isEmpty()) throw new IOException("No extension provider found");
             // Theme imports are staged until all providers in this JAR have activated successfully.
@@ -600,6 +622,7 @@ final class ExtensionHost implements AutoCloseable {
             languages.put(name,contributed);
             npmInstallers.put(name,npm);
             nativeInstallers.put(name,artifacts);
+            settingOwners.put(name,List.copyOf(stagedSettings));
             formatters.put(name,stagedFormatters);
             runners.put(name,stagedRunners);
             workbenchEvents.put(name,List.copyOf(stagedEvents));
@@ -660,6 +683,7 @@ final class ExtensionHost implements AutoCloseable {
         languages.remove(name);
         npmInstallers.remove(name);
         nativeInstallers.remove(name);
+        settingOwners.remove(name);
         formatters.remove(name);
         runners.remove(name);
         editor.projectRunners.reconcile();
@@ -933,6 +957,24 @@ final class ExtensionHost implements AutoCloseable {
                 change.accept(() -> enableExtension(name));
 
             } catch (Exception ex) { editor.error(ex); }
+        }));
+        buttons.add(ProjectTools.button("Extension settings", () -> {
+            String name = list.getSelectedValue();
+            var owners = settingOwners.getOrDefault(name,List.of());
+            if (owners.isEmpty()) {
+                JOptionPane.showMessageDialog(dialog,"Select an enabled extension with declared settings.","Extension settings",JOptionPane.INFORMATION_MESSAGE);
+                return;
+            }
+            var owner = owners.getFirst();
+            if (owners.size() > 1) {
+                String selected = (String)JOptionPane.showInputDialog(dialog,"Settings owner","Extension settings",JOptionPane.PLAIN_MESSAGE,null,
+                        owners.stream().map(ExtensionSettings.Owner::id).toArray(String[]::new),owner.id());
+                if (selected == null) return;
+                owner = owners.stream().filter(o->o.id().equals(selected)).findFirst().orElseThrow();
+            }
+            var selectedOwner = owner;
+            try { ExtensionSettings.show(dialog,selectedOwner,()->settingOwners.get(name)==owners); }
+            catch (IOException ex) { editor.error(ex); }
         }));
         buttons.add(ProjectTools.button("Disable", () -> {
             String name = list.getSelectedValue();

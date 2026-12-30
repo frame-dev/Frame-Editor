@@ -53,6 +53,10 @@ public interface ExtensionContext {
     default Path dataDirectory() throws java.io.IOException { throw new UnsupportedOperationException(); }
     default Optional<String> readSetting(String key) throws java.io.IOException { throw new UnsupportedOperationException(); }
     default void writeSetting(String key,String value) throws java.io.IOException { throw new UnsupportedOperationException(); }
+    /** Register a typed setting during activation; Frame renders the settings form. */
+    default void registerSetting(ExtensionSetting<?> setting) { throw new UnsupportedOperationException("Structured settings unavailable"); }
+    /** Read the current validated value of a registered schema, or its declared default. */
+    default <T> T settingValue(ExtensionSetting<T> setting) throws java.io.IOException { throw new UnsupportedOperationException("Structured settings unavailable"); }
     /** Show a dockable Swing tool panel after activation, normally from a registered command. */
     default void showToolPanel(String id,String title,javax.swing.JComponent panel) { throw new UnsupportedOperationException(); }
     /** Show a tool panel on the right by default; user docking preferences remain authoritative. */
