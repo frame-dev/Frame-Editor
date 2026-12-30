@@ -23,6 +23,8 @@ Make Frame a broadly extensible editor platform, not just a host for language se
 
 ## Release sequence
 
+- Official Plugin Discovery and installable and uninstallable browser
+
 1. Complete 1.0.2 as already agreed (App Updater, Codex/Copilot login, language runner API, independent extension versions, examples and release verification). Do not add the broader workbench API to that release.
 2. Start 1.0.3 from the verified 1.0.2 release. Implement the roadmap in tested increments; update all official extensions, example tests and docs.
 3. Publish 1.0.3 as a regular stable release only after all required checks pass.
