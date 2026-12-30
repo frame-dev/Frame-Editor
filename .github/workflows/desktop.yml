@@ -85,8 +85,8 @@ jobs:
           FRAME_REQUIRE_NATIVE_KEYS: 'true'
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth zip openbox
-          xvfb-run -a -s '-screen 0 1440x1000x24' sh -c 'openbox >/tmp/frame-openbox.log 2>&1 & exec mvn -B -Pdesktop install'
+          sudo apt-get install -y xvfb xauth zip
+          xvfb-run -a -s '-screen 0 1440x1000x24' mvn -B -Pdesktop install
       - if: runner.os != 'Linux'
         run: mvn -B -Pdesktop install
       - name: Windows locked-file regression

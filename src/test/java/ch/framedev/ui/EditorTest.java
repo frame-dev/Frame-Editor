@@ -36,6 +36,17 @@ class EditorTest {
         }
     }
 
+    @BeforeEach
+    void resetFixturePreferences() throws Exception {
+        // Each test owns its configuration. Never let a shortcut/palette edit leak
+        // into the next Editor instance (especially the native keyboard test).
+        for (String name : java.util.List.of("settings", "layout", "keybindings")) {
+            try (var in = Yaml.openResource(name + ".yml")) {
+                Files.copy(in, Yaml.HOME.resolve(name + ".yml"), StandardCopyOption.REPLACE_EXISTING);
+            }
+        }
+    }
+
     @Test
     void explorerFileOperations(@TempDir Path project) throws Exception {
         var folder = ExplorerFiles.create(project, "src", ExplorerFiles.Kind.DIRECTORY);
@@ -749,7 +760,7 @@ class EditorTest {
                                     Files.readString(layout)
                                             .replace("explorer: true", "explorer: false"));
                             Files.writeString(
-                                    keys, Files.readString(keys).replace("ctrl S", "ctrl alt S"));
+                                    keys, Files.readString(keys).replace("save: ctrl S", "save: ctrl alt S"));
                             editor.current().area.append("unsaved");
                             editor.reload();
                             assertTrue(editor.current().dirty);
