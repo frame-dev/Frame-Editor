@@ -29,10 +29,11 @@ final class ExtensionHost implements AutoCloseable {
     private final Map<String,Map<String,List<String>>> npmInstallers = new LinkedHashMap<>();
     private final Map<String,Map<String,List<ExtensionContext.ManagedArtifact>>> nativeInstallers = new LinkedHashMap<>();
     record FormatterEntry(String language, String title, ExtensionContext.Formatter formatter) {}
-    record RunnerEntry(String language,String title,Set<ProjectRunner.Mode> modes,ProjectRunner runner) {
+    record RunnerEntry(String id,String language,String title,Set<ProjectRunner.Mode> modes,ProjectRunner runner) {
         @Override public String toString(){return title;}
     }
     private final Map<String,List<RunnerEntry>> runners = new LinkedHashMap<>();
+    List<RunnerEntry> allRunners(){return runners.values().stream().flatMap(List::stream).toList();}
     List<RunnerEntry> runners(String language){return runners.values().stream().flatMap(List::stream).filter(r->r.language().equalsIgnoreCase(language)).toList();}
     private final Map<String,List<FormatterEntry>> formatters = new LinkedHashMap<>();
     List<FormatterEntry> formatters(String language) { return formatters.values().stream().flatMap(List::stream).filter(f -> f.language().equalsIgnoreCase(language)).toList(); }
@@ -117,6 +118,37 @@ final class ExtensionHost implements AutoCloseable {
         try{Files.deleteIfExists(stage);}catch(IOException ex){LOG.log(java.util.logging.Level.WARNING,"Could not clean extension update stage",ex);}
     }
 
+    private void adoptOfficialExtension(String name,Runnable refresh){
+        if(updateRunning){editor.notifyUser("Extension update in progress","Wait for the existing extension update to finish.",false);return;}
+        try{
+            if(!OfficialExtensionUpdates.canAdopt(directory,name)){
+                editor.notifyUser("Official replacement unavailable","Select one installed legacy official-named JAR without metadata (no duplicates). Custom extensions are not replaced.",false);return;
+            }
+            String approvedHash=digest(directory.resolve(name));
+            if(JOptionPane.showConfirmDialog(editor,"Replace "+name+" with a verified compatible official Frame release?\n"
+                    +"The existing local JAR will be replaced after verification. Matching trusted profile entries will be updated; disabled profiles and extension settings remain unchanged.\n"
+                    +"Only continue if you intend to replace this local adapter.",
+                    "Replace with official release",JOptionPane.YES_NO_OPTION,JOptionPane.WARNING_MESSAGE)!=JOptionPane.YES_OPTION)return;
+            updateRunning=true;
+            editor.status.setText("Checking verified official replacement...");
+            Thread.startVirtualThread(()->{
+                OfficialExtensionUpdates.Staged staged=null;Exception failure=null;
+                try{staged=OfficialExtensionUpdates.adopt(directory,name,approvedHash);}catch(Exception error){failure=error;}
+                var result=staged;var problem=failure;
+                SwingUtilities.invokeLater(()->{
+                    updateRunning=false;
+                    try{
+                        if(closed)return;
+                        if(problem!=null)throw problem;
+                        if(!OfficialExtensionUpdates.canAdopt(directory,name))throw new IOException("Legacy extension changed while checking replacement");
+                        applyOfficialUpdate(result);
+                        editor.notifyUser("Official extension installed",name+" can now receive verified automatic updates.",false,"Extensions",this::show);
+                    }catch(Exception error){editor.notifyUser("Official replacement failed",failureMessage(error),true);}
+                    finally{if(result!=null)discardStage(result.file());refresh.run();}
+                });
+            });
+        }catch(IOException error){editor.error(error);}
+    }
     void applyOfficialUpdate(OfficialExtensionUpdates.Staged staged)throws Exception{
         var update=staged.update();String name=update.name();
         if(!OfficialExtensionUpdates.officialName(name))throw new IOException("Not an official extension artifact");
@@ -379,7 +411,9 @@ final class ExtensionHost implements AutoCloseable {
                         lifetime.check();
                         if(!lifetime.initializing||!language.matches("[a-zA-Z0-9_-]+")||title.isBlank()||modes.isEmpty()||runner==null)
                             throw new IllegalArgumentException("Invalid project runner");
-                        stagedRunners.add(new RunnerEntry(language,title,Set.copyOf(modes),(request,tools)->{
+                        String runnerId=plugin.id()+":"+language.toLowerCase(java.util.Locale.ROOT)+":"+title;
+                        if(stagedRunners.stream().anyMatch(r->r.id().equals(runnerId)))throw new IllegalArgumentException("Duplicate project runner "+title);
+                        stagedRunners.add(new RunnerEntry(runnerId,language,title,Set.copyOf(modes),(request,tools)->{
                             lifetime.check();
                             try{var result=runner.prepare(request,tools);lifetime.check();return Objects.requireNonNull(result);}
                             catch(LinkageError|ServiceConfigurationError|AssertionError ex){rethrowFatal(ex);throw new IOException("Extension runner failed: "+failureMessage(ex),ex);}
@@ -712,6 +746,9 @@ final class ExtensionHost implements AutoCloseable {
         var buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         buttons.add(ProjectTools.button("Language Extensions", () -> { dialog.dispose(); ServerManager.show(editor); }));
         buttons.add(ProjectTools.button("Check updates", () -> checkOfficialUpdates(true)));
+        buttons.add(ProjectTools.button("Replace with official release", () -> {
+            String name=list.getSelectedValue();if(name!=null)adoptOfficialExtension(name,refresh);
+        }));
         buttons.add(ProjectTools.button("Install JAR", () -> {
             var picker = new JFileChooser();
             picker.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("Java extension JAR", "jar"));

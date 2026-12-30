@@ -175,8 +175,10 @@ jobs:
         run: |
           cp="target/FrameEditor.jar:target/release-extensions/frame-python-lsp.jar:target/release-extensions/frame-csharp-lsp.jar:target/release-extensions/frame-cpp-lsp.jar"
           out=$(mktemp -d)
-          javac --release 25 -cp "$cp" -d "$out" scripts/RunnerSmoke.java
+          javac --release 25 -cp "$cp" -d "$out" scripts/RunnerSmoke.java scripts/RunnerUiRegression.java
           java -Dframe.runner.smoke.require=python,cpp,cmake,gdb,dotnet -cp "$out:$cp" ch.framedev.ui.RunnerSmoke
+          home=$(mktemp -d)
+          xvfb-run -a -s '-screen 0 1440x1000x24' java "-Duser.home=$home" -cp "$out:$cp" ch.framedev.ui.RunnerUiRegression target/release-extensions
       - name: Upload individual extension JARs and combined ZIP
         if: inputs.distribution == 'release' && runner.os == 'Linux'
         shell: bash

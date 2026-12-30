@@ -146,6 +146,39 @@ final class OfficialExtensionUpdates {
         }catch(Exception error){for(var item:staged)Files.deleteIfExists(item.file());throw error;}
     }
 
+    static boolean canAdopt(Path directory,String name)throws IOException{
+        if(!NAMES.contains(name)&&!name.equals("frame-python-formatting-1.0-SNAPSHOT.jar"))return false;
+        Path current=directory.resolve(name);
+        if(!Files.isRegularFile(current,LinkOption.NOFOLLOW_LINKS)||ExtensionMetadata.read(current)!=null)return false;
+        try(var files=Files.list(directory)){
+            return files.filter(p->Files.isRegularFile(p,LinkOption.NOFOLLOW_LINKS))
+                    .filter(p->Objects.equals(identity(p.getFileName().toString()),identity(name))).count()==1;
+        }
+    }
+
+    /** Explicit user-approved local legacy replacement; never called by automatic discovery. */
+    static Staged adopt(Path directory,String name,String approvedHash)throws Exception{
+        if(!canAdopt(directory,name)||!ExtensionHost.digest(directory.resolve(name)).equals(approvedHash))
+            throw new IOException("Selected legacy extension changed or is no longer eligible");
+        var releases=new ArrayList<Release>();
+        for(var item:json(API+"?per_page=100").getAsJsonArray()){
+            var release=parseRelease(item.getAsJsonObject());if(release!=null&&release.assets().containsKey(INDEX))releases.add(release);
+        }
+        releases.sort(Comparator.comparing(Release::published).reversed());
+        for(var release:releases){
+            var candidate=fetchIndex(release,directory).get(identity(name));
+            if(candidate==null||!newerCompatible(candidate,null,ExtensionMetadata.frameVersion()))continue;
+            Path staged=Files.createTempFile(directory,".official-adoption-",".tmp");
+            try{
+                download(candidate.asset().url(),staged,64L*1024*1024);
+                verify(staged,candidate.asset().hash());
+                if(!candidate.metadata().equals(ExtensionMetadata.read(staged))||
+                        !compatibleUpdate(directory.resolve(name),staged,candidate.asset()))throw new IOException("Verified index and JAR metadata do not match");
+                return new Staged(new Update(name,approvedHash,candidate.asset()),staged);
+            }catch(Exception error){Files.deleteIfExists(staged);throw error;}
+        }
+        throw new IOException("No compatible indexed official release is published yet");
+    }
     static boolean compatibleUpdate(Path old,Path next,Asset asset)throws IOException{
         var previous=ExtensionMetadata.read(old);
         var metadata=ExtensionMetadata.read(next);

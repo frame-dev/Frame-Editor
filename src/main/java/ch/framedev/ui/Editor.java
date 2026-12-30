@@ -656,9 +656,14 @@ public class Editor extends JFrame {
         status();
     }
 
+    java.util.List<ExtensionHost.RunnerEntry> allExtensionRunners(){return extensions.allRunners();}
     java.util.List<ExtensionHost.RunnerEntry> extensionRunners(String language){return extensions.runners(language);}
     private void runFile() {
         var d = current();
+        if(projectRunners.hasProjectSelection()&&(d==null||d.readOnly()||
+                d.path!=null&&config.runners.forFile(d.path).isEmpty()&&!projectRunners.supports(ch.framedev.extensions.ProjectRunner.Mode.RUN,d))){
+            projectRunners.startProject(ch.framedev.extensions.ProjectRunner.Mode.RUN,d);return;
+        }
         if (d == null || d.readOnly() || ((d.path == null || d.dirty) && !save(d, false))) return;
         var runner = config.runners.forFile(d.path);
         if (runner.equals(java.util.List.of("java")) && project.runManagedJava(d)) return;
@@ -718,7 +723,7 @@ public class Editor extends JFrame {
         debugger.updateControls();
         actions.get("run")
                 .setEnabled(
-                        d != null && !d.readOnly() && (d.path == null || !config.runners.forFile(d.path).isEmpty() || projectRunners.supports(ch.framedev.extensions.ProjectRunner.Mode.RUN,d)));
+                        projectRunners.hasProjectSelection() || d != null && !d.readOnly() && (d.path == null || !config.runners.forFile(d.path).isEmpty() || projectRunners.supports(ch.framedev.extensions.ProjectRunner.Mode.RUN,d)));
         if (d != null) for (String action : java.util.List.of("save","saveAs","undo","redo","cut","paste","format","formatWith","duplicate","complete","quickFix","renameSymbol","replace"))
             if (actions.containsKey(action)) actions.get(action).setEnabled(!d.readOnly());
         suggestLanguage(d);

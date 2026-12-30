@@ -5,7 +5,7 @@ public final class LanguageExtension implements FrameExtension {
     public String id(){return "frame.csharp";}
     public String name(){return "Csharp Language Support";}
     public void activate(ExtensionContext context) {
-        context.registerProjectRunner("csharp",".NET",java.util.EnumSet.allOf(ProjectRunner.Mode.class),new DotnetRunner());
+        context.registerProjectRunner("csharp",".NET",java.util.EnumSet.allOf(ProjectRunner.Mode.class),new DotnetRunner(context));
         context.registerLanguageServer("csharp",List.of("csharp-ls"));
         context.registerCommand("install-csharp","Install or configure csharp server",()->context.openLanguageExtensions("csharp"));
     }

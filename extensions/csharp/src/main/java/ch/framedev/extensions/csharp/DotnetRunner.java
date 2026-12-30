@@ -1,12 +1,24 @@
 package ch.framedev.extensions.csharp;
 
 import ch.framedev.extensions.ProjectRunner;
+import ch.framedev.extensions.ExtensionContext;
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
 import java.util.regex.Pattern;
 
 final class DotnetRunner implements ProjectRunner {
+    private final ExtensionContext context;
+    DotnetRunner(){this(null);}
+    DotnetRunner(ExtensionContext context){this.context=context;}
+    private Path debugger(Tools tools)throws Exception{
+        try{return tools.executable("netcoredbg");}
+        catch(NoSuchFileException missing){
+            if(context==null)throw missing;
+            if(tools.cancelled())throw new InterruptedException("Debug preparation cancelled");
+            return NetCoreDbgArtifacts.install(context);
+        }
+    }
     static Path project(Request request)throws IOException{
         if(!request.target().isBlank()){
             Path path=request.projectDirectory().resolve(request.target()).normalize();
@@ -35,7 +47,7 @@ final class DotnetRunner implements ProjectRunner {
                 if(!request.arguments().isEmpty()){args.add("--");args.addAll(request.arguments());}
             }
             case DEBUG -> {
-                Path debugger=tools.executable("netcoredbg");
+                Path debugger=debugger(tools);
                 Path output=root.resolve("bin/frame-debug");
                 String assembly=project.getFileName().toString().replaceFirst("\\.csproj$","");
                 var match=Pattern.compile("<AssemblyName>\\s*([^<]+)\\s*</AssemblyName>").matcher(Files.readString(project));

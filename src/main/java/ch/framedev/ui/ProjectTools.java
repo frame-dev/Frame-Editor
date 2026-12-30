@@ -435,8 +435,8 @@ final class ProjectTools {
 
     void runProject() {
         var current = e.current();
+        if (e.projectRunners.startProject(ch.framedev.extensions.ProjectRunner.Mode.RUN,current)) return;
         if (runManagedJava(current)) return;
-        if (e.projectRunners.start(ch.framedev.extensions.ProjectRunner.Mode.RUN,current)) return;
         Path file = current == null ? null : current.path;
         Path root = buildRoot(e.projectDirectory(), file);
         boolean maven = Files.isRegularFile(root.resolve("pom.xml"));
@@ -469,7 +469,7 @@ final class ProjectTools {
 
     void build() {
         var current = e.current();
-        if(e.projectRunners.start(ch.framedev.extensions.ProjectRunner.Mode.BUILD,current))return;
+        if(e.projectRunners.startProject(ch.framedev.extensions.ProjectRunner.Mode.BUILD,current))return;
         var root = buildRoot(e.projectDirectory(), current == null ? null : current.path);
         var tool = new JComboBox<>(new String[] {"Maven", "Gradle"});
         var task = new JComboBox<String>();

@@ -291,3 +291,5 @@ Für npm-basierte Server muss Node.js/npm installiert sein. Andere Server instal
 ## Versionskompatibilität und Update (ab Frame 1.0.2)
 
 Jede neue Extension enthält `src/main/resources/META-INF/frame-editor/extension.properties` mit stabiler ID, Autor, eigener Version sowie minimaler (inklusiv) und maximaler (exklusiv) Frame-/API-Version. Eine neue Version baut man mit `mvn package` und installiert die JAR bewusst als Update in Frame. Einstellungen bleiben an der Extension-ID erhalten. Offizielle, bereits installierte Frame-Extensions können automatisch aktualisiert werden, eigene Extensions nie ungefragt. Siehe [Metadaten](EXTENSION-API.md#independent-extension-versions-and-compatibility) und das [vollständige Runner-Beispiel](../examples/runner-extension/README.md).
+
+For older locally built official-named extensions with no verified published checksum, the extension manager offers **Replace with official release**. Confirm the replacement once to adopt the verified compatible official JAR directly in Frame; subsequent official updates are automatic. Custom JARs are never overwritten silently.

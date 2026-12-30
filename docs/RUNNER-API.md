@@ -73,7 +73,7 @@ normal extension UI methods on the event thread.
 | Extension | Build | Run | Debug |
 | --- | --- | --- | --- |
 | Python | selected interpreter, py_compile | selected interpreter, script and arguments | standard interactive pdb |
-| C# / .NET | dotnet build | dotnet run --project | installed NetCoreDbg CLI, Debug build |
+| C# / .NET | dotnet build | dotnet run --project | managed or installed NetCoreDbg CLI, Debug build |
 | C / C++ | CMake configure and build, or compile active standalone source | built executable | installed GDB or LLDB CLI |
 
 Python uses the interpreter chosen in Frame's interpreter manager. Native tools
@@ -89,7 +89,7 @@ program arguments, not shell pipelines.
 Python, native and .NET debuggers run in the existing interactive terminal.
 Use the debugger's own commands for breakpoints, stepping, inspection and resume.
 For example pdb uses b, n, s, c and p; GDB/LLDB use their normal debugger commands.
-NetCoreDbg uses its documented CLI and requires the installed debugger tool.
+NetCoreDbg uses its documented CLI. With the official C# extension 1.1.1, the first Debug action downloads the pinned, checksum-verified NetCoreDbg package on Windows x64, Linux x64/ARM64, and macOS ARM64 when no executable is installed. A configured or PATH executable takes precedence; unsupported platforms require a manually installed debugger. The .NET SDK remains a prerequisite.
 These are actual debugger processes, not simulated UI state. The built-in Java
 JDI graphical debugger and Maven/Gradle Run behavior are unchanged. Frame's Java
 gutter breakpoints and graphical variables/call-stack views are not currently
@@ -106,3 +106,7 @@ user selects Run, Build or Debug.
 The core ProjectRunnerTest exercises actual process sequencing, working directory,
 environment, and fail-fast behavior. The RunnerSmoke script exercises official
 extension plans against disposable fixture projects and installed tools.
+
+## Select a project runner
+
+Open Run Configurations, select an installed runner (such as .NET), and choose its source file. Once saved, toolbar Run uses that project selection even when a README is active. If the selected extension is later disabled, Frame reports it as unavailable rather than running another language. The packaged runner UI smoke test exercises this flow with a real .NET project.
