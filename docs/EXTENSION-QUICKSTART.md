@@ -20,7 +20,7 @@ Eine Extension ist eine **kleine Java-Anwendung ohne eigenes Hauptfenster**, die
 | Einen npm-Server installierbar machen | `registerNpmLanguageServer` | Node.js/npm |
 | Benutzer zur Server-Konfiguration führen | `openLanguageExtensions` | Installierte Extension |
 
-**Was ist (noch) nicht Teil der öffentlichen API?** Beliebige eigene Panels in Frame einhängen, vollständige VS-Code-Extension-Kompatibilität, neue Debugger-Protokolle, Marketplace-Veröffentlichung oder uneingeschränkte Menüschnittstellen. Solche Funktionen werden erst dokumentiert, wenn sie tatsächlich vorhanden sind. Für Konfigurations- und Theme-Dateien gibt es zusätzlich die [API-Referenz](EXTENSION-API.md).
+**Was ist (noch) nicht Teil der öffentlichen API?** Vollständige VS-Code-Extension-Kompatibilität, beliebiger Zugriff auf interne Editor-Klassen, neue Debugger-Protokolle oder ein offener Marketplace-Publishing-Backend. Frame 1.0.3 stellt eigene registrierte Workbench-Panels und Konsolen bereit. Solche Funktionen werden erst dokumentiert, wenn sie tatsächlich vorhanden sind. Für Konfigurations- und Theme-Dateien gibt es zusätzlich die [API-Referenz](EXTENSION-API.md).
 
 ## 2. Die drei Dinge, die du brauchst
 
@@ -44,7 +44,7 @@ Gehe im Terminal in den Ordner des Frame Editor-Projekts und führe einmal aus:
 mvn install
 ```
 
-Das kompiliert Frame Editor, führt die Tests aus und installiert das Artefakt `ch.framedev:frame-editor:1.0.2` in deinem lokalen Maven-Repository. Erst dadurch kann ein eigenständiges Extension-Projekt die Java-Schnittstellen verwenden. Ein lokales Maven-Repository ist kein öffentliches GitHub-Repository.
+Das kompiliert Frame Editor, führt die Tests aus und installiert das Artefakt `ch.framedev:frame-editor:1.0.3` in deinem lokalen Maven-Repository. Erst dadurch kann ein eigenständiges Extension-Projekt die Java-Schnittstellen verwenden. Ein lokales Maven-Repository ist kein öffentliches GitHub-Repository.
 
 ## 3. Erstelle deine erste Extension
 
@@ -90,7 +90,7 @@ Kopiere folgende Datei als `pom.xml` in deinen neuen Ordner:
         <dependency>
             <groupId>ch.framedev</groupId>
             <artifactId>frame-editor</artifactId>
-            <version>1.0.2</version>
+            <version>1.0.3</version>
             <scope>provided</scope>
         </dependency>
     </dependencies>
@@ -274,7 +274,7 @@ Für npm-basierte Server muss Node.js/npm installiert sein. Andere Server instal
 - Installiere keine nicht vertrauenswürdigen JARs.
 - Keine Passwörter, Tokens oder privaten Schlüssel in Extension-Code, Themes, Run-Profilen oder Git.
 - LSP-Server immer aus vertrauenswürdigen Upstream-Quellen beziehen.
-- Server-Installation erfolgt erst nach Benutzerbestätigung.
+- Optionale Server können von einer vertrauenswürdigen, aktivierten Extension Frame-lokal vorbereitet werden. Prüfe die Upstream-Quelle und die heruntergeladenen Artefakte.
 - Wenn du eine Erweiterung verteilst, gib die Lizenz, Voraussetzungen, Version und Installationsanleitung an.
 - Teste dein Plugin in einem separaten Testprojekt; keine produktiven Dateien beim Experimentieren ändern.
 
@@ -293,3 +293,16 @@ Für npm-basierte Server muss Node.js/npm installiert sein. Andere Server instal
 Jede neue Extension enthält `src/main/resources/META-INF/frame-editor/extension.properties` mit stabiler ID, Autor, eigener Version sowie minimaler (inklusiv) und maximaler (exklusiv) Frame-/API-Version. Eine neue Version baut man mit `mvn package` und installiert die JAR bewusst als Update in Frame. Einstellungen bleiben an der Extension-ID erhalten. Offizielle, bereits installierte Frame-Extensions können automatisch aktualisiert werden, eigene Extensions nie ungefragt. Siehe [Metadaten](EXTENSION-API.md#independent-extension-versions-and-compatibility) und das [vollständige Runner-Beispiel](../examples/runner-extension/README.md).
 
 For older locally built official-named extensions with no verified published checksum, the extension manager offers **Replace with official release**. Confirm the replacement once to adopt the verified compatible official JAR directly in Frame; subsequent official updates are automatic. Custom JARs are never overwritten silently.
+
+
+## Offizielle Extensions finden (Frame 1.0.3)
+
+Öffne **View > Extensions** und **Browse official extensions** (Official Extension Browser). Suche, filtere und prüfe die Kompatibilität. Installieren und Aktivieren sind getrennte Schritte; erst **Enable in profile** erlaubt den Java-Code im eigenen Benutzerkonto. **Uninstall** entfernt die ausgewählte Extension nach Bestätigung. Eigene JARs installierst du weiterhin über **Install JAR**. Frame prüft offizielle Downloads, führt Extensions jedoch nicht in einer Sandbox aus.
+
+Alte kompatible 1.0.2-Extensions funktionieren weiterhin; nur neue 1.0.3-Methoden brauchen minFrameVersion=1.0.3. Die unabhängige Extension-Version ist nicht die Frame-Version.
+
+## Eigene Workbench-Funktionen (Frame 1.0.3)
+
+Das [Hello-Beispiel](../examples/hello-extension/) enthält eine Aktion für Menü, Toolbar und Editor-Kontextmenü, ein eigenes Einstellungs-Panel links und eine Console unten mit Eingabe und Fortschritt. Baue zuerst Frame, dann führe im Beispielordner `mvn clean package` aus. Installiere die JAR im Extensions-Manager und aktiviere sie ausdrücklich. Suche **Show greeting panel**, **Show greeting console** oder **Insert greeting** in der Command Palette. Verschiebe die Panels über die vorhandenen Docking-Bedienelemente; die gespeicherte Benutzerposition hat Vorrang. Deaktiviere die Extension und überprüfe, dass ihre Panels/Commands verschwinden. Das Beispiel registriert Workspace-Events, schliesst die Console samt Eingabeabonnement in `close()` und besitzt eigene JUnit-Tests.
+
+Das [Runner-Beispiel](../examples/runner-extension/) zeigt zusätzlich Projekterkennung, Run-Konfigurationsvorlagen und echte Parser-Diagnostics aus Compiler-Ausgabe. Für ältere Frame-1.0.2-Versionen verwende eine ältere kompatible Beispiel-JAR; neue 1.0.3-Aufrufe werden erst ab ihrer angegebenen Mindestversion unterstützt.

@@ -199,12 +199,12 @@ Frame passes argument boundaries directly to the process. This improves portabil
 
 One extension can register several languages, a theme and commands together. This is useful for a language pack or developer toolkit. Keep the unique extension ID stable. Put large or system-specific servers outside the JAR and explain setup requirements.
 
-The API currently does not provide methods to inject arbitrary Swing panels, replace the editor's LSP client, register a debug adapter, run secret background network operations or publish a marketplace. Use supported commands and registered themes/languages instead.
+The API does not expose unrestricted injection into Frame internals, replacement of the LSP client, a Debug Adapter Protocol host, or an open marketplace publishing backend. In 1.0.3 use registered workbench contributions and extension-owned console panels; use trusted, documented APIs.
 
 ## E. Release checklist
 
 - [ ] Unique plugin ID, meaningful extension name, correct provider file.
-- [ ] Maven dependency uses `ch.framedev:frame-editor:1.0.2` and scope `provided`.
+- [ ] Maven dependency uses `ch.framedev:frame-editor:1.0.3` and scope `provided`.
 - [ ] Build succeeds on a supported JDK.
 - [ ] Enable the JAR and run every registered command.
 - [ ] Verify deactivation and reactivation.
@@ -214,3 +214,44 @@ The API currently does not provide methods to inject arbitrary Swing panels, rep
 - [ ] If providing a theme, verify dark/light contrast, Problems, Outline, Debug and syntax token readability.
 - [ ] Do not include generated data, local IDE settings or credentials when publishing.
 
+
+## F. 1.0.3: a custom console with progress, input and cleanup
+
+Use an extension-owned console rather than accessing the internal terminal
+implementation. Register a command at activation and open the console when the
+user executes it:
+
+```java
+context.registerCommand("report", "Show report console", () -> {
+    ExtensionConsole output = context.openConsole("report", "Report");
+    output.status("Ready");
+    output.progress(100, "Ready");
+    output.append("Hello from my extension!\\n");
+});
+```
+
+The full [Hello sample](../examples/hello-extension/) stores its console/input
+subscription in the extension instance and closes both when disabled.
+Users can move or float the panel through Frame's normal dock controls; do not
+construct a second independent frame/window yourself. To launch a tool from a
+console, use a user-triggered action:
+
+```java
+// Resolve and validate the trusted executable and directory before launching.
+ExtensionConsole.ProcessSpec spec =
+    new ExtensionConsole.ProcessSpec(
+        java.util.List.of(executable.toString(), "--version"),
+        workingDirectory, java.util.Map.of());
+output.launch(spec).whenComplete((exit, error) ->
+    output.status(error == null ? "Exit " + exit : error.getMessage()));
+```
+
+The host owns output and Stop. Keep console tasks separate from runner tasks;
+use [ProjectRunner](RUNNER-API.md) for project-aware builds, run/debug and
+diagnostics. For long-lived tasks, close subscriptions and stop owned consoles
+on disable rather than expecting garbage collection to terminate them.
+
+
+## G. Workbench action and workspace subscription (1.0.3)
+
+Register actions during activation with `registerWorkbenchAction`, enum placements `MENU`, `TOOLBAR`, `ACTIVITY`, and `EDITOR_CONTEXT`, and a nullable optional shortcut string. Each action is also reachable through the command palette. Show custom `JComponent` panels with the `DockPosition.LEFT`, `RIGHT` or `BOTTOM` argument from the action callback, not from activation. Let Frame manage floating/redocking and remember the user's preference. Use `onWorkspaceEvent` during activation to respond to `PROJECT_CHANGED` / `ACTIVE_FILE_CHANGED`; treat activeFile as nullable. The event listener disappears when its owning extension is disabled. See tested code in `examples/hello-extension`.

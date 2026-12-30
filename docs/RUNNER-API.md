@@ -110,3 +110,36 @@ extension plans against disposable fixture projects and installed tools.
 ## Select a project runner
 
 Open Run Configurations, select an installed runner (such as .NET), and choose its source file. Once saved, toolbar Run uses that project selection even when a README is active. If the selected extension is later disabled, Frame reports it as unavailable rather than running another language. The packaged runner UI smoke test exercises this flow with a real .NET project.
+
+## Frame 1.0.3: descriptors, lifecycle events and diagnostics
+
+The 1.0.2 functional interface is still valid. Existing lambdas have one abstract
+method, `prepare(Request, Tools)`; additive defaults do not require recompilation.
+Extensions that use the new methods must declare `minFrameVersion=1.0.3` and
+compile against the provided 1.0.3 artifact. Keep the extension's own semantic
+version independent of Frame's version.
+
+| Contract | Purpose |
+| --- | --- |
+| `Descriptor descriptor()` | Immutable contributions read during activation; return `Descriptor.empty()` when none are needed. |
+| `ProjectType(String id, String title, List<String> markers)` | Advisory root-level project detection using filenames or simple globs, not recursive arbitrary paths. |
+| `ConfigTemplate(String id, String title, String target, List<String> arguments, Map<String,String> environment, String directory)` | User-selectable defaults; applying a template does not automatically run it. |
+| `List<Diagnostic> onEvent(Event event) throws Exception` | Observe a host-owned execution on a worker thread, optionally convert recognizable compiler messages to diagnostics. |
+| `Diagnostic(Path file,int line,int column,Severity severity,String message)` | One-based line/column; relative paths resolve under the project root. |
+| `Tools.provision(String id,List<ManagedArtifact> artifacts)` | Explicitly prepare a checksum-pinned platform tool during launch planning, scoped to this extension. |
+
+`Event` supplies the original immutable request, phase, text and nullable exitCode.
+Phases: PREPARING, STARTED, OUTPUT, STOP_REQUESTED, FINISHED, CANCELLED, FAILED.
+Severity: INFO, WARNING, ERROR. Output is decoded PTY data, potentially merged and
+bounded in chunks, not a guaranteed whole compiler diagnostic. Ignore output that
+does not match your parser. Never block the EDT or assume the shell stream has
+separate stderr. The terminal remains the authoritative execution output. The callback queue is bounded: excessive OUTPUT events may be dropped so a slow extension cannot stall the terminal, and lifecycle events remain separately delivered.
+
+See the updated [Lua runner example](../examples/runner-extension/) for a real
+`descriptor()` and `onEvent()`, JUnit tests for command arguments and diagnostics,
+and an optional actual Lua/luac invocation. Its project markers are deliberately
+simple (`*.lua`, `*.rockspec`); use unique descriptor IDs. User-selected configuration
+still takes precedence. On disable/profile switch, Frame removes registered
+runner contributions; any extension-owned state must be released in `close()`.
+A runner may provision only a trusted pinned upstream tool, and that tool should
+never modify global user toolchains.

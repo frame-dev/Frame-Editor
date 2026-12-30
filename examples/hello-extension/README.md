@@ -1,6 +1,6 @@
 # Hello Extension
 
-This standalone Maven example targets **Frame Editor 1.0.2**, JDK 25, and extension API version 1. Its Frame dependency is `provided`: the editor supplies the API at runtime, so do not bundle another copy of Frame into your extension.
+This standalone Maven example targets **Frame Editor 1.0.3**, JDK 25, and extension API version 1. Its Frame dependency is `provided`: the editor supplies the API at runtime, so do not bundle another copy of Frame into your extension.
 
 ## Build and test
 
@@ -17,14 +17,19 @@ mvn test
 mvn package
 ```
 
-The developer tests use JUnit and an in-memory `TestContext`, without launching Frame or requiring a display. They check service discovery, version metadata, the greeting command, theme registration, and the right dock panel's load/save settings callbacks.
+The developer tests use JUnit and an in-memory `TestContext`, without launching Frame or requiring a display. They check service discovery, version metadata, the greeting command, theme registration, and the initial dock position, settings callbacks, console input and lifecycle cleanup.
 
-The installable extension is `target/hello-extension-1.1.0.jar`. Choose View > Extensions > Install JAR, select that file, review trust and click Enable. Open a file or create a new one, then use Ctrl+Shift+P and run Hello Extension: Insert greeting.
+The installable extension is `target/hello-extension-1.2.0.jar`. Choose View > Extensions > Install JAR, select that file, review trust and click Enable. Open a file or create a new one, then use Ctrl+Shift+P and run Hello Extension: Insert greeting.
 
-The sample also imports Hello Purple. ExtensionContext.registerTheme accepts a complete Frame YAML theme. Imported themes remain available independently of the extension's activation; choose them from Themes. Run Hello Extension: Show greeting panel to open the right dock and save a greeting using the extension settings API. Disable the extension to remove its owned panel.
+The sample also imports Hello Purple. ExtensionContext.registerTheme accepts a complete Frame YAML theme. Imported themes remain available independently of the extension's activation; choose them from Themes. Run Hello Extension: Show greeting panel to open the initially left-docked panel and save a greeting using the extension settings API. Disable the extension to remove its owned panel.
 
 ## Versioning and updates
 
-The POM and `src/main/resources/META-INF/frame-editor/extension.properties` declare version 1.1.0, compatible with Frame 1.0.2 through (but not including) 2.0.0. Increase both version values for a new release; keep `id=demo.hello` stable. Change the expected version in the metadata test as well. Rebuild with `mvn clean test package` and explicitly install the replacement in Extensions. Extension settings remain associated with the stable ID. Custom extensions are never silently replaced by official updates.
+The POM and `src/main/resources/META-INF/frame-editor/extension.properties` declare version 1.2.0, compatible with Frame 1.0.3 through (but not including) 2.0.0. Increase both version values for a new release; keep `id=demo.hello` stable. Change the expected version in the metadata test as well. Rebuild with `mvn clean test package` and explicitly install the replacement in Extensions. Extension settings remain associated with the stable ID. Custom extensions are never silently replaced by official updates.
 
 See the [extension API](../../docs/EXTENSION-API.md) and [Lua runner example](../runner-extension/README.md).
+
+
+Version 1.2.0 requires Frame 1.0.3: the greeting console accepts user-submitted lines and echoes them. Open it through the command palette; close() removes the input callback and closes the console. Earlier 1.1.0 builds remain on the 1.0.2 contract.
+
+The greeting panel initially docks on the left. The console initially docks at the bottom. The Insert greeting command contributes to the Extensions menu, toolbar and editor context menu. A workspace event listener updates the console status. Use Frame's own docking controls to move, float, redock or hide these contributions; saved user preferences take precedence.

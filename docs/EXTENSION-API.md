@@ -3,7 +3,7 @@
 **Public Java package:** `ch.framedev.extensions`  
 **API version:** 1  
 **Required build runtime:** JDK 25 or compatible later JDK; compile with release 25.  
-**Artifact:** `ch.framedev:frame-editor:1.0.2` (provided dependency).
+**Artifact:** `ch.framedev:frame-editor:1.0.3` (provided dependency).
 **Compatibility:** Frame's own Java API, not the VS Code extension API or IntelliJ Platform SDK.
 
 This is the normative reference for the public interfaces in the current source tree. See [Language extension developer guide](../extensions/README.md) for a full Maven project and examples of language-server adapters.
@@ -176,7 +176,7 @@ After enabling, choose it under **View > Themes**. The theme is imported into Fr
 4. Distribute the standalone provider JAR, its license, requirements, and documentation. Dependencies should not shade Frame itself into the JAR. Optional runtimes may have their own licenses.
 5. Start with the test suite: `LanguageServersTest`, `RunnerResolutionTest`, `LspEditsTest`, `SyntaxFormatsTest` and `EditorTest`. The editor's GUI tests use isolated test configuration folders.
 
-**Extension API stability:** v1 is the current contract, not a promise of VS Code compatibility. Adding optional server metadata is backwards compatible with adapters that only register a command; updated adapters need the current Frame version. API-breaking changes should use a new version and migration documentation. Report errors with the Frame build version, extension ID, server command and a minimal reproduction.
+**Extension API stability:** v1 is the current contract, not a promise of VS Code compatibility. Adding optional contributions is backwards compatible with adapters that only register a command; updated adapters need the current Frame version. API-breaking changes should use a new version and migration documentation. Report errors with the Frame build version, extension ID, server command and a minimal reproduction.
 
 **Security:** never include private keys or personal tokens in a JAR or run profile. Do not run commands as administrator. User approval is required for optional server installation. Plugin code has full user-level Java permissions; review any downloaded custom extensions before enabling them.
 
@@ -284,7 +284,7 @@ The official Frame example is in [extensions/python-formatting](../extensions/py
 
 ### Build and try your own formatter
 
-1. Create a Maven Java 25 project with `ch.framedev:frame-editor:1.0.2` as a **provided** dependency. Build Frame first with `mvn install`.
+1. Create a Maven Java 25 project with `ch.framedev:frame-editor:1.0.3` as a **provided** dependency. Build Frame first with `mvn install`.
 2. Put the provider class in `src/main/java/example/formatting/`.
 3. Put its fully-qualified name, e.g. `example.formatting.NativeFormatters`, in `src/main/resources/META-INF/services/ch.framedev.extensions.FrameExtension`.
 4. Run `mvn package` and install the JAR via View > Extensions > Install JAR. Review and enable it.
@@ -375,3 +375,101 @@ Use a stable unique ID and a three-component numeric semantic version. Both mini
 `showRightToolPanel` places a panel on the right on first registration, preserving the user's chosen dock layout. `dirtyDocumentPaths` exposes the paths of unsaved documents; avoid overwriting them from external workflows. See the [Hello example](../examples/hello-extension/README.md) and [custom runner example](../examples/runner-extension/README.md). Publish an independently versioned JAR using the same stable extension ID. Custom extensions are installed and updated explicitly via Extensions, and compatibility is checked before activation.
 
 Frame's official release index, `FrameEditor-Extensions.json`, is checked against the GitHub release asset SHA-256 before selecting an update. Frame considers only installed, uniquely identified official adapters with a matching historic published digest. Releases are considered newest first; incompatible versions are skipped, and the downloaded JAR must match both the asset SHA-256 and indexed metadata. An adapter's own version must increase; unchanged-version rebuilds and ambiguous duplicate installations are not automatically replaced. Older manifestless official SNAPSHOT adapters can migrate without losing profile settings. Custom update sites are outside this automatic mechanism: download a new trusted JAR yourself and use the extension installation/review workflow.
+
+## Frame 1.0.3: official extension discovery and trust
+
+Open **View > Extensions > Browse official extensions** to open the **Official Extension Browser**. Search by
+extension ID/author/version and filter All extensions, Installed, Available or
+Compatible. The details show installed and available versions, compatibility
+ranges, and the active profile. **Install** downloads a compatible official JAR
+from the verified release index; it is initially disabled. **Enable in profile**
+is a separate trust decision. **Uninstall** requires confirmation and removes the
+selected installed extension. Browsing alone does not install, enable or run
+code. Use **Install JAR** for independently distributed third-party extensions.
+
+Official release artifacts are verified against the published index and asset
+hash. This establishes artifact integrity, not a sandbox or a guarantee that
+arbitrary Java code is harmless. Trusted enabled extensions can read/write
+files and launch processes with the same account permissions as Frame. Never
+store secrets in source code, extension metadata, settings, or output. Review
+third-party JARs before enabling them.
+
+Compatibility ranges are half-open: minimum inclusive, maximum exclusive. Old
+1.0.2/API-1 extensions remain usable in 1.0.3 within their declared range; default
+methods permit additive API growth. A new method that first exists in Frame
+1.0.3 requires `minFrameVersion=1.0.3` even when using the same numeric API level.
+Do not inflate an existing 1.0.2 extension's minimum version merely because Frame
+was updated. Keep the stable ID, independently increase your extension version
+when releasing a changed artifact, and review compatibility before installing.
+
+
+## Frame 1.0.3: extension-owned text consoles
+
+`ExtensionContext.openConsole(String id,String title)` opens or reveals an
+extension-owned console after activation, normally from a registered command on
+the EDT. The default dock is bottom. `ExtensionConsole` is a text console, not
+an interactive PTY or a replacement for the editor's normal terminal.
+
+| Method | Behavior |
+| --- | --- |
+| `append(String text)`, `status(String message)` | Thread-safe bounded output and status. |
+| `progress(int percent,String message)` | `-1` for indeterminate progress, `0..100` for percentages. |
+| `AutoCloseable onInput(Consumer<String> listener)` | Registers an EDT callback for a user-submitted line without newline; close the returned registration to remove it. |
+| `CompletableFuture<Integer> launch(ProcessSpec spec)` | Explicit launch of one owned process; command is a literal argument vector, working directory and environment. The future reports the exit status. |
+| `boolean sendInput(String text)` | Offers UTF-8 input without blocking; false if unavailable or queue is full. |
+| `stop()`, `running()`, `close()` | Stop/query the owned process; close releases the console and its process. |
+
+`ProcessSpec(List<String> command,Path directory,Map<String,String> environment)`
+does not implicitly invoke a shell. Launch only when the user chooses an action.
+Do not put credentials into process arguments or output. Never call
+`future.get()` on the EDT. Console input listeners run on the EDT; use
+background operations for expensive work. Disabling/profile switching closes
+the contribution and stops its process; close any extension-owned input
+registrations or background tasks in `FrameExtension.close()` as well.
+
+See [Hello Extension](../examples/hello-extension/) for tested input/echo and
+cleanup. A custom build/run/debug workflow should use `ProjectRunner` instead of
+launching its own unmanaged subprocess.
+
+
+## Frame 1.0.3: workbench contributions and workspace events
+
+The supported workbench API is additive; it operates through the public extension
+context, not private editor classes.
+
+| Signature | Contract |
+| --- | --- |
+| `showToolPanel(String id,String title,JComponent panel,DockPosition position)` | Show an extension-owned tool panel after activation with LEFT, RIGHT or BOTTOM as the initial placement. A saved user choice wins. |
+| `openConsole(String id,String title,DockPosition position)` | Open/reveal a managed console with an initial preferred dock. |
+| `hideToolPanel(String id)` | Remove the named panel (and stop an owned console), without touching other tools. |
+| `registerWorkbenchAction(String id,String title,Set<ActionPlacement> placements,String shortcut,Runnable action)` | Register during activation, with MENU, TOOLBAR, ACTIVITY, EDITOR_CONTEXT placements. It also registers the command; optional desktop shortcut must not override an existing binding. |
+| `onWorkspaceEvent(Consumer<WorkspaceEvent> listener)` | Register during activation; PROJECT_CHANGED and ACTIVE_FILE_CHANGED callbacks on the EDT. Listener removed when disabled/profile changes. |
+
+`WorkspaceEvent(type, project, activeFile)` supplies paths; an untitled or absent
+active file may be null. Use the document snapshot API when you need a revision,
+text or read-only state. The callbacks execute on the EDT: read the event and
+schedule lengthy work on a worker thread. A panel may be moved, floated,
+redocked, collapsed and restored using Frame's docking controls. These are
+user-owned placement preferences, not a way for extensions to override layout
+settings. Multiple panels/console instances need distinct stable IDs; keep them
+unique within the extension. Registering a workbench action is not an arbitrary
+menu-group injection API: the placements above are the supported locations.
+
+The full [Hello example](../examples/hello-extension/) demonstrates a command
+with three placements, an initially left-docked settings panel, a bottom
+console, workspace events and explicit subscription/console cleanup.
+
+### Lifecycle checklist
+
+- Register commands, runners, workbench actions and workspace listeners within
+  `activate()`. Show panels/consoles from commands after activation.
+- Keep each contribution ID stable across versions and unique within its scope.
+- Preserve user-selected docking, toolbar and shortcut preferences.
+- Use `activeDocument()` for a revision-checked snapshot; pass UTF-16 indices
+  and expected revision to `editDocument(...)`, and handle false without
+  overwriting the user's newer edits.
+- Worker tasks may use `runOnUiThread` for short UI callbacks. Disabled
+  extensions cannot continue through the host callbacks.
+- Stop custom tasks and close process/input registrations in `close()`; the host
+  removes its owned contributions and stops its owned consoles. Do not close
+  another extension's panels or the user's terminal.

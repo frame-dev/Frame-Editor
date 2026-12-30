@@ -26,8 +26,8 @@ class LuaRunnerExtensionTest {
                 assertNotNull(in);metadata.load(in);
             }
             assertEquals(extension.id(),metadata.getProperty("id"));
-            assertEquals("1.0.0",metadata.getProperty("version"));
-            assertEquals("1.0.2",metadata.getProperty("minFrameVersion"));
+            assertEquals("1.1.0",metadata.getProperty("version"));
+            assertEquals("1.0.3",metadata.getProperty("minFrameVersion"));
             var context=new TestContext();extension.activate(context);
             assertEquals("lua",context.language);
             assertEquals("Sample Lua Runner",context.runnerTitle);
@@ -53,6 +53,16 @@ class LuaRunnerExtensionTest {
         assertThrows(InterruptedException.class,()->context.runner.prepare(run,tools(lua,luac,true)));
     }
 
+    @Test void contributesTemplatesAndParsesCompilerDiagnostics(@TempDir Path root)throws Exception{
+        var context=new TestContext();new LuaRunnerExtension().activate(context);
+        var descriptor=context.runner.descriptor();
+        assertEquals(List.of("*.lua","*.rockspec"),descriptor.projectTypes().getFirst().markers());
+        assertEquals(List.of("hello"),descriptor.templates().getFirst().arguments());
+        var request=new ProjectRunner.Request(ProjectRunner.Mode.BUILD,root,root.resolve("main.lua"),"lua","",List.of(),Map.of(),null);
+        var events=context.runner.onEvent(new ProjectRunner.Event(request,ProjectRunner.Phase.OUTPUT,"luac: main.lua:3: unexpected symbol",null));
+        assertEquals(1,events.size());assertEquals(3,events.getFirst().line());assertEquals(1,events.getFirst().column());assertEquals(Path.of("main.lua"),events.getFirst().file());
+        assertTrue(context.runner.onEvent(new ProjectRunner.Event(request,ProjectRunner.Phase.FINISHED,"",0)).isEmpty());
+    }
     @Test
     @EnabledIfSystemProperty(named="frame.example.lua.integration",matches="true")
     void runsActualLuaAndChecksSyntax(@TempDir Path root) throws Exception {

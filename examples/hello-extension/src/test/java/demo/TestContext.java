@@ -34,4 +34,32 @@ final class TestContext implements ExtensionContext {
     @Override public void registerProjectRunner(String language,String title,Set<ProjectRunner.Mode> modes,ProjectRunner runner){
         this.language=language;runnerTitle=title;this.modes=Set.copyOf(modes);this.runner=runner;
     }
+    String consoleId;
+    final FakeConsole console=new FakeConsole();
+    @Override public ch.framedev.extensions.ExtensionConsole openConsole(String id,String title){consoleId=id;return console;}
+    static final class FakeConsole implements ch.framedev.extensions.ExtensionConsole {
+        String status;final StringBuilder output=new StringBuilder();java.util.function.Consumer<String> listener;boolean closed;
+        public void append(String text){output.append(text);}
+        public void status(String text){status=text;}
+        public void progress(int percent,String text){}
+        public AutoCloseable onInput(java.util.function.Consumer<String> callback){listener=callback;return ()->listener=null;}
+        public java.util.concurrent.CompletableFuture<Integer> launch(ProcessSpec spec){throw new UnsupportedOperationException();}
+        public boolean sendInput(String text){return false;}
+        public void stop(){}
+        public boolean running(){return false;}
+        public void close(){closed=true;listener=null;}
+    }
+    ExtensionContext.DockPosition panelPosition,consolePosition;
+    Set<ExtensionContext.ActionPlacement> actionPlacements;
+    java.util.function.Consumer<ExtensionContext.WorkspaceEvent> workspaceListener;
+    @Override public void showToolPanel(String id,String title,JComponent panel,ExtensionContext.DockPosition position){
+        showRightToolPanel(id,title,panel);panelPosition=position;
+    }
+    @Override public void registerWorkbenchAction(String id,String title,Set<ExtensionContext.ActionPlacement> placements,String shortcut,Runnable action){
+        actionPlacements=Set.copyOf(placements);registerCommand(id,title,action);
+    }
+    @Override public void onWorkspaceEvent(java.util.function.Consumer<ExtensionContext.WorkspaceEvent> listener){workspaceListener=listener;}
+    @Override public ch.framedev.extensions.ExtensionConsole openConsole(String id,String title,ExtensionContext.DockPosition position){
+        consolePosition=position;return openConsole(id,title);
+    }
 }
