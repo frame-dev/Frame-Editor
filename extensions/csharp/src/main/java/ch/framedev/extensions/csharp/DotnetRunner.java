@@ -35,6 +35,10 @@ final class DotnetRunner implements ProjectRunner {
         }
         throw new IOException("No .csproj found; choose a project in Run configurations");
     }
+    @Override public Descriptor descriptor(){
+        return new Descriptor(List.of(new ProjectType("dotnet-project",".NET project",List.of("*.csproj","*.sln","*.slnx"))),
+                List.of(new ConfigTemplate("dotnet-default","Auto-detect .NET project","",List.of(),Map.of(),"")));
+    }
     @Override public Plan prepare(Request request,Tools tools)throws Exception{
         String dotnet=tools.executable("dotnet").toString();
         Path project=project(request), root=project.getParent();

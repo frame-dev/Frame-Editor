@@ -5,6 +5,11 @@ import java.nio.file.*;
 import java.util.*;
 
 final class PythonRunner implements ProjectRunner {
+    @Override public Descriptor descriptor(){
+        return new Descriptor(List.of(new ProjectType("python-project","Python project",List.of("pyproject.toml","setup.py","requirements.txt"))),
+                List.of(new ConfigTemplate("python-default","Python script","",List.of(),Map.of(),""),
+                        new ConfigTemplate("python-unbuffered","Python (unbuffered output)","",List.of(),Map.of("PYTHONUNBUFFERED","1"),"")));
+    }
     @Override public Plan prepare(Request request,Tools tools)throws Exception{
         Path interpreter=tools.pythonInterpreter(request.projectDirectory(),request.source());
         Path source=request.source();

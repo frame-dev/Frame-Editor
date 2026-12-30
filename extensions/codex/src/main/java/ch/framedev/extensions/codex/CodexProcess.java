@@ -61,7 +61,7 @@ final class CodexProcess implements AutoCloseable {
         return future.orTimeout(35,TimeUnit.SECONDS).whenComplete((r,f)->pending.remove(id));
     }
     void initialize() throws Exception {
-        request("initialize",Map.of("clientInfo",Map.of("name","frame_editor","title","Frame Editor","version","1.0.2"),"capabilities",Map.of("experimentalApi",true))).get();
+        request("initialize",Map.of("clientInfo",Map.of("name","frame_editor","title","Frame Editor","version","1.0.3"),"capabilities",Map.of("experimentalApi",true))).get();
         var message=new JsonObject();message.addProperty("method","initialized");message.add("params",new JsonObject());send(message);
     }
     // v0.180.0 dropped readOnlyAccess/access in legacy SandboxPolicy. Named permission

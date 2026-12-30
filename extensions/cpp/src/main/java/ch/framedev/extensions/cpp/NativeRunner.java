@@ -30,6 +30,10 @@ final class NativeRunner implements ProjectRunner {
         if(targets.size()!=1)throw new IOException("Choose the CMake executable target in Run configurations");
         return targets.iterator().next();
     }
+    @Override public Descriptor descriptor(){
+        return new Descriptor(List.of(new ProjectType("cmake-project","CMake project",List.of("CMakeLists.txt"))),
+                List.of(new ConfigTemplate("native-default","Auto-detect CMake or standalone source","",List.of(),Map.of(),"")));
+    }
     @Override public Plan prepare(Request request,Tools tools)throws Exception{
         boolean windows=java.io.File.separatorChar=='\\';
         Path cmake=cmakeRoot(request), root=cmake==null?request.source().getParent():cmake;
