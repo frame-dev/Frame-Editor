@@ -347,7 +347,11 @@ final class CodeTools {
         var server = d.server;
         int rev = d.revision;
         e.status.setText("Waiting for " + d.language + " server…");
-        server.query(d.area.getText(), op, 45)
+        var epoch = new java.util.concurrent.atomic.AtomicLong(-1);
+        server.query(d.area.getText(), (service,id) -> {
+                    epoch.set(server.connectionGeneration());
+                    return op.apply(service,id);
+                }, 45)
                 .whenCompleteAsync(
                         (value, error) -> {
                             if (d.server != server || !feedback.containsKey(d)) return;
@@ -358,6 +362,10 @@ final class CodeTools {
                             if (error != null) {
                                 e.status.setText("Server unavailable or command unsupported");
                                 e.status.setToolTipText(error.toString());
+                                return;
+                            }
+                            if (epoch.get() < 0 || epoch.get() != server.connectionGeneration()) {
+                                e.status.setText("Language server reconnected; retry command");
                                 return;
                             }
                             e.status();
@@ -530,7 +538,8 @@ final class CodeTools {
             var server = d.server;
             long startedAt = System.currentTimeMillis();
             e.status.setText("Finding semantic changes across project...");
-            server.rename(source, p, name).whenCompleteAsync((edit, error) -> {
+            var epoch = new java.util.concurrent.atomic.AtomicLong(-1);
+            server.rename(source, p, name, epoch::set).whenCompleteAsync((edit, error) -> {
                 if (d.server != server || !feedback.containsKey(d)) return;
                 if (error != null) {
                     e.status.setText("Rename unavailable: " + Objects.toString(error.getCause(), error.toString()));
@@ -538,7 +547,8 @@ final class CodeTools {
                 }
                 if (edit == null) { e.status.setText("No safe rename available"); return; }
                 try {
-                    if (!root.equals(WorkspaceRefactor.scope(e,d)) || revision != d.revision)
+                    if (epoch.get() < 0 || epoch.get() != server.connectionGeneration()
+                            || !root.equals(WorkspaceRefactor.scope(e,d)) || revision != d.revision)
                         throw new IOException("Project or document changed during rename");
                     var plan = WorkspaceRefactor.plan(root, edit, snapshots, startedAt);
                     if (plan.targets().isEmpty()) { e.status.setText("No changes"); return; }
@@ -546,6 +556,8 @@ final class CodeTools {
                         e.status.setText("Rename cancelled; no changes made");
                         return;
                     }
+                    if (epoch.get() != server.connectionGeneration())
+                        throw new IOException("Language server reconnected while preview was open; retry rename.");
                     WorkspaceRefactor.apply(e, plan, d);
                 } catch (Exception ex) { e.error(ex); }
             }, SwingUtilities::invokeLater);
@@ -587,7 +599,8 @@ final class CodeTools {
                 result -> {
                     if (!feedback.containsKey(d)
                             || d.revision != revision
-                            || !language.equals(d.language)) {
+                            || !language.equals(d.language)
+                            || (formatter != null && !e.formatters(language).contains(formatter))) {
                         e.status.setText("Formatting skipped · document changed");
                         return;
                     }
@@ -652,12 +665,19 @@ final class CodeTools {
         }
         if (item.getData() == null || d.server == null) return;
         var server = d.server;
+        long epoch = server.connectionGeneration();
+        if (epoch < 0) return;
         int rev = d.revision;
-        server.query(d.area.getText(), (s, id) -> s.resolveCompletionItem(item))
+        server.query(d.area.getText(), (s, id) -> {
+                    if (epoch != server.connectionGeneration())
+                        return CompletableFuture.failedFuture(new IllegalStateException("Completion server reconnected"));
+                    return s.resolveCompletionItem(item);
+                })
                 .thenAcceptAsync(
                         resolved -> {
                             if (rev != d.revision
                                     || server != d.server
+                                    || epoch != server.connectionGeneration()
                                     || !feedback.containsKey(d)
                                     || resolved == null) return;
                             if (resolved.getAdditionalTextEdits() != null)
@@ -710,6 +730,9 @@ final class CodeTools {
                         e.status.setText("No applicable text fixes");
                         return;
                     }
+                    var server = d.server;
+                    long epoch = server == null ? -1 : server.connectionGeneration();
+                    int revision = d.revision;
                     var pick =
                             JOptionPane.showInputDialog(
                                     e,
@@ -719,7 +742,10 @@ final class CodeTools {
                                     null,
                                     actions.keySet().toArray(),
                                     actions.keySet().iterator().next());
-                    if (pick != null) workspace(d, actions.get(pick));
+                    if (pick != null && server != null && d.server == server && epoch >= 0
+                            && epoch == server.connectionGeneration() && revision == d.revision)
+                        workspace(d, actions.get(pick));
+                    else if (pick != null) e.status.setText("Document or language server changed; retry Quick Fix");
                 });
     }
 

@@ -122,144 +122,138 @@ final class ProjectTools {
 
     void picker(boolean files) {
         var dialog = new JDialog(e, files ? "Search everywhere" : "Command palette", true);
+        dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
         var panel = new JPanel(new BorderLayout(0, 8));
         panel.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
         var field = new JTextField();
-        field.putClientProperty(
-                "JTextField.placeholderText",
+        field.setName("quick-open-query");
+        field.putClientProperty("JTextField.placeholderText",
                 files ? "Files and actions · type to search" : "Search commands");
         var list = list();
-        var choices = new ArrayList<Item>();
-        Runnable filter =
-                () -> {
-                    String q = field.getText().strip().toLowerCase(Locale.ROOT);
-                    list.setListData(
-                            choices.stream()
-                                    .filter(i -> i.label.toLowerCase(Locale.ROOT).contains(q))
-                                    .sorted(
-                                            Comparator.comparingInt(
-                                                    i ->
-                                                            i.label
-                                                                    .toLowerCase(Locale.ROOT)
-                                                                    .indexOf(q)))
-                                    .limit(300)
-                                    .toArray(Item[]::new));
-                    list.setSelectedIndex(0);
-                };
+        list.setName("quick-open-results");
+        var information = new JLabel(files ? "Indexing project files…" : "Type to find a command");
+        var commands = new ArrayList<ProjectFiles.Choice<Item>>();
+        e.actions.forEach((key, action) -> {
+            if (!key.equals("palette") && !key.equals("everywhere") && action.isEnabled()) {
+                String label = action.getValue(Action.NAME) + "      " + Workspace.shortcut(action);
+                commands.add(new ProjectFiles.Choice<>(label.toLowerCase(Locale.ROOT),
+                        new Item(label, () -> {
+                            dialog.dispose();
+                            SwingUtilities.invokeLater(() -> action.actionPerformed(null));
+                        })));
+            }
+        });
+        var candidates = new java.util.concurrent.atomic.AtomicReference<List<ProjectFiles.Choice<Item>>>(List.copyOf(commands));
+        var closed = new java.util.concurrent.atomic.AtomicBoolean();
+        var epoch = new java.util.concurrent.atomic.AtomicLong();
+        var task = new java.util.concurrent.atomic.AtomicReference<Thread>();
+        Runnable filter = () -> {
+            String q = field.getText().strip().toLowerCase(Locale.ROOT);
+            long sequence = epoch.incrementAndGet();
+            var old = task.getAndSet(null);
+            if (old != null) old.interrupt();
+            list.setListData(new Item[0]); // Enter must never open a stale result.
+            var snapshot = candidates.get();
+            var worker = Thread.startVirtualThread(() -> {
+                var matches = ProjectFiles.top(snapshot, q, 300,
+                        () -> closed.get() || Thread.currentThread().isInterrupted() || epoch.get() != sequence);
+                SwingUtilities.invokeLater(() -> {
+                    if (closed.get() || epoch.get() != sequence || !dialog.isDisplayable()) return;
+                    list.setListData(matches.toArray(Item[]::new));
+                    if (!matches.isEmpty()) list.setSelectedIndex(0);
+                });
+            });
+            task.set(worker);
+        };
+        var debounce = new javax.swing.Timer(70, a -> filter.run());
+        debounce.setRepeats(false);
+        dialog.addWindowListener(new WindowAdapter() {
+            @Override public void windowClosed(WindowEvent event) {
+                closed.set(true);
+                epoch.incrementAndGet();
+                debounce.stop();
+                var worker = task.getAndSet(null);
+                if (worker != null) worker.interrupt();
+            }
+        });
         if (files) {
             var root = e.projectDirectory();
-            background(
-                    e,
-                    () -> files(root),
-                    paths -> {
-                        for (var path : paths)
-                            choices.add(
-                                    new Item(
-                                            root.relativize(path).toString(),
-                                            () -> {
-                                                dialog.dispose();
-                                                e.open(path);
-                                            }));
+            var indexWorker = Thread.startVirtualThread(() -> {
+                try {
+                    var index = ProjectFiles.index(root, closed::get);
+                    if (closed.get()) return;
+                    var all = new ArrayList<ProjectFiles.Choice<Item>>(index.files().size() + commands.size());
+                    for (var choice : index.files()) {
+                        if (closed.get()) return;
+                        var path = choice.value();
+                        all.add(new ProjectFiles.Choice<>(choice.normalized(),
+                                new Item(root.relativize(path).toString(), () -> {
+                                    dialog.dispose();
+                                    e.open(path);
+                                })));
+                    }
+                    all.addAll(commands);
+                    candidates.set(List.copyOf(all));
+                    SwingUtilities.invokeLater(() -> {
+                        if (closed.get() || !dialog.isDisplayable()) return;
+                        information.setText(index.files().size() + " files indexed"
+                                + (index.limited() ? " · scan limit reached; open a smaller folder to find other files" : ""));
                         filter.run();
                     });
-        }
-        {
-            e.actions.forEach(
-                    (key, action) -> {
-                        if (!key.equals("palette")
-                                && !key.equals("everywhere")
-                                && action.isEnabled())
-                            choices.add(
-                                    new Item(
-                                            action.getValue(Action.NAME)
-                                                    + "      "
-                                                    + Workspace.shortcut(action),
-                                            () -> {
-                                                dialog.dispose();
-                                                SwingUtilities.invokeLater(
-                                                        () -> action.actionPerformed(null));
-                                            }));
+                } catch (Exception ex) {
+                    SwingUtilities.invokeLater(() -> {
+                        if (!closed.get() && dialog.isDisplayable())
+                            information.setText("Could not index project: " + ex.getMessage());
                     });
-            filter.run();
+                }
+            });
+            dialog.addWindowListener(new WindowAdapter() {
+                @Override public void windowClosed(WindowEvent event) { indexWorker.interrupt(); }
+            });
         }
-        field.getDocument()
-                .addDocumentListener(
-                        new DocumentListener() {
-                            public void insertUpdate(DocumentEvent event) {
-                                filter.run();
-                            }
-
-                            public void removeUpdate(DocumentEvent event) {
-                                filter.run();
-                            }
-
-                            public void changedUpdate(DocumentEvent event) {}
-                        });
-        field.addKeyListener(
-                new KeyAdapter() {
-                    public void keyPressed(KeyEvent event) {
-                        int k = event.getKeyCode();
-                        if (k == KeyEvent.VK_UP || k == KeyEvent.VK_DOWN) {
-                            int i =
-                                    Math.max(
-                                            0,
-                                            Math.min(
-                                                    list.getModel().getSize() - 1,
-                                                    list.getSelectedIndex()
-                                                            + (k == KeyEvent.VK_UP ? -1 : 1)));
-                            list.setSelectedIndex(i);
-                            list.ensureIndexIsVisible(i);
-                            event.consume();
-                        }
-                    }
-                });
+        field.getDocument().addDocumentListener(new DocumentListener() {
+            private void changed() {
+                epoch.incrementAndGet();
+                list.setListData(new Item[0]);
+                debounce.restart();
+            }
+            public void insertUpdate(DocumentEvent event) { changed(); }
+            public void removeUpdate(DocumentEvent event) { changed(); }
+            public void changedUpdate(DocumentEvent event) {}
+        });
+        field.addKeyListener(new KeyAdapter() {
+            public void keyPressed(KeyEvent event) {
+                int k = event.getKeyCode();
+                if ((k == KeyEvent.VK_UP || k == KeyEvent.VK_DOWN) && list.getModel().getSize() > 0) {
+                    int i = Math.max(0, Math.min(list.getModel().getSize() - 1,
+                            list.getSelectedIndex() + (k == KeyEvent.VK_UP ? -1 : 1)));
+                    list.setSelectedIndex(i);
+                    list.ensureIndexIsVisible(i);
+                    event.consume();
+                }
+            }
+        });
         field.addActionListener(a -> activate(list));
         panel.add(field, BorderLayout.NORTH);
         panel.add(new JScrollPane(list));
+        panel.add(information, BorderLayout.SOUTH);
         dialog.setContentPane(panel);
         dialog.setSize(Math.min(600, e.getWidth()), Math.min(420, e.getHeight()));
-        dialog.getRootPane()
-                .registerKeyboardAction(
-                        a -> dialog.dispose(),
-                        KeyStroke.getKeyStroke("ESCAPE"),
-                        JComponent.WHEN_IN_FOCUSED_WINDOW);
+        dialog.getRootPane().registerKeyboardAction(a -> dialog.dispose(),
+                KeyStroke.getKeyStroke("ESCAPE"), JComponent.WHEN_IN_FOCUSED_WINDOW);
         dialog.setLocationRelativeTo(e);
+        filter.run();
         dialog.setVisible(true);
     }
 
     static List<Path> files(Path root) throws IOException {
         var paths = new ArrayList<Path>();
-        var skip =
-                Set.of(
-                        ".git",
-                        ".idea",
-                        "target",
-                        "node_modules",
-                        ".gradle",
-                        "build",
-                        "__pycache__",
-                        ".venv");
-        Files.walkFileTree(
-                root,
-                new SimpleFileVisitor<>() {
-                    public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-                        return !dir.equals(root) && skip.contains(dir.getFileName().toString())
-                                ? FileVisitResult.SKIP_SUBTREE
-                                : FileVisitResult.CONTINUE;
-                    }
-
-                    public FileVisitResult visitFile(Path path, BasicFileAttributes attrs) {
-                        if (attrs.isRegularFile()) paths.add(path);
-                        return FileVisitResult.CONTINUE;
-                    }
-
-                    public FileVisitResult visitFileFailed(Path path, IOException error) {
-                        return FileVisitResult.CONTINUE;
-                    }
-                });
+        ProjectFiles.walk(root, () -> Thread.currentThread().isInterrupted(),
+                (path, attrs) -> { paths.add(path); return true; });
         paths.sort(Comparator.naturalOrder());
         return paths;
     }
+
 
     void go(Path path, int line, int column) {
         if (e.current() != null && path.equals(e.current().path)) e.navigation.mark();
@@ -278,48 +272,41 @@ final class ProjectTools {
                 () -> go(p, line, col));
     }
 
+    private Thread searchWorker;
+    private long searchVersion;
+
     void search() {
-        String query =
-                JOptionPane.showInputDialog(
-                        e,
-                        "Find text in project",
-                        e.current() == null ? "" : e.current().area.getSelectedText());
+        String query = JOptionPane.showInputDialog(e, "Find text in project",
+                e.current() == null ? "" : e.current().area.getSelectedText());
         if (query == null || query.isEmpty()) return;
         var root = e.projectDirectory();
         var drafts = new HashMap<Path, String>();
         for (var d : e.documents.values())
             if (d.path != null && d.dirty) drafts.put(d.path, d.area.getText());
-        e.status.setText("Searching…");
-        background(
-                e,
-                () -> {
-                    var hits = new ArrayList<Item>();
-                    for (var p : files(root)) {
-                        try {
-                            if (Files.size(p) > 4_000_000) continue;
-                            String text =
-                                    drafts.containsKey(p) ? drafts.get(p) : Files.readString(p);
-                            if (text.indexOf(0) >= 0) continue;
-                            int line = 0;
-                            for (var it = text.lines().iterator(); it.hasNext(); line++) {
-                                String s = it.next();
-                                for (int i = s.indexOf(query);
-                                        i >= 0;
-                                        i = s.indexOf(query, i + query.length())) {
-                                    hits.add(hit(root, p, line, i, s.strip()));
-                                    if (hits.size() >= 1000) return hits;
-                                }
-                            }
-                        } catch (IOException ignored) {
-                        }
-                    }
-                    return hits;
-                },
-                items -> {
-                    e.status.setText(items.size() + " matches");
+        long id = ++searchVersion;
+        if (searchWorker != null) searchWorker.interrupt();
+        e.status.setText("Searching project…");
+        searchWorker = Thread.startVirtualThread(() -> {
+            try {
+                var data = ProjectFiles.search(root, query, drafts, () -> Thread.currentThread().isInterrupted());
+                if (Thread.currentThread().isInterrupted()) return;
+                var items = data.hits().stream().map(match -> hit(root, match.path(), match.line(),
+                        match.column(), match.text())).toList();
+                SwingUtilities.invokeLater(() -> {
+                    if (!e.isDisplayable() || id != searchVersion || !Objects.equals(root, e.projectDirectory())) return;
+                    e.status.setText(items.size() + (items.size() >= ProjectFiles.MAX_MATCHES ? "+ matches (limit reached)"
+                            : " matches") + (data.walk().limited() ? " · scan limit reached" : ""));
                     results(e, "Find · " + query, items);
                 });
+            } catch (Exception ex) {
+                if (Thread.currentThread().isInterrupted()) return;
+                SwingUtilities.invokeLater(() -> {
+                    if (e.isDisplayable() && id == searchVersion) e.error(ex);
+                });
+            }
+        });
     }
+
 
     record Profile(String name, String command, String arguments, String env, String directory) {
         List<String> args(Path root, Path file) {
@@ -388,8 +375,67 @@ final class ProjectTools {
         return pkg.find() ? pkg.group(1) + "." + name : name;
     }
 
+    /** Called by the ordinary toolbar Run before falling back to single-source Java.
+     * Returns true when this is a managed project, even if launch was cancelled. */
+    boolean runManagedJava(ch.framedev.editor.DocumentTab current) {
+        if (current == null || current.readOnly()) return false;
+        Path file = current.path;
+        var managed = ManagedJavaRun.detect(file);
+        if (managed == null) return false;
+        boolean gradle = !managed.maven();
+        if (managed.maven() && managed.gradle()) {
+            Object choice = JOptionPane.showInputDialog(e, "Choose build system", "Run Java",
+                    JOptionPane.QUESTION_MESSAGE, null, new String[]{"Maven", "Gradle"}, "Maven");
+            if (choice == null) return true;
+            gradle = choice.equals("Gradle");
+        }
+        boolean test = ManagedJavaRun.testSource(managed.module(), file);
+        String main = test ? ManagedJavaRun.qualifiedClass(file, current.area.getText())
+                : suggestedMain(file, current.area.getText());
+        if (main.isBlank() && !gradle && !test) {
+            main = JOptionPane.showInputDialog(e, "Main class (empty = configured Maven exec.mainClass)", "");
+            if (main == null) return true;
+            main = main.strip();
+        }
+        if (!main.isBlank() && !ManagedJavaRun.validMain(main)) {
+            e.error(new IOException("Enter a fully qualified Java main class."));
+            return true;
+        }
+        Path owner = gradle ? ManagedJavaRun.gradleRoot(managed.module())
+                : ManagedJavaRun.mavenWrapperRoot(managed.module());
+        for (var document : e.documents.values())
+            if (document.path != null && document.path.startsWith(owner) && document.dirty
+                    && !e.save(document, false)) return true;
+        if (!main.isBlank() && !test) {
+            e.terminals.execute(managed.module(), "Run · " + main,
+                    ManagedJavaRun.runnerCommand(file, main, gradle), Map.of());
+            return true;
+        }
+        // Without an active main, honor the explicitly configured application entry point.
+        var tasks = test ? ManagedJavaRun.testTasks(managed.module(), gradle, main)
+                : gradle ? List.of("--project-dir", managed.module().toString(), "run")
+                : List.of("-f", managed.module().resolve("pom.xml").toString(), "compile",
+                        "org.codehaus.mojo:exec-maven-plugin:3.6.3:java");
+        var command = new ArrayList<>(buildCommand(owner, gradle, tasks));
+        var env = new HashMap<String,String>();
+        try {
+            if (gradle) {
+                Path java = ch.framedev.config.JdkHomes.choose(8,
+                        ch.framedev.config.JdkHomes.gradleMaxJava(owner), "FRAME_GRADLE_JAVA_HOME");
+                env.put("JAVA_HOME", java.toString());
+                if (command.getFirst().equals("java"))
+                    command.set(0, ch.framedev.config.JdkHomes.javaExecutable(java).toString());
+            } else if (Platform.environment("JAVA_HOME") == null)
+                env.put("JAVA_HOME", System.getProperty("java.home"));
+            e.terminals.execute(managed.module(), (gradle ? "Gradle" : "Maven") + (test ? " · Test " + main : " · configured run"), command, env);
+        } catch (IOException ex) { e.error(ex); }
+        return true;
+    }
+
+
     void runProject() {
         var current = e.current();
+        if (runManagedJava(current)) return;
         Path file = current == null ? null : current.path;
         Path root = buildRoot(e.projectDirectory(), file);
         boolean maven = Files.isRegularFile(root.resolve("pom.xml"));

@@ -22,6 +22,13 @@ final class Zoom {
         return before != after;
     }
 
+    int offset() { return offset; }
+
+    void restore(int value) {
+        remainder = 0;
+        offset = Math.clamp(value, -64, 64);
+    }
+
     void reset() {
         remainder = 0;
         offset = 0;

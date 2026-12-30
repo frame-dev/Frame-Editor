@@ -88,6 +88,9 @@ final class SettingsDialog extends JDialog {
         var workbench = new WorkbenchLayoutEditor(draft.layout, editor.actions);
         block(workbench, "menu action toolbar activity bar add remove reorder customize navigation");
 
+        page("Memory", "Live Frame Editor heap usage and maximum heap for the next startup.");
+        row("Java heap memory", button("Change startup memory...", () -> MemoryIndicator.showSettings(editor, this)), "ram JVM heap maximum limit restart");
+
         page("Terminal", "Leave the shell blank to use the system shell.");
         shell.setText((String) prefs.data().get("shell"));
         shell.putClientProperty("JTextField.placeholderText", "System shell");

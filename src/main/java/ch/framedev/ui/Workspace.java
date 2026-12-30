@@ -32,16 +32,18 @@ final class Workspace {
                         "debug",
                         "run",
                         "runProject",
+                        "runConfig",
                         "stopRun",
                         "stopDebug",
                         "terminal",
                         "newTerminal",
                         "settings")
                 .contains(id)) {
-            b.setIcon(new Glyph(id.equals("runProject") ? "run" : id, 18));
-            b.setHideActionText(!id.equals("run") && !id.equals("runProject") && !id.equals("stopRun"));
+            b.setIcon(new Glyph(id.equals("runProject") ? "run" : id.equals("runConfig") ? "settings" : id, 18));
+            b.setHideActionText(!List.of("run", "runProject", "runConfig", "debug", "stopRun").contains(id));
         }
         if (id.equals("stopRun")) b.setText("Stop");
+        if (id.equals("runConfig")) b.setText("Run Config");
         b.setToolTipText(action.getValue(Action.NAME) + "  " + shortcut(action));
         b.putClientProperty("JButton.buttonType", "toolBarButton");
         b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
@@ -60,7 +62,7 @@ final class Workspace {
         return (mods.isEmpty() ? "" : mods + "+") + KeyEvent.getKeyText(key.getKeyCode());
     }
 
-    static JMenuBar header(Actions actions, Yaml layout) {
+    static JMenuBar header(Actions actions, Yaml layout, Editor editor) {
         var ids = layout.list("toolbar");
         var tools = Box.createHorizontalBox();
         var compact = new JMenu("Tools");
@@ -119,16 +121,51 @@ final class Workspace {
         }
         bar.add(more);
         bar.add(Box.createHorizontalGlue());
+        var runActions = List.of("run", "runProject", "runConfig", "debug", "stopRun", "stopDebug");
+        boolean grouped = ids.contains("run");
         for (String id : ids) {
             if (id.equals("undo") || id.equals("find") || id.equals("run"))
                 tools.add(Box.createHorizontalStrut(12));
-            tools.add(tool(actions, id));
             compact.add(actions.get(id));
+            if (grouped && runActions.contains(id)) {
+                if (id.equals("run")) tools.add(runGroup(actions, ids, editor));
+            } else tools.add(tool(actions, id));
         }
+        if (grouped) compact.add(RunConfigurations.savedMenu(editor));
         compact.setVisible(false);
         bar.add(tools);
         bar.add(compact);
         return bar;
+    }
+
+    private static JComponent runGroup(Actions actions, List<String> ids, Editor editor) {
+        var group = Box.createHorizontalBox();
+        group.setName("frameRunGroup");
+        group.add(tool(actions, "run"));
+        var dropdown = new JButton("▾");
+        dropdown.setName("frameRunDropdown");
+        dropdown.getAccessibleContext().setAccessibleName("Run options");
+        dropdown.setToolTipText("Run project, configurations, debug and stop");
+        dropdown.putClientProperty("JButton.buttonType", "toolBarButton");
+        dropdown.setMargin(new Insets(5, 9, 5, 9));
+        dropdown.setFont(dropdown.getFont().deriveFont(Font.BOLD, 18f));
+        dropdown.setPreferredSize(new Dimension(34, Math.max(30, dropdown.getPreferredSize().height)));
+        dropdown.setFocusable(false);
+        dropdown.addActionListener(event -> {
+            var popup = new JPopupMenu("Run options");
+            if (ids.contains("runProject")) popup.add(actions.get("runProject"));
+            if (ids.contains("runConfig")) {
+                popup.add(actions.get("runConfig"));
+                popup.add(RunConfigurations.savedMenu(editor));
+            }
+            if (ids.contains("debug")) popup.add(actions.get("debug"));
+            if (ids.contains("stopRun") || ids.contains("stopDebug")) popup.addSeparator();
+            if (ids.contains("stopRun")) popup.add(actions.get("stopRun"));
+            if (ids.contains("stopDebug")) popup.add(actions.get("stopDebug"));
+            popup.show(dropdown, 0, dropdown.getHeight());
+        });
+        group.add(dropdown);
+        return group;
     }
 
     static JPanel sidebar(Explorer explorer, Actions actions) {

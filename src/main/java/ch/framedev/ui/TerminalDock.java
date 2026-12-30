@@ -33,18 +33,59 @@ import javax.swing.*;
 
 final class TerminalDock extends JTabbedPane {
     private final Editor editor;
+    final DockManager docks;
     private final java.util.Map<Component, Shell> runs = new java.util.IdentityHashMap<>();
+    // One automatic Run/Test/Build console per editor. The + button still opens separate shells.
+    private final java.util.Set<Component> automaticTabs =
+            java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+
+    private Component automaticTab() {
+        for (int i = 0; i < getTabCount(); i++) {
+            Component tab = getComponentAt(i);
+            if (automaticTabs.contains(tab)) return tab;
+        }
+        return null;
+    }
+
+    private static boolean isConsole(Component component) {
+        return component instanceof Session || component != null && "frameTerminalPending".equals(component.getName());
+    }
+
+    void toggleConsole(Path directory) {
+        Component selected = getSelectedComponent();
+        if (isConsole(selected) && isShowing()) {
+            editor.showTerminal(false);
+            return;
+        }
+        if (!isConsole(selected)) {
+            selected = automaticTab();
+            if (selected == null) {
+                for (int i = 0; i < getTabCount(); i++) if (isConsole(getComponentAt(i))) {
+                    selected = getComponentAt(i);
+                    break;
+                }
+            }
+        }
+        if (selected == null) open(directory);
+        else {
+            editor.showTerminal(true);
+            setSelectedComponent(selected);
+            focusShell();
+        }
+    }
     private final java.util.Set<Component> stopping = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
 
     TerminalDock(Editor editor) {
         super(TOP, SCROLL_TAB_LAYOUT);
         this.editor = editor;
+        docks = new DockManager(editor,this);
         setMinimumSize(new Dimension(0, 98));
         putClientProperty("JTabbedPane.tabClosable", true);
         putClientProperty(
                 "JTabbedPane.tabCloseCallback",
                 (java.util.function.IntConsumer) index -> close(getComponentAt(index)));
         var buttons = Box.createHorizontalBox();
+        buttons.add(docks.selector(this));
         buttons.add(Workspace.tool(editor.actions, "stopRun"));
         buttons.add(Workspace.tool(editor.actions, "newTerminal"));
         buttons.add(Workspace.tool(editor.actions, "terminal"));
@@ -122,12 +163,9 @@ final class TerminalDock extends JTabbedPane {
                 () -> Runners.command(runner, file));
     }
 
-    void panel(String title, Component component) {
-        editor.config.theme.paintToolPanel(component);
-        if (indexOfComponent(component) < 0) addTab(title, component);
-        setSelectedComponent(component);
-        editor.showTerminal(true);
-    }
+    void panel(String title, Component component) { docks.show(title,component); }
+    void removeTool(String title) { docks.removeTitle(title); }
+    boolean hasToolTabs() { return getTabCount()>0 || docks.hasTools(); }
 
     void execute(
             Path directory, String title, List<String> args, java.util.Map<String, String> env) {
@@ -160,7 +198,29 @@ final class TerminalDock extends JTabbedPane {
                        java.util.Map<String, String> environment, Runnable onSuccess) {
         var pending =
                 new JLabel(run ? "Starting program…" : "Starting shell…", SwingConstants.CENTER);
-        addTab(title, new Glyph(run ? "run" : "terminal", 16), pending, path.toString());
+        pending.setName("frameTerminalPending");
+        Component previous = run ? automaticTab() : null;
+        if (previous != null && (!(previous instanceof Session) || runs.containsKey(previous)
+                || stopping.contains(previous))) {
+            setSelectedComponent(previous);
+            editor.showTerminal(true);
+            if (onSuccess != null) editor.projectStatus("Dependency refresh not started: another command is running", true);
+            editor.notifyUser("A command is already running",
+                    "Stop it or wait for it to finish before starting another Run, Test or Build.", false);
+            return;
+        }
+        if (previous == null) {
+            addTab(title, new Glyph(run ? "run" : "terminal", 16), pending, path.toString());
+        } else {
+            int index = indexOfComponent(previous);
+            automaticTabs.remove(previous);
+            setComponentAt(index, pending);
+            setTitleAt(index, title);
+            setIconAt(index, new Glyph("run", 16));
+            setToolTipTextAt(index, path.toString());
+            ((Session) previous).close();
+        }
+        if (run) automaticTabs.add(pending);
         setSelectedComponent(pending);
         editor.showTerminal(true);
 
@@ -192,16 +252,16 @@ final class TerminalDock extends JTabbedPane {
                                         process -> {
                                             int tab = indexOfComponent(session);
                                             if (!stopping.contains(session)) {
-                                                if (tab >= 0 && onSuccess != null) {
-                                                    if (process.exitValue() == 0) onSuccess.run();
-                                                    else editor.projectStatus("Dependency refresh failed (" + process.exitValue() + ")", true);
-                                                }
                                                 runs.remove(session);
                                                 updateStop();
                                                 if (tab >= 0)
-                                                    setTitleAt(
-                                                        tab,
-                                                        title + " · exit " + process.exitValue());
+                                                    setTitleAt(tab, title + " · exit " + process.exitValue());
+                                                if (tab >= 0 && process.exitValue() != 0) {
+                                                    editor.notifyUser(title + " failed", "Process exited with code " + process.exitValue() + ". See terminal output.", true, "View output", () -> {
+                                                        if (indexOfComponent(session) >= 0) { editor.showTerminal(true); setSelectedComponent(session); }
+                                                    });
+                                                    if (onSuccess != null) editor.projectStatus("Dependency refresh failed (" + process.exitValue() + ")", true);
+                                                } else if (tab >= 0 && onSuccess != null) onSuccess.run();
                                             }
                                         },
                                         SwingUtilities::invokeLater);
@@ -210,6 +270,7 @@ final class TerminalDock extends JTabbedPane {
                                 ignored -> SwingUtilities.invokeLater(() -> close(session)));
                     }
                     setComponentAt(index, session);
+                    if (automaticTabs.remove(pending)) automaticTabs.add(session);
                     session.start();
                     updateStop();
                     if (getSelectedComponent() == session) focusShell();
@@ -236,6 +297,7 @@ final class TerminalDock extends JTabbedPane {
     }
 
     void apply(Theme theme) {
+        docks.apply(theme);
         for (int i = 0; i < getTabCount(); i++)
             if (getComponentAt(i) instanceof Session session) session.apply(theme);
             else theme.paintToolPanel(getComponentAt(i));
@@ -244,7 +306,9 @@ final class TerminalDock extends JTabbedPane {
     private void close(Component tab) {
         if (indexOfComponent(tab) < 0) return;
         runs.remove(tab);
+        automaticTabs.remove(tab);
         stopping.remove(tab);
+        docks.forget(tab);
         remove(tab);
         updateStop();
         if (tab instanceof Session session) session.close();
@@ -252,6 +316,7 @@ final class TerminalDock extends JTabbedPane {
     }
 
     void closeAll() {
+        docks.clearSides();
         while (getTabCount() > 0) close(getComponentAt(0));
     }
 
@@ -371,8 +436,47 @@ final class TerminalDock extends JTabbedPane {
             return new ShellPanel((Settings) settings, buffer, state);
         }
 
+        @Override
+        protected JScrollBar createScrollBar() {
+            // JediTerm normally installs BasicScrollBarUI, bypassing the Frame theme.
+            // Preserve its search-result markers without replacing the scrollback model.
+            return new JScrollBar() {
+                @Override public void updateUI() {
+                    setUI(new com.formdev.flatlaf.ui.FlatScrollBarUI() {
+                        @Override protected void paintTrack(Graphics g, JComponent c, Rectangle bounds) {
+                            super.paintTrack(g, c, bounds);
+                            var panel = Session.this.getTerminalPanel();
+                            var result = panel == null ? null : panel.getFindResult();
+                            if (result == null) return;
+                            var model = getModel();
+                            int span = model.getMaximum() - model.getMinimum();
+                            if (span <= 0 || bounds.height <= 0) return;
+                            g.setColor(DockStyle.color("Component.accentColor", Color.ORANGE));
+                            int height = Math.max(2, bounds.height / span);
+                            for (var item : result.getItems()) {
+                                int y = Math.clamp(bounds.height * item.getStart().y / span, 0,
+                                        Math.max(0, bounds.height - height));
+                                g.fillRect(bounds.x, bounds.y + y, bounds.width, height);
+                            }
+                        }
+                    });
+                }
+            };
+        }
+
         void apply(Theme theme) {
             ((ShellPanel) getTerminalPanel()).apply(theme);
+            // Refresh the themed delegate after a palette change, without losing terminal state.
+            applyScrollbars(this);
+        }
+
+        private static void applyScrollbars(Container parent) {
+            for (Component component : parent.getComponents()) {
+                if (component instanceof JScrollBar bar) {
+                    bar.putClientProperty("JScrollBar.showButtons", false);
+                    bar.updateUI();
+                } else if (component instanceof Container nested) applyScrollbars(nested);
+            }
         }
     }
 

@@ -26,6 +26,28 @@ class PackageDesktop {
         }
     }
 
+    private static void verifyMemoryLaunch(Path javaExecutable, Path jar, Path home) throws Exception {
+        Path config = Files.createDirectories(home.resolve(".framedev").resolve("editor"));
+        Files.writeString(config.resolve("max-heap-mib.txt"), "512");
+        for (boolean override : List.of(false, true)) {
+            var args = new ArrayList<>(List.of(javaExecutable.toString(), "-Djava.awt.headless=true",
+                    "-Duser.home=" + home));
+            if (override) args.add("-Xmx384m");
+            args.addAll(List.of("-jar", jar.toString(), "--memory-info"));
+            Process child = new ProcessBuilder(args).redirectErrorStream(true).start();
+            String output;
+            try (var in = child.getInputStream()) {
+                output = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            }
+            int exit = child.waitFor();
+            String expected = override ? "heap maximum MiB: 384; managed=false"
+                    : "heap maximum MiB: 512; managed=true";
+            if (exit != 0 || !output.contains(expected))
+                throw new IOException("Packaged memory self-test failed: " + output);
+            System.out.print(output);
+        }
+    }
+
     private static void packageWindows(Path root, Path build, String version) throws Exception {
         Path jar = build.resolve("FrameEditor.jar");
         if (!Files.isRegularFile(jar)) throw new IOException("Build "+jar+" first.");
@@ -59,7 +81,7 @@ class PackageDesktop {
             if (new ProcessBuilder(bin.resolve("java.exe").toString(), "-Djava.awt.headless=true", "-cp", stage + java.io.File.pathSeparator + jar, "ch.framedev.ui.FrameIcon", "256", ico.toString()).inheritIO().start().waitFor() != 0) throw new IOException("Icon generation failed");
             var command = new ArrayList<>(List.of(jpackage.toString(), "--type", "app-image", "--name", "FrameEditor",
                     "--vendor", "FrameDev", "--app-version", version, "--input", input.toString(),
-                    "--main-jar", "FrameEditor.jar", "--main-class", "ch.framedev.Main", "--dest", images.toString(),
+                    "--main-jar", "FrameEditor.jar", "--main-class", "ch.framedev.FrameLauncher", "--dest", images.toString(),
                     "--java-options", "--enable-native-access=ALL-UNNAMED", "--icon", ico.toString()));
             String configuredRuntime = System.getenv("FRAME_PACKAGE_RUNTIME");
             if (configuredRuntime != null && !configuredRuntime.isBlank()) {
@@ -87,6 +109,7 @@ class PackageDesktop {
             int smoke = new ProcessBuilder(bundledJava.toString(), "-Djava.awt.headless=true", "-jar",
                     packagedJar.toString(), "--self-test").inheritIO().start().waitFor();
             if (smoke != 0) throw new IOException("Packaged Java self-test failed: " + smoke);
+            verifyMemoryLaunch(bundledJava, packagedJar, stage.resolve("memory-test-home"));
             try (var zip = new ZipOutputStream(new BufferedOutputStream(Files.newOutputStream(localZip), 1024 * 1024));
                  var files = Files.walk(image)) {
                 for (Path path : files.sorted().toList()) {

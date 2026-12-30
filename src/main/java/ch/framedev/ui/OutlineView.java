@@ -23,7 +23,11 @@ final class OutlineView extends JPanel {
     private static final Pattern HEADING=Pattern.compile("^(#{1,6})\\s+(.+)");
     private static final Pattern KEY=Pattern.compile("^[\\\"']?([\\p{L}\\p{N}_.$-]+)[\\\"']?\\s*:");
     private final JTextField filter=new JTextField();
-    private final JLabel fileName=new JLabel("No file open"), summary=new JLabel("No symbols");
+    private final JLabel fileName = new JLabel("No file open"), summary = new JLabel("No symbols");
+    private final JLabel title = DockStyle.label("STRUCTURE", "structure");
+    private final JPanel header = new JPanel(new BorderLayout(6, 0));
+    private final JPanel details = new JPanel(new BorderLayout(4, 5));
+    private final JButton expand, hide;
     private final JTree tree=new JTree(new DefaultMutableTreeNode("Symbols"));
     private final JScrollPane scroll=new JScrollPane(tree);
     private final java.util.function.BiConsumer<DocumentTab,Symbol> activate;
@@ -32,40 +36,115 @@ final class OutlineView extends JPanel {
     private long generation;
     private boolean rebuilding,collapsed;
 
-    OutlineView(Runnable close,java.util.function.BiConsumer<DocumentTab,Symbol> activate){
-        super(new BorderLayout(0,4));this.activate=activate;
-        var title=new JLabel("OUTLINE");title.setFont(title.getFont().deriveFont(Font.BOLD,11f));
-        var controls=new JPanel(new FlowLayout(FlowLayout.RIGHT,2,0));
-        var expand=new JButton("−");expand.setToolTipText("Collapse or expand all symbols");
-        expand.setMargin(new Insets(1,6,1,6));
-        expand.addActionListener(e->{collapsed=!collapsed;applyExpansion();expand.setText(collapsed?"+":"−");});
-        var hide=new JButton("×");hide.setMargin(new Insets(1,6,1,6));hide.setToolTipText("Hide Outline");hide.addActionListener(e->close.run());
-        controls.add(expand);controls.add(hide);
-        var header=new JPanel(new BorderLayout());header.add(title);header.add(controls,BorderLayout.EAST);
-        var top=new JPanel(new BorderLayout(4,4));top.setBorder(BorderFactory.createEmptyBorder(6,10,3,8));
-        var info=new JPanel(new BorderLayout());fileName.setFont(fileName.getFont().deriveFont(Font.BOLD,12f));info.add(fileName);info.add(summary,BorderLayout.EAST);
-        top.add(header,BorderLayout.NORTH);top.add(info,BorderLayout.CENTER);
-        filter.putClientProperty("JTextField.placeholderText","Filter symbols…");filter.setToolTipText("Filter by symbol name or kind");
-        filter.putClientProperty("JTextField.leadingIcon",new Glyph("find",14));top.add(filter,BorderLayout.SOUTH);
-        add(top,BorderLayout.NORTH);add(scroll);
-        setMinimumSize(new Dimension(0,96));
-        tree.setRootVisible(false);tree.setShowsRootHandles(true);tree.setRowHeight(25);tree.setBorder(BorderFactory.createEmptyBorder(2,5,5,4));tree.setToggleClickCount(2);tree.getSelectionModel().setSelectionMode(TreeSelectionModel.SINGLE_TREE_SELECTION);
-        scroll.setBorder(BorderFactory.createEmptyBorder());
-        tree.setCellRenderer((t,value,selected,expanded,leaf,row,focus)->{
-            var node=(DefaultMutableTreeNode)value;
-            if(!(node.getUserObject() instanceof Symbol symbol)) {
-                var label=new JLabel(Objects.toString(node.getUserObject()));label.setOpaque(false);label.setForeground(UIManager.getColor("Frame.muted"));return label;
-            }
-            var cell=new JPanel(new BorderLayout(6,0));cell.setOpaque(true);cell.setBackground(selected?UIManager.getColor("Tree.selectionBackground"):tree.getBackground());
-            var name=new JLabel(symbol.name());name.setIcon(new SymbolIcon(symbol.kind()));name.setIconTextGap(7);name.setFont(tree.getFont());name.setForeground(selected?UIManager.getColor("Tree.selectionForeground"):tree.getForeground());
-            var line=new JLabel(Integer.toString(symbol.line()+1));line.setFont(tree.getFont().deriveFont(10f));line.setForeground(selected?UIManager.getColor("Tree.selectionForeground"):UIManager.getColor("Frame.muted"));
-            cell.add(name);cell.add(line,BorderLayout.EAST);cell.setBorder(BorderFactory.createEmptyBorder(2,3,2,7));cell.setToolTipText(symbol.kind()+" "+symbol.name()+" • Line "+(symbol.line()+1));return cell;
+    OutlineView(Runnable close, java.util.function.BiConsumer<DocumentTab, Symbol> activate) {
+        this(close,activate,null);
+    }
+
+    OutlineView(Runnable close, java.util.function.BiConsumer<DocumentTab, Symbol> activate,
+                java.util.function.Consumer<JButton> dock) {
+        super(new BorderLayout());
+        this.activate = activate;
+        setName("structurePanel");
+        tree.setName("structureTree");
+        filter.setName("structureFilter");
+        fileName.setName("structureFile");
+        summary.setName("structureSummary");
+        header.setName("structureHeader");
+        var controls = new JPanel(new FlowLayout(FlowLayout.RIGHT, 2, 0));
+        expand = new JButton();
+        expand.setIcon(new CollapseIcon(false, false));
+        expand.setToolTipText("Collapse all symbols");
+        expand.getAccessibleContext().setAccessibleName("Collapse or expand all symbols");
+        expand.addActionListener(e -> {
+            collapsed = !collapsed;
+            applyExpansion();
+            expand.setIcon(new CollapseIcon(collapsed, false));
+            expand.setToolTipText(collapsed ? "Expand all symbols" : "Collapse all symbols");
         });
-        tree.addTreeSelectionListener(e->{if(!rebuilding&&tree.getLastSelectedPathComponent() instanceof DefaultMutableTreeNode n&&n.getUserObject() instanceof Symbol s&&document!=null)activate.accept(document,s);});
-        filter.getDocument().addDocumentListener(new DocumentListener(){public void insertUpdate(DocumentEvent e){rebuild();}public void removeUpdate(DocumentEvent e){rebuild();}public void changedUpdate(DocumentEvent e){rebuild();}});
+        hide = new JButton();
+        hide.setIcon(new CollapseIcon(false, true));
+        hide.setToolTipText("Hide Structure");
+        hide.getAccessibleContext().setAccessibleName("Hide Structure");
+        hide.addActionListener(e -> close.run());
+        for (JButton button : List.of(expand, hide)) {
+            DockStyle.tool(button);
+            controls.add(button);
+        }
+        if(dock!=null) {
+            var pin=new JButton("Dock");
+            pin.setToolTipText("Move Structure left, right, bottom or back to Explorer");
+            DockStyle.tool(pin);
+            pin.addActionListener(e->dock.accept(pin));
+            controls.add(pin);
+        }
+        header.add(title, BorderLayout.CENTER);
+        header.add(controls, BorderLayout.EAST);
+
+        var top = new JPanel(new BorderLayout());
+        top.add(header, BorderLayout.NORTH);
+        var info = new JPanel(new BorderLayout(6, 0));
+        fileName.putClientProperty("html.disable", true);
+        fileName.setFont(fileName.getFont().deriveFont(Font.BOLD, 12f));
+        fileName.setIcon(new Glyph("page", 15));
+        fileName.setIconTextGap(6);
+        summary.setFont(summary.getFont().deriveFont(Font.PLAIN, 11f));
+        info.add(fileName);
+        info.add(summary, BorderLayout.EAST);
+        details.add(info, BorderLayout.NORTH);
+        filter.putClientProperty("JTextField.placeholderText", "Filter symbols...");
+        filter.putClientProperty("JTextField.leadingIcon", new Glyph("find", 14));
+        filter.setToolTipText("Filter by symbol name or kind");
+        filter.getAccessibleContext().setAccessibleName("Filter structure symbols");
+        details.add(filter, BorderLayout.CENTER);
+        top.add(details, BorderLayout.CENTER);
+        add(top, BorderLayout.NORTH);
+        add(scroll);
+        setMinimumSize(new Dimension(0, 96));
+        DockStyle.tree(tree);
+        tree.getSelectionModel().setSelectionMode(TreeSelectionModel.SINGLE_TREE_SELECTION);
+        scroll.setBorder(BorderFactory.createEmptyBorder());
+        var cell = new DockStyle.Row();
+        tree.setCellRenderer((t, value, selected, expanded, leaf, row, focus) -> {
+            var node = (DefaultMutableTreeNode) value;
+            if (!(node.getUserObject() instanceof Symbol symbol))
+                return cell.render(t, Objects.toString(node.getUserObject()), null, "", null, selected, false, null);
+            return cell.render(t, symbol.name(), new SymbolIcon(symbol.kind()), "L" + (symbol.line() + 1), null,
+                    selected, false, symbol.kind() + " " + symbol.name() + " | Line " + (symbol.line() + 1));
+        });
+        ToolTipManager.sharedInstance().registerComponent(tree);
+        tree.addTreeSelectionListener(e -> {
+            if (!rebuilding && tree.getLastSelectedPathComponent() instanceof DefaultMutableTreeNode n
+                    && n.getUserObject() instanceof Symbol s && document != null) activate.accept(document, s);
+        });
+        filter.getDocument().addDocumentListener(new DocumentListener() {
+            public void insertUpdate(DocumentEvent e) { rebuild(); }
+            public void removeUpdate(DocumentEvent e) { rebuild(); }
+            public void changedUpdate(DocumentEvent e) { rebuild(); }
+        });
         rebuild();
     }
 
+    /** The controls use simple vector shapes instead of platform-dependent text glyphs. */
+    private record CollapseIcon(boolean collapsed, boolean close) implements Icon {
+        public int getIconWidth() { return 14; }
+        public int getIconHeight() { return 14; }
+        public void paintIcon(Component c, Graphics graphics, int x, int y) {
+            var g = (Graphics2D) graphics.create();
+            g.translate(x, y);
+            g.setColor(c.getForeground());
+            g.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            if (close) {
+                g.drawLine(3, 3, 11, 11);
+                g.drawLine(3, 11, 11, 3);
+            } else {
+                g.drawRoundRect(2, 2, 10, 10, 3, 3);
+                g.drawLine(5, 7, 9, 7);
+                if (collapsed) g.drawLine(7, 5, 7, 9);
+            }
+            g.dispose();
+        }
+    }
     private record SymbolIcon(String kind) implements Icon {
         public int getIconWidth(){return 16;} public int getIconHeight(){return 16;}
         public void paintIcon(Component c,Graphics graphics,int x,int y){
@@ -73,16 +152,34 @@ final class OutlineView extends JPanel {
             String k=kind.toLowerCase(Locale.ROOT);
             String letter=k.startsWith("class")?"C":k.startsWith("interface")?"I":k.contains("method")||k.contains("function")?"M":k.contains("field")||k.contains("property")||k.contains("variable")?"V":k.contains("enum")?"E":k.contains("namespace")||k.contains("module")?"N":k.contains("heading")?"#":"S";
             Color color=UIManager.getColor(letter.equals("M")?"Frame.secondary":letter.equals("V")?"Frame.number":"Component.accentColor");
-            if(color==null)color=c.getForeground();g.setColor(new Color(color.getRed(),color.getGreen(),color.getBlue(),48));g.fillRoundRect(x+1,y+1,14,14,5,5);g.setColor(color);g.drawRoundRect(x+1,y+1,13,13,5,5);
+            color=DockStyle.readable(color==null?c.getForeground():color,c.getBackground());g.setColor(new Color(color.getRed(),color.getGreen(),color.getBlue(),36));g.fillRoundRect(x+1,y+1,14,14,5,5);g.setColor(color);g.drawRoundRect(x+1,y+1,13,13,5,5);
             g.setFont(new Font(Font.SANS_SERIF,Font.BOLD,10));var metrics=g.getFontMetrics();g.drawString(letter,x+(16-metrics.stringWidth(letter))/2,y+12);g.dispose();
         }
     }
 
-    void applyTheme(Theme theme){theme.paintToolPanel(this);filter.setBackground(theme.color("background"));summary.setForeground(theme.color("comment"));tree.repaint();}
+    void applyTheme(Theme theme) {
+        SwingUtilities.updateComponentTreeUI(this);
+        theme.paintToolPanel(this);
+        title.setForeground(DockStyle.readable(theme.color("accent"), theme.color("sidebar")));
+        summary.setForeground(DockStyle.muted(theme.color("sidebar")));
+        fileName.setForeground(theme.color("foreground"));
+        filter.setBackground(theme.color("background"));
+        filter.setForeground(theme.color("foreground"));
+        filter.setCaretColor(theme.color("caret"));
+        header.setBorder(BorderFactory.createCompoundBorder(DockStyle.divider(0, 0, 1, 0),
+                BorderFactory.createEmptyBorder(4, 10, 4, 7)));
+        details.setBorder(BorderFactory.createCompoundBorder(DockStyle.divider(0, 0, 1, 0),
+                BorderFactory.createEmptyBorder(6, 10, 7, 8)));
+        DockStyle.tool(expand);
+        DockStyle.tool(hide);
+        DockStyle.tree(tree);
+        scroll.setBorder(BorderFactory.createEmptyBorder());
+        tree.repaint();
+    }
     void populate(DocumentTab d){
         document=d;long request=++generation;
-        if(d==null){symbols=List.of();fileName.setText("No file open");rebuild();return;}
-        fileName.setText(d.title());fileName.setToolTipText(d.path==null?d.title():d.path.toString());
+        if(d==null){symbols=List.of();fileName.setText("No file open");fileName.setIcon(new Glyph("page",15));fileName.setToolTipText(null);rebuild();return;}
+        fileName.setText(d.title());fileName.setIcon(Glyph.file(d.title(),15));fileName.setToolTipText(d.path==null?d.title():d.path.toString());
         symbols=localSymbols(d.language,d.area.getText());rebuild();
         if(d.server==null)return;
         int revision=d.revision;
@@ -155,4 +252,3 @@ final class OutlineView extends JPanel {
         else for(int i=0;i<tree.getRowCount()&&i<1500;i++)tree.expandRow(i);
     }
 }
-

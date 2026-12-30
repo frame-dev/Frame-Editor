@@ -31,7 +31,7 @@ final class Git {
         state.setName("git-status");
         state.setBorder(BorderFactory.createEmptyBorder(4, 8, 2, 8));
         north.add(state, BorderLayout.NORTH);
-        var bar = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
+        var bar = new JPanel(new DockStyle.WrapFlow(4, 2));
         bar.add(ProjectTools.button("Refresh", this::refresh));
         active = ProjectTools.button("Stage active file", this::stageActive);
         stage = ProjectTools.button("Stage selected", this::stageSelected);
@@ -50,6 +50,8 @@ final class Git {
         sections.addTab("Changes", new JScrollPane(changeList));
         sections.addTab("Commit history", new JScrollPane(historyList));
         sections.setPreferredSize(new Dimension(320, 180));
+        sections.setMinimumSize(new Dimension(90, 60));
+        sections.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
         changeList.addListSelectionListener(a -> { if (!a.getValueIsAdjusting()) showSelection(); });
         historyList.addListSelectionListener(a -> { if (!a.getValueIsAdjusting()) showSelection(); });
         sections.addChangeListener(a -> showSelection());
@@ -60,7 +62,9 @@ final class Git {
         });
         diff.setEditable(false);
         diff.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 13));
-        var split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, sections, new JScrollPane(diff));
+        var split = new ResponsiveDockSplit(.32, .48);
+        split.setLeftComponent(sections);
+        split.setRightComponent(new JScrollPane(diff));
         split.setResizeWeight(.32);
         split.setBorder(null);
         panel.add(split);

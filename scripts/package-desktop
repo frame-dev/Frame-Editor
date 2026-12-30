@@ -45,10 +45,21 @@ else
 fi
 # Include the compiler, debugger and java executable for Run, Debug and Format.
 jpackage --type app-image --name "$name" --vendor FrameDev --app-version "$version" \
-    --input "$stage/input" --main-jar FrameEditor.jar --main-class ch.framedev.Main \
+    --input "$stage/input" --main-jar FrameEditor.jar --main-class ch.framedev.FrameLauncher \
     --dest "$stage" --java-options "--enable-native-access=ALL-UNNAMED" \
     --add-modules java.se,jdk.unsupported,jdk.jdi,jdk.compiler,jdk.zipfs,jdk.crypto.ec,jdk.charsets,jdk.localedata,jdk.jartool,jdk.management,jdk.jdeps \
     --jlink-options "--strip-debug --no-man-pages --no-header-files" "${options[@]}"
+verify_memory_launch() {
+    local bundled_java="$1" packaged_jar="$2" memory_home="$stage/memory-test-home" output
+    mkdir -p "$memory_home/.framedev/editor"
+    printf '512\n' > "$memory_home/.framedev/editor/max-heap-mib.txt"
+    output=$("$bundled_java" -Djava.awt.headless=true "-Duser.home=$memory_home" -jar "$packaged_jar" --memory-info)
+    echo "$output"
+    [[ "$output" == *"heap maximum MiB: 512; managed=true"* ]]
+    output=$("$bundled_java" -Djava.awt.headless=true "-Duser.home=$memory_home" -Xmx384m -jar "$packaged_jar" --memory-info)
+    echo "$output"
+    [[ "$output" == *"heap maximum MiB: 384; managed=false"* ]]
+}
 if [[ "$os" == Darwin ]]; then
     test -x "$image/Contents/runtime/Contents/Home/bin/java"
     test -f "$image/Contents/app/THIRD-PARTY-NOTICES.txt"
@@ -64,10 +75,13 @@ if [[ "$os" == Darwin ]]; then
     codesign --verify --deep --strict --verbose=2 "$restored"
     "$restored/Contents/runtime/Contents/Home/bin/java" -Djava.awt.headless=true \
         -jar "$restored/Contents/app/FrameEditor.jar" --self-test
+    verify_memory_launch "$restored/Contents/runtime/Contents/Home/bin/java" "$restored/Contents/app/FrameEditor.jar"
+    codesign --verify --deep --strict --verbose=2 "$restored"
 else
     test -x "$image/lib/runtime/bin/java"
     cp THIRD-PARTY-NOTICES.txt LICENSE.txt "$image/"
     "$image/lib/runtime/bin/java" -Djava.awt.headless=true -jar "$image/lib/app/FrameEditor.jar" --self-test
+    verify_memory_launch "$image/lib/runtime/bin/java" "$image/lib/app/FrameEditor.jar"
     tar -C "$stage" -czf "$out/FrameEditor-Linux-$(uname -m).tar.gz" "$name"
     (cd "$stage" && zip -qr "$out/FrameEditor-Linux-$(uname -m).zip" "$name")
 fi

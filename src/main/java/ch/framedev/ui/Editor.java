@@ -7,6 +7,7 @@ import ch.framedev.config.*;
 import ch.framedev.config.Platform;
 import ch.framedev.editor.DocumentTab;
 import ch.framedev.editor.LanguageServers;
+import ch.framedev.editor.TextFileIO;
 import ch.framedev.theme.Theme;
 
 import org.fife.ui.rtextarea.*;
@@ -28,10 +29,12 @@ public class Editor extends JFrame {
     final JLabel status = new JLabel();
     final JLabel lspStatus = new JLabel();
     final JLabel projectUpdateStatus = new JLabel();
+    private final MemoryIndicator memory = new MemoryIndicator(this);
     private final javax.swing.Timer projectStatusTimer = new javax.swing.Timer(6000, e -> projectUpdateStatus.setVisible(false));
     private final JButton languageSupport = new JButton();
     private final Map<String,Boolean> detectedLanguages=new HashMap<>();
     private final Set<String> checkingLanguages=new HashSet<>();
+    private final Set<String> languagePrompts = new HashSet<>();
     final JLabel location = new JLabel();
     final JPanel center = new JPanel(new BorderLayout());
     final Zoom zoom = new Zoom();
@@ -39,8 +42,13 @@ public class Editor extends JFrame {
     private final LanguageServers servers = new LanguageServers();
     private boolean cleaningWorkspace;
     final JSplitPane workspace = new JSplitPane(JSplitPane.VERTICAL_SPLIT, null, null);
-    final JFileChooser chooser = new JFileChooser();
+    private JFileChooser chooser;
+    private JFileChooser chooser() {
+        if (chooser == null) chooser = new JFileChooser();
+        return chooser;
+    }
     Config config;
+    WindowPreferences windowPreferences;
     boolean visible, wrap;
     final Navigation navigation = new Navigation(this);
     final Views views = new Views(this);
@@ -49,6 +57,7 @@ public class Editor extends JFrame {
     final CodeTools code = new CodeTools(this);
     final Debugger debugger = new Debugger(this);
     final TestExplorer tests = new TestExplorer(this);
+    final Notifications notifications = new Notifications(this);
     private final ExtensionHost extensions = new ExtensionHost(this);
     private int terminalHeight = 250;
     private final KeyEventDispatcher completionKeys = this::dispatchLinuxCompletion;
@@ -84,6 +93,8 @@ public class Editor extends JFrame {
                     }
                 });
         register();
+        servers.listenFailures(f -> notifyUser("Language server: " + f.server(), f.detail() +
+                (f.retrying() ? " – reconnecting automatically" : " – automatic recovery stopped"), !f.retrying()));
         terminals = new TerminalDock(this);
         explorer = new Explorer(this);
         workspace.setResizeWeight(1);
@@ -98,6 +109,9 @@ public class Editor extends JFrame {
         explorer.showFolder(Path.of(System.getProperty("user.home")), this::open);
         setMinimumSize(new Dimension(500, 350));
         setLocationRelativeTo(null);
+        windowPreferences = new WindowPreferences(this, Yaml.HOME.resolve("window-state.json"));
+        windowPreferences.restore();
+        workspace.addPropertyChangeListener(JSplitPane.DIVIDER_LOCATION_PROPERTY, e -> windowPreferences.changed());
         for (String arg : args) openPath(Path.of(arg));
         extensions.start();
         if (Platform.LINUX) KeyboardFocusManager.getCurrentKeyboardFocusManager()
@@ -210,6 +224,7 @@ public class Editor extends JFrame {
         code.register();
         debugger.register();
         tests.register();
+        notifications.register();
         actions.register("extensions", "Extensions", extensions::show);
         actions.register("recent", "Recent projects…", sessions::choose);
         actions.register("new", "New", () -> open(null));
@@ -218,6 +233,7 @@ public class Editor extends JFrame {
                 "Open…",
                 () -> {
                     NativeFolders.chooseFile(this, explorer.directory(), this::open, () -> {
+                        var chooser = chooser();
                         SwingUtilities.updateComponentTreeUI(chooser);
                         chooser.setCurrentDirectory(explorer.directory().toFile());
                         chooser.setFileSelectionMode(JFileChooser.FILES_ONLY);
@@ -229,12 +245,14 @@ public class Editor extends JFrame {
                 "Open folder…",
                 () -> {
                     NativeFolders.choose(this, explorer.directory(), this::folder, () -> {
+                        var chooser = chooser();
                         SwingUtilities.updateComponentTreeUI(chooser);
                         chooser.setCurrentDirectory(explorer.directory().toFile());
                         chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
                         if (chooser.showOpenDialog(this) == 0) folder(chooser.getSelectedFile().toPath());
                     });
                 });
+        actions.register("memorySettings", "Memory settings", () -> MemoryIndicator.showSettings(this));
         actions.register("run", "Run", this::runFile);
         actions.register("stopRun", "Stop selected run", () -> terminals.stopSelected());
         actions.get("stopRun").setEnabled(false);
@@ -299,10 +317,7 @@ public class Editor extends JFrame {
         actions.register(
                 "terminal",
                 "Toggle terminal",
-                () -> {
-                    if (terminals.getTabCount() == 0) terminals.open(terminalDirectory());
-                    else showTerminal(workspace.getBottomComponent() == null);
-                });
+                () -> terminals.toggleConsole(terminalDirectory()));
         actions.register("newTerminal", "New terminal", () -> terminals.open(terminalDirectory()));
         actions.register(
                 "resetZoom",
@@ -319,7 +334,13 @@ public class Editor extends JFrame {
                 "explorer",
                 "Toggle explorer",
                 () -> {
-                    visible = !visible;
+                    if (terminals.docks.explorerCovered()) {
+                        visible = true; terminals.docks.revealExplorer();
+                    } else if (visible) {
+                        visible = false; terminals.docks.collapseExplorerSide();
+                    } else {
+                        visible = true; terminals.docks.revealExplorer();
+                    }
                     layoutPanels();
                 });
         actions.register(
@@ -339,6 +360,7 @@ public class Editor extends JFrame {
     }
 
     void reload() {
+        Config previous = config;
         try {
             Yaml.install();
             var candidate = new Config(actions.keySet(), false);
@@ -358,12 +380,19 @@ public class Editor extends JFrame {
         }
         servers.close();
         extensions.applyLanguages();
-        detectedLanguages.clear(); checkingLanguages.clear();
-        visible = config.layout.flag("explorer");
-        wrap = config.settings.flag("wordWrap");
-        setSize(
-                config.settings.number("width", 500, 10000),
-                config.settings.number("height", 350, 10000));
+        detectedLanguages.clear(); checkingLanguages.clear(); languagePrompts.clear();
+        if (previous == null || previous.layout.flag("explorer") != config.layout.flag("explorer")) {
+            visible = config.layout.flag("explorer");
+            if (previous != null && visible) terminals.docks.revealExplorer();
+        }
+        if (previous == null || previous.settings.flag("wordWrap") != config.settings.flag("wordWrap"))
+            wrap = config.settings.flag("wordWrap");
+        int defaultWidth = config.settings.number("width", 500, 10000);
+        int defaultHeight = config.settings.number("height", 350, 10000);
+        if (previous == null || defaultWidth != previous.settings.number("width", 500, 10000)
+                || defaultHeight != previous.settings.number("height", 350, 10000)) {
+            setSize(defaultWidth, defaultHeight);
+        }
         var keys = config.keys;
         var input = getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW);
         input.clear();
@@ -378,7 +407,7 @@ public class Editor extends JFrame {
                     }
                 });
         views.settings();
-        setJMenuBar(Workspace.header(actions, config.layout));
+        setJMenuBar(Workspace.header(actions, config.layout, this));
         if (documents.isEmpty()) startScreen();
         layoutPanels();
         apply(config.theme);
@@ -389,22 +418,10 @@ public class Editor extends JFrame {
     void layoutPanels() {
         var l = config.layout;
         var root = new JPanel(new BorderLayout());
-        if (visible) {
-            var sidebar = navigation.sidebar(Workspace.sidebar(explorer, actions));
-            boolean left = l.str("explorerSide").equals("left");
-            var split =
-                    new JSplitPane(
-                            JSplitPane.HORIZONTAL_SPLIT,
-                            left ? sidebar : center,
-                            left ? center : sidebar);
-            int width =
-                    Math.min(
-                            l.number("explorerWidth", 80, 2000),
-                            getWidth() - center.getMinimumSize().width - split.getDividerSize());
-            split.setResizeWeight(left ? 0 : 1);
-            split.setDividerLocation(left ? width : Math.max(100, getWidth() - width));
-            workspace.setTopComponent(split);
-        } else workspace.setTopComponent(center);
+        var sidebar = visible ? navigation.sidebar(Workspace.sidebar(explorer, actions)) : null;
+        workspace.setTopComponent(terminals.docks.layout(center, sidebar,
+                l.str("explorerSide").equals("left") ? DockManager.Position.LEFT : DockManager.Position.RIGHT,
+                l.number("explorerWidth", 80, 2000)));
         var rail = navigation.rail();
         if (!l.list("activityBar").isEmpty()) root.add(rail, BorderLayout.WEST);
         root.add(workspace);
@@ -426,7 +443,7 @@ public class Editor extends JFrame {
             location.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 12));
             status.setFont(location.getFont());
             strip.add(location);
-            var right=Box.createHorizontalBox(); languageSupport.setFocusable(false);right.add(languageSupport);lspStatus.setFont(location.getFont());projectUpdateStatus.setFont(location.getFont());right.add(projectUpdateStatus);right.add(lspStatus);right.add(status);strip.add(right,BorderLayout.EAST);
+            var right=Box.createHorizontalBox(); languageSupport.setFocusable(false);right.add(languageSupport);lspStatus.setFont(location.getFont());projectUpdateStatus.setFont(location.getFont());right.add(projectUpdateStatus);right.add(lspStatus);right.add(memory);right.add(status);right.add(notifications.button());strip.add(right,BorderLayout.EAST);
             root.add(strip, BorderLayout.SOUTH);
         }
         setContentPane(root);
@@ -447,16 +464,26 @@ public class Editor extends JFrame {
                 workspace.setDividerSize(5);
                 workspace.setBottomComponent(terminals);
                 int height = workspace.getHeight();
-                workspace.setDividerLocation(height - Math.min(terminalHeight, height / 2));
+                workspace.setDividerLocation(Math.max(80, height - workspace.getDividerSize() - workspace.getInsets().bottom - terminalHeight));
+                if (height <= 0) SwingUtilities.invokeLater(() -> {
+                    if (workspace.getBottomComponent() == terminals && workspace.getHeight() > 0)
+                        workspace.setDividerLocation(Math.max(80, workspace.getHeight() - workspace.getDividerSize() - workspace.getInsets().bottom - terminalHeight));
+                });
             }
             terminals.focusShell();
         } else if (workspace.getBottomComponent() != null) {
             if (terminals.getHeight() > 0) terminalHeight = terminals.getHeight();
+            if (windowPreferences != null) windowPreferences.changed();
             workspace.setBottomComponent(null);
             workspace.setDividerSize(0);
             if (current() != null) current().area.requestFocusInWindow();
         }
     }
+
+    int terminalHeightPreference() {
+        return workspace.getBottomComponent() == terminals && terminals.getHeight() >= 98 ? terminals.getHeight() : terminalHeight;
+    }
+    void restoreTerminalHeight(int height) { terminalHeight = Math.clamp(height, 98, 5000); }
 
     private void refreshZoom() {
         var theme = config.theme;
@@ -479,6 +506,7 @@ public class Editor extends JFrame {
             }
         }
         status();
+        if (windowPreferences != null) windowPreferences.changed();
     }
 
     void apply(Theme t) {
@@ -497,6 +525,7 @@ public class Editor extends JFrame {
         });
         if (workspace.getBottomComponent() == null) SwingUtilities.updateComponentTreeUI(terminals);
         terminals.apply(t);
+        tests.applyTheme(t);
     }
 
     private void bindShortcuts(DocumentTab d) {
@@ -591,6 +620,7 @@ public class Editor extends JFrame {
         d.completion.uninstall();
         views.group(d).remove(d.pane);
         documents.remove(d.pane);
+        sessions.changed();
         views.collapse();
         status();
     }
@@ -603,8 +633,9 @@ public class Editor extends JFrame {
 
     private void runFile() {
         var d = current();
-        if (d == null || ((d.path == null || d.dirty) && !save(d, false))) return;
+        if (d == null || d.readOnly() || ((d.path == null || d.dirty) && !save(d, false))) return;
         var runner = config.runners.forFile(d.path);
+        if (runner.equals(java.util.List.of("java")) && project.runManagedJava(d)) return;
         if (runner.isEmpty()) {
             showMessageDialog(
                     this,
@@ -648,8 +679,18 @@ public class Editor extends JFrame {
         suggestLanguage(d);
         showLspStatus(d == null || d.server == null ? "" : d.server.progress());
         if (d == null) return;
-        location.setText(d.readOnly() ? d.title() : d.path == null ? "Untitled" : d.path.getFileName().toString());
-        location.setIcon(Glyph.file(location.getText()));
+        String name = d.readOnly() ? d.title() : d.path == null ? "Untitled" : d.path.getFileName().toString();
+        if (!name.equals(location.getText())) {
+            location.setText(name);
+            location.setIcon(Glyph.file(name));
+        }
+        String title = (d.path == null ? d.title() : d.path.toString()) + " - Frame Editor";
+        if (!title.equals(getTitle())) setTitle(title);
+        caretStatus(d);
+    }
+
+    private void caretStatus(DocumentTab d) {
+        if (d != current()) return;
         int line = d.area.getCaretLineNumber();
         status.setText(
                 "  "
@@ -663,7 +704,6 @@ public class Editor extends JFrame {
                         + (d.area.getCaretPosition()
                                 - d.area.getLineStartOffsetOfCurrentLine()
                                 + 1));
-        setTitle((d.path == null ? d.title() : d.path.toString()) + " — Frame Editor");
     }
 
     private void showLspStatus(String value) {
@@ -689,7 +729,7 @@ public class Editor extends JFrame {
     void openExtensions() { extensions.show(); }
     java.util.List<String> languageServerPackages(String language) { return extensions.languageServerPackages(language); }
     void refreshLanguageSupport() {
-        detectedLanguages.clear(); checkingLanguages.clear();
+        detectedLanguages.clear(); checkingLanguages.clear(); languagePrompts.clear();
         if(config==null)return;
         servers.close();
         documents.values().forEach(this::configure);
@@ -705,6 +745,8 @@ public class Editor extends JFrame {
             for(var listener:languageSupport.getActionListeners())languageSupport.removeActionListener(listener);
             languageSupport.addActionListener(event->openExtensions());
             languageSupport.setVisible(true);
+            if (languagePrompts.add("extension:" + pack.id()))
+                notifyUser(pack.title() + " language support", "Install and enable a trusted extension to use project-aware completion and diagnostics.", false, "Extensions", this::openExtensions);
             return;
         }
         var cmd=config.servers.getOrDefault(pack.id(),pack.command());
@@ -717,7 +759,7 @@ public class Editor extends JFrame {
                         if (ManagedLanguageServers.update(id, cmd, packages))
                             SwingUtilities.invokeLater(() -> {
                                 if (isDisplayable()) {
-                                    detectedLanguages.clear(); checkingLanguages.clear();
+                                    detectedLanguages.clear(); checkingLanguages.clear(); languagePrompts.clear();
                                     documents.values().stream().filter(doc -> LanguagePacks.id(doc.language).equals(id)).forEach(this::configure);
                                     status();
                                     status.setText("Language server ready: " + id);
@@ -725,7 +767,7 @@ public class Editor extends JFrame {
                             });
                     } catch (Exception ex) {
                         SwingUtilities.invokeLater(() -> {
-                            if (isDisplayable()) status.setText("Language server update failed: " + id + " (" + ex.getMessage() + ")");
+                            if (isDisplayable()) notifyUser("Language server update failed: " + id, Objects.toString(ex.getMessage(), ex.toString()), true, "Manage servers", () -> ServerManager.show(this, id));
                         });
                     }
                 });
@@ -746,6 +788,10 @@ public class Editor extends JFrame {
             for(var listener:languageSupport.getActionListeners())languageSupport.removeActionListener(listener);
             languageSupport.addActionListener(event->ServerManager.show(this,pack.id()));
             languageSupport.setVisible(true);
+            String keyPrompt = (installed ? "enable:" : "install:") + pack.id();
+            if (languagePrompts.add(keyPrompt)) notifyUser(pack.title() + " language server",
+                    installed ? "Enable the language server to use project-aware completion and diagnostics." : "The language server is not installed or could not be detected.",
+                    false, installed ? "Enable" : "Install", () -> ServerManager.show(this, pack.id()));
         }
     }
 
@@ -847,6 +893,7 @@ public class Editor extends JFrame {
             center.repaint();
         }
         documents.put(d.pane, d);
+        sessions.changed();
         views.install(d);
         views.active.addTab(
                 d.title(),
@@ -874,12 +921,13 @@ public class Editor extends JFrame {
                                 if (group.indexOfComponent(d.pane) >= 0)
                                     group.setTitleAt(group.indexOfComponent(d.pane), d.title());
                                 d.revision++;
+                                sessions.changed();
                                 code.changed(d);
                                 views.changed(d);
                                 navigation.edited();
                             }
                         });
-        d.area.addCaretListener(e -> status());
+        d.area.addCaretListener(e -> caretStatus(d));
         bindShortcuts(d);
         d.area.requestFocusInWindow();
         status();
@@ -922,25 +970,27 @@ public class Editor extends JFrame {
         if (d.readOnly()) { status.setText("Library source is read-only"); return false; }
         try {
             Path target = d.path;
-            if (as || target == null) {
+            boolean choosing = as || target == null;
+            if (choosing) {
+                var chooser = chooser();
+                SwingUtilities.updateComponentTreeUI(chooser);
                 chooser.setFileSelectionMode(JFileChooser.FILES_ONLY);
                 chooser.setSelectedFile(d.path == null ? null : d.path.toFile());
                 if (chooser.showSaveDialog(this) != 0) return false;
                 target = chooser.getSelectedFile().toPath().toAbsolutePath().normalize();
-                if (Files.exists(target)) {
-                    target = target.toRealPath();
-                    for (var other : documents.values())
-                        if (other != d && target.equals(other.path))
-                            throw new IOException("Already open in another tab");
-                    if (showConfirmDialog(this, "Overwrite " + target + "?", "Save", YES_NO_OPTION)
-                            != YES_OPTION) return false;
-                }
             }
+            TextFileIO.Version expected = TextFileIO.version(target);
+            target = expected.target();
+            for (var other : documents.values())
+                if (other != d && target.equals(other.path)) throw new IOException("Already open in another tab");
+            if (choosing && expected.exists() && showConfirmDialog(this,
+                    "Overwrite " + target + "?", "Save", YES_NO_OPTION) != YES_OPTION) return false;
             boolean newPath = !target.equals(d.path);
-            if (!as && !newPath && d.externallyModified() && showConfirmDialog(this,
+            if (!choosing && d.externallyModified(expected) && showConfirmDialog(this,
                     "This file was changed or deleted outside Frame. Overwrite it with your current buffer?",
                     "External file change", YES_NO_OPTION, WARNING_MESSAGE) != YES_OPTION) return false;
-            d.save(target);
+            d.save(target, expected);
+            sessions.changed();
             if (newPath) updateTab(d);
             else views.group(d).setTitleAt(views.group(d).indexOfComponent(d.pane), d.title());
             if (newPath) explorer.refresh(target);
@@ -1009,7 +1059,7 @@ public class Editor extends JFrame {
         }
         var open = new ArrayList<>(documents.values());
         for (var d : open) if (!confirm(d)) return;
-        if (terminals.getTabCount() > 0 && showConfirmDialog(this, "Close project terminal tabs as well?",
+        if (terminals.hasToolTabs() && showConfirmDialog(this, "Close project terminal and tool tabs as well?",
                 "Close Project", YES_NO_OPTION) != YES_OPTION) return;
         terminals.closeAll();
         tests.close();
@@ -1036,10 +1086,12 @@ public class Editor extends JFrame {
     public void dispose() {
         if (Platform.LINUX) KeyboardFocusManager.getCurrentKeyboardFocusManager()
                 .removeKeyEventDispatcher(completionKeys);
+        if (windowPreferences != null) windowPreferences.close();
         sessions.close();
         extensions.close();
         debugger.stop();
         tests.close();
+        notifications.close();
         navigation.dispose();
         views.close();
         documents
@@ -1054,12 +1106,14 @@ public class Editor extends JFrame {
         super.dispose();
     }
 
+    void notifyUser(String title, String message, boolean error) {
+        notifications.post(title, message, error, null, null);
+    }
+    void notifyUser(String title, String message, boolean error, String actionLabel, Runnable action) {
+        notifications.post(title, message, error, actionLabel, action);
+    }
     void error(Exception e) {
-        showMessageDialog(
-                this,
-                e.getMessage() == null ? e.toString() : e.getMessage(),
-                "Frame Editor",
-                ERROR_MESSAGE);
+        notifyUser("Frame Editor", e.getMessage() == null ? e.toString() : e.getMessage(), true);
     }
 
     void find() {

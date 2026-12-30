@@ -51,9 +51,7 @@ final class ReferenceResults {
                 }
             });
             var label = new JLabel();
-            var top = new JPanel(new BorderLayout(8, 4));
-            top.add(label, BorderLayout.WEST);
-            top.add(filter, BorderLayout.CENTER);
+            var top = DockStyle.responsiveFields(label, filter);
             panel.add(top, BorderLayout.NORTH);
             panel.add(new JScrollPane(tree), BorderLayout.CENTER);
             Runnable rebuild = () -> {
@@ -107,9 +105,7 @@ final class ReferenceResults {
             });
             rebuild.run();
             editor.config.theme.paintToolPanel(panel);
-            for (int i = editor.terminals.getTabCount() - 1; i >= 0; i--)
-                if ("referenceResults".equals(editor.terminals.getComponentAt(i).getName()))
-                    editor.terminals.removeTabAt(i);
+            editor.terminals.removeTool("References");
             editor.terminals.panel("References", panel);
             editor.status.setText(refs.size() + " semantic references found");
         });

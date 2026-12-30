@@ -94,7 +94,7 @@ For saved files up to one million characters, Frame can also ask a local languag
 
 Use the green **Run** button, **File → Run** or **Ctrl+F5**. Frame saves the active file first and asks for a filename for untitled tabs. Each run starts in the file’s directory in a new interactive terminal tab. The tab keeps the output and exit code until closed. Run only code you trust.
 
-The default commands support Java source files, Python, JavaScript, Node-compatible TypeScript, shell scripts, Go, Kotlin scripts, Ruby, Perl, PHP, Lua, Dart, R and PowerShell. Each requires its runtime. Java uses the JDK running Frame. This action runs a single file and does not build Maven or Gradle projects.
+The default commands support Java source files, Python, JavaScript, Node-compatible TypeScript, shell scripts, Go, Kotlin scripts, Ruby, Perl, PHP, Lua, Dart, R and PowerShell. Each requires its runtime. Java uses the JDK running Frame. For a Java source inside Maven or Gradle, Run builds the project and launches the selected main class with the resolved runtime classpath. Run on a recognized JUnit test source invokes the corresponding build-tool test target. Other sources keep their single-file runners.
 
 Edit `runners.yml` to set a command per extension, such as `py: [python3, -u]` or `go: [go, run]`. Frame passes the absolute file path as the final argument directly to the program. No shell quoting is required. The Run button is disabled for saved extensions without a command.
 
@@ -104,8 +104,13 @@ Edit `runners.yml` to set a command per extension, such as `py: [python3, -u]` o
 - **Project → Maven / Gradle tasks** runs goals in the project folder, preferring a local wrapper. Only run builds for trusted projects.
 - **Project → Refresh Maven / Gradle dependencies** resolves dependencies with the project wrapper (Maven -U dependency:resolve or Gradle --refresh-dependencies dependencies) and requests a Java workspace refresh after a successful build. Saving files notifies active language servers, including updated build and package manifests. On Linux the completion overlay stays inside the editor, with keyboard selection and a bottom-right resize grip.
 - **Project → Git changes** shows branch status, staged and unstaged colored diffs, and the last 100 commits. Select a conflicted file to compare Base/Ours/Theirs and edit the resolution. Saving a resolution never stages or commits it automatically. Stage selected changes or commit the reviewed staged index explicitly.
-- **Ctrl+F8** toggles a line breakpoint. **Shift+F9** compiles the active Java source with debug information in a temporary directory and launches it through JDI, using existing workspace source roots and local JAR/build output. Use **F8** to step over, **F7** to step into, **Shift+F8** to step out, **F9** to resume and **Ctrl+F2** to stop. The Debug panel shows output, navigable Call Stack, locals, arguments and inspectable object/array values. Breakpoints work across project source files and survive tab closure during the session. Debug requires a current source main class matching its filename; arbitrary Maven/Gradle launch profiles and full transitive dependency resolution are not yet supported.
+- **Ctrl+F8** toggles a line breakpoint. **Shift+F9** compiles the active Java source with debug information in a temporary directory and launches it through JDI, using existing workspace source roots and local JAR/build output. Use **F8** to step over, **F7** to step into, **Shift+F8** to step out, **F9** to resume and **Ctrl+F2** to stop. The Debug panel shows output, navigable Call Stack, locals, arguments and inspectable object/array values. Breakpoints work across project source files and survive tab closure during the session. For Maven/Gradle main classes Debug uses the same resolved build output and runtime dependencies as Run; standalone Java keeps its direct compilation path. Click the gutter beside line numbers to toggle breakpoints. Debug requires a runnable main class; use Test Explorer for ordinary JUnit execution.
 
+### Tool panels and notifications
+
+Use the Run button and its dropdown for Run Project, saved Run Configurations, Debug and Stop. Drag a tool tab toward the left, right or bottom drop zone, or use its Dock menu. One tab group per side holds Explorer and tools; collapse a group without discarding its contents. Frame remembers dock positions and resized dimensions. It also stores normal window size/position, maximized state and independent editor/explorer zoom, and clamps restored bounds to an available monitor.
+
+Notifications appear inside the editor without interrupting typing. Open the status bar Notifications button to review or clear history. Missing language-server support offers an action to install or enable the appropriate trusted extension/server; unexpected process exits fail pending requests and automatically retry up to three times. An intentionally stopped server is not restarted.
 ### Test Explorer and commands
 
 Open **Project → Test Explorer** or the flask icon in the activity bar. Discover tests in a trusted Maven/Gradle or Python project, select a class or test method, run selections or all discovered tests, and inspect output and per-test status. Python uses pytest in the project virtual environment when present, or the configured system Python; install pytest in that environment first. Reports are matched to the current run; missing reports are not reported as passing.
@@ -315,6 +320,25 @@ Use **Project → Force Refresh Dependencies** when cached artifacts are corrupt
 ## Managed language servers
 
 Enabled npm-backed extensions automatically prepare missing servers and check compatible patch updates when their language is opened. New servers are installed with lifecycle scripts disabled into isolated versioned Frame directories; the active version is switched only after package and executable checks pass. Existing external commands are left alone. Disable automatic installation/updates in Settings if desired. JDT LS remains bundled; native/external servers use their own installation mechanisms. An npm installation requires Node.js and npm.
+
+## Editor memory
+
+The status bar displays Java heap usage in MiB (used / maximum); hover for the
+committed heap. Click the indicator or open **Settings > Memory** to save a
+custom maximum heap for the next startup. Automatic restores the JVM default.
+The JVM cannot change its maximum heap while running. Frame validates the limit
+against total system memory and launches its bundled Java with the saved
+limit only when a custom setting is needed. The setting is local to Frame; it
+does not change the OS environment, the signed app bundle, or memory limits for
+language servers, builds and other external processes.
+
+For command-line launches, an explicit `java -Xmx2g -jar FrameEditor.jar` takes
+precedence. IDE/development launches of `ch.framedev.Main` use their own run
+configuration; set `-Xmx` there. The executable JAR supports `--memory-info`
+as a headless diagnostic of the actual maximum. With a custom limit, native
+desktop packages use a child JVM (the default path remains the native launcher).
+On macOS, this can change the Dock/LaunchServices process identity; the app
+bundle is not modified. Set Automatic to return to the normal native launch.
 
 ## License
 

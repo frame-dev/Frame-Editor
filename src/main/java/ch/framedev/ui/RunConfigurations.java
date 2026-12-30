@@ -59,9 +59,54 @@ final class RunConfigurations {
         return args;
     }
 
+    private static Path profilesFile(Path root) {
+        return Yaml.HOME.resolve("runs-" + UUID.nameUUIDFromBytes(
+                root.toUri().toASCIIString().getBytes(java.nio.charset.StandardCharsets.UTF_8)) + ".json");
+    }
+
+    static JMenu savedMenu(Editor editor) {
+        var menu = new JMenu("Run saved configuration");
+        menu.addMenuListener(new javax.swing.event.MenuListener() {
+            public void menuSelected(javax.swing.event.MenuEvent event) {
+                menu.removeAll();
+                var root = editor.projectDirectory();
+                try {
+                    var file = profilesFile(root);
+                    if (Files.isRegularFile(file) && Files.size(file) <= 1_000_000) {
+                        var saved = new GsonBuilder().create().fromJson(Files.readString(file), ProjectTools.Profile[].class);
+                        if (saved != null) for (var profile : saved) {
+                            if (profile == null || profile.name() == null || profile.command() == null) continue;
+                            var item = new JMenuItem(profile.name());
+                            item.putClientProperty("html.disable", true);
+                            item.addActionListener(e -> executeSaved(editor, root, profile));
+                            menu.add(item);
+                        }
+                    }
+                    if (menu.getItemCount() == 0) {
+                        var none = new JMenuItem("No saved configurations");
+                        none.setEnabled(false); menu.add(none);
+                    }
+                } catch (Exception ex) { editor.error(ex); }
+            }
+            public void menuDeselected(javax.swing.event.MenuEvent event) {}
+            public void menuCanceled(javax.swing.event.MenuEvent event) {}
+        });
+        return menu;
+    }
+
+    private static void executeSaved(Editor editor, Path root, ProjectTools.Profile profile) {
+        try {
+            if (!Objects.equals(root, editor.projectDirectory())) throw new IOException("Project changed; choose the configuration again.");
+            var active = editor.current();
+            if (active != null && active.dirty && !editor.save(active, false)) return;
+            var args = resolved(profile, root, active == null ? null : active.path);
+            editor.terminals.execute(workingDirectory(root, profile.directory()), profile.name(), args, profile.environment());
+        } catch (Exception ex) { editor.error(ex); }
+    }
+
     static void show(Editor editor) {
         Path root=editor.projectDirectory();
-        Path file=Yaml.HOME.resolve("runs-"+UUID.nameUUIDFromBytes(root.toUri().toASCIIString().getBytes(java.nio.charset.StandardCharsets.UTF_8))+".json");
+        Path file=profilesFile(root);
         var gson=new GsonBuilder().setPrettyPrinting().create();
         var profiles=new LinkedHashMap<String,ProjectTools.Profile>();
         try {

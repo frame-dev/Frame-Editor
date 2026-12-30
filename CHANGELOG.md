@@ -11,6 +11,21 @@
 - User-created extension profiles with independent trusted enabled JARs and shared installed extensions.
 - Searchable Settings, editable menu/toolbar/activity-bar order and keyboard shortcuts, advanced configuration editing with validation before saving.
 
+### Stability, performance and usability
+- Responsive side/bottom tool layouts: stack Tests, Git and Notifications in narrow docks; compact Debugger tabs and adaptive tool controls.
+- Theme-native terminal scrollbars including search markers; reuse a single completed automatic Run/Test/Build output tab, with explicit + for separate terminals.
+- Coalesce and cap background Test Explorer and Debugger output, discard stale session logs and retain scrollback during theme switches.
+- Load large directory trees lazily in the background; bound file search results and discard stale project updates.
+- Reduce per-keystroke status work, coalesce preview rendering and cache minimap text pixels independently of scrolling.
+- Recover language-server sessions after unexpected process exit with bounded retries; fail pending requests promptly and replay live document buffers. Filter obsolete completion and formatter results.
+- Non-blocking in-window notifications with actionable missing LSP/extension prompts, history and duplicate coalescing. Extend language catalog and fix managed-server detection.
+- Isolate failed extension activation and cleanup from healthy extensions; avoid copying entire profile manifests for each lookup.
+- Check source content fingerprints and reviewed disk versions before atomic saves. Bound asynchronous recovery writes, preserve prior valid checkpoints and independent-window drafts, and validate recovery after a forced editor JVM termination.
+- Live heap indicator, editable next-launch heap limit, verified bundled runtime launch and no edits to signed application bundles.
+- Unified light/dark Structure, Test and Debug tool panels; rounded palette-aware scrollbars, larger Run dropdown and configurable dock positions.
+- Normal Java Run and Debug use Maven/Gradle build output and resolved dependencies instead of single-file compilation; run selected JUnit classes through their build tool and toggle debug breakpoints in the gutter.
+- Window geometry, maximized state and zoom preferences restore independently of the theme; relocate safely to an available display.
+- Defer the unused file chooser until needed to reduce startup work.
 ## Frame Editor 1.0.0 (Build 11)
 
 ### Linux editor

@@ -40,7 +40,7 @@ final class Navigation {
                 doc.area.setCaretPosition(Math.min(end-1,start+Math.max(0,symbol.character())));
                 doc.area.requestFocusInWindow();
             }catch(javax.swing.text.BadLocationException ignored){}
-        });
+        },this::structureDockMenu);
     }
     boolean structureVisible(){return structureVisible;}
     JPanel structurePanel(){return structure;}
@@ -50,7 +50,7 @@ final class Navigation {
     }
     JComponent sidebar(JComponent explorerPanel){
         rememberSize();
-        if(!structureVisible){split=null;return explorerPanel;}
+        if(!structureVisible||e.terminals.docks.hasPreference("Structure")){split=null;return explorerPanel;}
         split=new JSplitPane(JSplitPane.VERTICAL_SPLIT,explorerPanel,structure);
         split.setResizeWeight(1);
         split.setContinuousLayout(true);
@@ -62,9 +62,48 @@ final class Navigation {
     void toggleStructure(){
         rememberSize();
         structureVisible=!structureVisible;
-        if(structureVisible){e.visible=true;populate();applyTheme(e.config.theme);}
-        else timer.stop();
-        e.layoutPanels();
+        if(structureVisible){
+            e.visible=true;populate();applyTheme(e.config.theme);
+            if(!e.terminals.docks.hasPreference("Structure"))e.terminals.docks.revealExplorer();
+            e.layoutPanels();
+            if(e.terminals.docks.hasPreference("Structure")) showDockedStructure();
+        } else {
+            timer.stop();
+            e.terminals.removeTool("Structure");
+            e.layoutPanels();
+        }
+    }
+
+    private void showDockedStructure() {
+        e.terminals.docks.onHide(structure,()->{structureVisible=false;timer.stop();});
+        e.terminals.panel("Structure",structure);
+    }
+
+    private void structureDockMenu(JButton button) {
+        var menu=new JPopupMenu();
+        for(var position:DockManager.Position.values()) {
+            var move=new JMenuItem(switch(position){case LEFT->"Dock left";case RIGHT->"Dock right";case BOTTOM->"Dock bottom";});
+            move.setEnabled(e.terminals.docks.position(structure)!=position);
+            move.addActionListener(event->{
+                var docks=e.terminals.docks;
+                if(docks.contains(structure))docks.move(structure,position);
+                else {
+                    docks.pin("Structure",position);
+                    e.layoutPanels();
+                    showDockedStructure();
+                }
+            });
+            menu.add(move);
+        }
+        var explorerItem=new JMenuItem("Return to Explorer");
+        explorerItem.setEnabled(e.terminals.docks.hasPreference("Structure"));
+        explorerItem.addActionListener(event->{
+            e.terminals.docks.clearPreference("Structure");
+            e.terminals.removeTool("Structure");
+            structureVisible=true;e.visible=true;populate();e.terminals.docks.revealExplorer();e.layoutPanels();
+        });
+        menu.addSeparator();menu.add(explorerItem);
+        menu.show(button,0,button.getHeight());
     }
 
     void register() {

@@ -18,6 +18,8 @@ final class ExtensionHost implements AutoCloseable {
     private final Path directory;
     private ExtensionProfiles profiles;
     private final Map<String, String> trustedLoaded = new LinkedHashMap<>();
+    private final Map<String, String> failedHashes = new LinkedHashMap<>();
+    private final Map<String, String> activationFailures = new LinkedHashMap<>();
     private Map<String,List<String>> languageTarget;
     private final Map<String,List<String>> contributedCommands = new LinkedHashMap<>();
     private final Map<String, Loaded> loaded = new LinkedHashMap<>();
@@ -26,7 +28,32 @@ final class ExtensionHost implements AutoCloseable {
     record FormatterEntry(String language, String title, ExtensionContext.Formatter formatter) {}
     private final Map<String,List<FormatterEntry>> formatters = new LinkedHashMap<>();
     List<FormatterEntry> formatters(String language) { return formatters.values().stream().flatMap(List::stream).filter(f -> f.language().equalsIgnoreCase(language)).toList(); }
-    private record Loaded(URLClassLoader loader, List<FrameExtension> plugins, List<String> actions) {}
+    private record Loaded(URLClassLoader loader, Lifetime lifetime, List<FrameExtension> plugins, List<String> actions) {}
+    private record ThemeContribution(Path path, ch.framedev.theme.Theme theme) {}
+    private static final class Lifetime {
+        private volatile boolean live = true;
+        private boolean initializing = true;
+        void check() {
+            if (!live) throw new IllegalStateException("Extension no longer active");
+        }
+        void stop() { live = false; }
+    }
+    private static final java.util.logging.Logger LOG = java.util.logging.Logger.getLogger(ExtensionHost.class.getName());
+
+    // ServiceLoader may wrap a provider's constructor error. Never swallow fatal VM failures.
+    @SuppressWarnings("removal")
+    private static void rethrowFatal(Throwable error) {
+        var seen = Collections.newSetFromMap(new IdentityHashMap<Throwable,Boolean>());
+        for (Throwable cause = error; cause != null && seen.add(cause); cause = cause.getCause()) {
+            if (cause instanceof VirtualMachineError fatal) throw fatal;
+            if (cause instanceof ThreadDeath terminated) throw terminated;
+
+        }
+    }
+
+    private static String failureMessage(Throwable error) {
+        return error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
+    }
     private static final String PROVIDERS = "META-INF/services/ch.framedev.extensions.FrameExtension";
 
     ExtensionHost(Editor editor) { this(editor, Yaml.HOME.resolve("extensions")); }
@@ -36,7 +63,7 @@ final class ExtensionHost implements AutoCloseable {
             profiles = ExtensionProfiles.open(directory);
             reconcile();
         } catch (IOException ex) {
-            editor.status.setText("Extension profiles unavailable: " + ex.getMessage());
+            editor.notifyUser("Extension profiles unavailable", Objects.toString(ex.getMessage(), ex.toString()), true, "Extensions", this::show);
         }
     }
 
@@ -50,6 +77,7 @@ final class ExtensionHost implements AutoCloseable {
     private void reconcile() {
         var desired = enabled();
         var failures = new ArrayList<String>();
+        var newlyFailed = new ArrayList<String>();
         var verified = new LinkedHashMap<String, String>();
         for (var entry : desired.entrySet()) {
             Path jar = directory.resolve(entry.getKey());
@@ -69,11 +97,22 @@ final class ExtensionHost implements AutoCloseable {
         for (var entry : verified.entrySet()) {
             String name = entry.getKey();
             if (loaded.containsKey(name)) continue;
+            if (Objects.equals(failedHashes.get(name), entry.getValue())) {
+                failures.add(name);
+                continue;
+            }
             try {
                 activateInternal(directory.resolve(name));
                 trustedLoaded.put(name, entry.getValue());
+                failedHashes.remove(name);
+                activationFailures.remove(name);
                 changed = true;
-            } catch (Exception | LinkageError | ServiceConfigurationError ex) {
+            } catch (Exception | LinkageError | ServiceConfigurationError | AssertionError ex) {
+                rethrowFatal(ex);
+                failedHashes.put(name, entry.getValue());
+                activationFailures.put(name, failureMessage(ex));
+                newlyFailed.add(name + ": " + failureMessage(ex));
+                LOG.log(java.util.logging.Level.WARNING, "Extension activation failed: " + name, ex);
                 failures.add(name);
             }
         }
@@ -83,6 +122,7 @@ final class ExtensionHost implements AutoCloseable {
         }
         if (!failures.isEmpty()) editor.status.setText("Profile " + profiles.active()
                 + ": " + failures.size() + " extension(s) need review (see Extensions)");
+        if (!newlyFailed.isEmpty()) editor.notifyUser("Extension activation failed", String.join("\n", newlyFailed), true, "Extensions", this::show);
     }
     static String digest(Path path) throws IOException {
         try {
@@ -110,7 +150,11 @@ final class ExtensionHost implements AutoCloseable {
         if (loaded.containsKey(name)) return;
         checkJar(jar);
         var loader = new URLClassLoader(new java.net.URL[]{jar.toUri().toURL()}, FrameExtension.class.getClassLoader());
+        var lifetime = new Lifetime();
         var plugins = new ArrayList<FrameExtension>();
+        var stagedFormatters = new ArrayList<FormatterEntry>();
+        var stagedThemes = new LinkedHashMap<String,ThemeContribution>();
+        var installedThemes = new ArrayList<ThemeContribution>();
         var commands = new ArrayList<String>();
         var contributed = new LinkedHashMap<String,List<String>>();
         var npm = new LinkedHashMap<String,List<String>>();
@@ -118,38 +162,54 @@ final class ExtensionHost implements AutoCloseable {
             for (var provider : ServiceLoader.load(FrameExtension.class, loader).stream().toList()) {
                 if (provider.type().getClassLoader() != loader) continue;
                 var plugin = provider.get();
+                plugins.add(plugin);
                 if (plugin.apiVersion() != 1 || !plugin.id().matches("[a-zA-Z0-9_.-]+"))
                     throw new IOException("Unsupported extension API or invalid extension ID");
-                plugins.add(plugin);
                 plugin.activate(new ExtensionContext() {
-                    public Path projectFolder() { return editor.projectDirectory(); }
-                    public Optional<Path> activeFile() { return Optional.ofNullable(editor.current()).map(d -> d.path); }
-                    public Optional<String> activeText() { return Optional.ofNullable(editor.current()).map(d -> d.area.getText()); }
+                    public Path projectFolder() { lifetime.check(); return editor.projectDirectory(); }
+                    public Optional<Path> activeFile() { lifetime.check(); return Optional.ofNullable(editor.current()).map(d -> d.path); }
+                    public Optional<String> activeText() { lifetime.check(); return Optional.ofNullable(editor.current()).map(d -> d.area.getText()); }
                     public void replaceSelection(String text) {
+                        lifetime.check();
                         if (editor.current() != null) editor.current().area.replaceSelection(text);
                     }
-                    public void open(Path path) { editor.openPath(path); }
-                    public void status(String message) { editor.status.setText(message); }
+                    public void open(Path path) { lifetime.check(); editor.openPath(path); }
+                    public void status(String message) { lifetime.check(); editor.status.setText(message); }
                     public void registerLanguageServer(String language,List<String> command) {
+                        lifetime.check();
                         if(!language.matches("[a-z][a-z0-9-]*")||command.isEmpty()||command.stream().anyMatch(String::isBlank))
                             throw new IllegalArgumentException("Invalid language server declaration");
                         contributed.put(language,List.copyOf(command));
                     }
                     public void registerFormatter(String language,String title,ExtensionContext.Formatter formatter) {
+                        lifetime.check();
                         if (!language.matches("[a-zA-Z0-9_-]+") || title.isBlank() || formatter == null)
                             throw new IllegalArgumentException("Invalid formatter");
-                        formatters.computeIfAbsent(name,k->new ArrayList<>()).add(new FormatterEntry(language,title,formatter));
+                        stagedFormatters.add(new FormatterEntry(language,title,(source,width) -> {
+                            lifetime.check();
+                            try {
+                                String result = formatter.format(source,width);
+                                lifetime.check();
+                                return result;
+                            } catch (LinkageError | ServiceConfigurationError | AssertionError ex) {
+                                rethrowFatal(ex);
+                                throw new IOException("Extension formatter failed: " + failureMessage(ex), ex);
+                            }
+                        }));
                     }
                     public void registerNpmLanguageServer(String language,List<String> command,List<String> packages) {
+                        lifetime.check();
                         if(packages.isEmpty() || packages.stream().anyMatch(p -> !p.matches("(@[a-z0-9._-]+/)?[a-z0-9._-]+(@[0-9][a-zA-Z0-9.+-]*)?")))
                             throw new IllegalArgumentException("Expected npm package names and optional pinned versions");
                         registerLanguageServer(language,command);
                         npm.put(language,List.copyOf(packages));
                     }
-                    public void openLanguageExtensions(String language) { ServerManager.show(editor,language); }
+                    public void openLanguageExtensions(String language) { lifetime.check(); ServerManager.show(editor,language); }
                     public void registerTheme(String yaml) throws IOException {
+                        lifetime.check();
                         var theme = new ch.framedev.theme.Theme(Yaml.parse(yaml));
                         var existing = editor.config.themes.get(theme.name());
+                        if (existing == null && stagedThemes.containsKey(theme.name())) existing = stagedThemes.get(theme.name()).theme();
                         if (existing != null) {
                             if (existing.equals(theme)) return;
                             throw new IOException("Theme already exists: " + theme.name());
@@ -159,16 +219,22 @@ final class ExtensionHost implements AutoCloseable {
                         String key = UUID.nameUUIDFromBytes((plugin.id() + ":" + theme.name()).getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
                         Path installed = dir.resolve("extension-" + key + ".yml");
                         if (Files.exists(installed)) throw new IOException("Extension theme exists: " + theme.name());
-                        Sessions.write(installed, theme.yaml().dump());
-                        editor.config.themes.put(theme.name(), theme);
+                        if (lifetime.initializing) stagedThemes.put(theme.name(), new ThemeContribution(installed, theme));
+                        else {
+                            Sessions.write(installed, theme.yaml().dump());
+                            editor.config.themes.put(theme.name(),theme);
+                        }
                     }
                     public void registerCommand(String id, String title, Runnable action) {
+                        lifetime.check();
                         if (!id.matches("[a-zA-Z0-9_.-]+") || title.isBlank()) throw new IllegalArgumentException("Invalid command");
                         String key = "extension." + plugin.id() + "." + id;
                         if (editor.actions.containsKey(key)) throw new IllegalArgumentException("Duplicate extension command " + key);
                         editor.actions.register(key, plugin.name() + ": " + title, () -> {
+                            if (!lifetime.live) return;
                             try { action.run(); }
-                            catch (RuntimeException | LinkageError ex) {
+                            catch (RuntimeException | LinkageError | ServiceConfigurationError | AssertionError ex) {
+                                rethrowFatal(ex);
                                 editor.error(new IOException("Extension command failed", ex));
                             }
                         });
@@ -177,18 +243,60 @@ final class ExtensionHost implements AutoCloseable {
                 });
             }
             if (plugins.isEmpty()) throw new IOException("No extension provider found");
-            loaded.put(name, new Loaded(loader, plugins, commands));
+            // Theme imports are staged until all providers in this JAR have activated successfully.
+            for (var item : stagedThemes.values()) {
+                if (Files.exists(item.path())) throw new IOException("Extension theme exists: " + item.theme().name());
+                Sessions.write(item.path(), item.theme().yaml().dump());
+                installedThemes.add(item);
+                editor.config.themes.put(item.theme().name(),item.theme());
+            }
+            lifetime.initializing = false;
+            loaded.put(name, new Loaded(loader, lifetime, plugins, commands));
             languages.put(name,contributed);
             npmInstallers.put(name,npm);
-
-        } catch (Exception | LinkageError | ServiceConfigurationError ex) {
-            formatters.remove(name);
-            for (String command : commands) editor.actions.remove(command);
-            for (var plugin : plugins) try { plugin.close(); } catch (Exception ignored) {}
-            loader.close();
-            throw new IOException("Extension activation failed: " + ex.getMessage(), ex);
+            formatters.put(name,stagedFormatters);
+        } catch (Exception | LinkageError | ServiceConfigurationError | AssertionError ex) {
+            rethrowFatal(ex);
+            lifetime.stop();
+            removeCommands(commands);
+            for (var item : installedThemes.reversed()) {
+                try {
+                    editor.config.themes.remove(item.theme().name(),item.theme());
+                    Files.deleteIfExists(item.path());
+                } catch (IOException | RuntimeException cleanup) {
+                    ex.addSuppressed(cleanup);
+                }
+            }
+            closePluginResources(name,plugins,loader);
+            throw new IOException("Extension activation failed: " + failureMessage(ex), ex);
         }
     }
+
+    private void removeCommands(List<String> commands) {
+        commands.forEach(id -> {
+            var action = editor.actions.remove(id);
+            if (action != null) action.setEnabled(false);
+            editor.getRootPane().getActionMap().remove(id);
+        });
+    }
+
+    private static void closePluginResources(String name,List<FrameExtension> plugins,URLClassLoader loader) {
+        try {
+            for (var plugin : plugins.reversed()) {
+                try { plugin.close(); }
+                catch (Exception | LinkageError | ServiceConfigurationError | AssertionError ex) {
+                    rethrowFatal(ex);
+                    LOG.log(java.util.logging.Level.WARNING,"Extension cleanup failed: " + name,ex);
+                }
+            }
+        } finally {
+            try { loader.close(); }
+            catch (IOException | RuntimeException ex) {
+                LOG.log(java.util.logging.Level.WARNING,"Extension loader cleanup failed: " + name,ex);
+            }
+        }
+    }
+
     private void unload(String name) {
         trustedLoaded.remove(name);
         languages.remove(name);
@@ -196,13 +304,9 @@ final class ExtensionHost implements AutoCloseable {
         formatters.remove(name);
         var entry = loaded.remove(name);
         if (entry == null) return;
-        entry.actions().forEach(id -> {
-            var action = editor.actions.remove(id);
-            if (action != null) action.setEnabled(false);
-            editor.getRootPane().getActionMap().remove(id);
-        });
-        for (var plugin : entry.plugins()) try { plugin.close(); } catch (Exception ignored) {}
-        try { entry.loader().close(); } catch (IOException ignored) {}
+        entry.lifetime().stop();
+        removeCommands(entry.actions());
+        closePluginResources(name,entry.plugins(),entry.loader());
     }
     boolean languageEnabled(String language) {
         String id = ch.framedev.config.LanguagePacks.id(language);
@@ -246,9 +350,12 @@ final class ExtensionHost implements AutoCloseable {
         Path jar = directory.resolve(name);
         checkJar(jar);
         profiles.enable(name, digest(jar));
+        // An explicit Enable is a retry; unrelated profile mutations do not repeatedly activate broken code.
+        failedHashes.remove(name);
+        activationFailures.remove(name);
         reconcile();
     }
-    void disableExtension(String name) throws IOException { profiles.disable(name); reconcile(); }
+    void disableExtension(String name) throws IOException { profiles.disable(name); failedHashes.remove(name); activationFailures.remove(name); reconcile(); }
     @FunctionalInterface
     private interface ProfileChange { void run() throws IOException; }
 
@@ -261,6 +368,7 @@ final class ExtensionHost implements AutoCloseable {
         var model = new DefaultListModel<String>();
         var list = new JList<>(model);
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        ToolTipManager.sharedInstance().registerComponent(list);
         list.getAccessibleContext().setAccessibleName("Installed extensions");
         var profile = new JComboBox<String>();
         profile.getAccessibleContext().setAccessibleName("Active extension profile");
@@ -328,7 +436,9 @@ final class ExtensionHost implements AutoCloseable {
                 String name = value.toString();
                 String state = loaded.containsKey(name) ? "Enabled" : enabled().containsKey(name)
                         ? (Files.isRegularFile(directory.resolve(name)) ? "Needs review" : "Missing") : "Disabled";
-                return super.getListCellRendererComponent(owner, state + "  |  " + name, index,selected,focus);
+                var cell = super.getListCellRendererComponent(owner, state + "  |  " + name, index,selected,focus);
+                setToolTipText(activationFailures.get(name));
+                return cell;
             }
         });
         var buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
@@ -355,7 +465,7 @@ final class ExtensionHost implements AutoCloseable {
                     "Trust extension", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION) return;
             try {
                 change.accept(() -> enableExtension(name));
-                if (!loaded.containsKey(name)) editor.error(new IOException("Extension could not be activated: " + name));
+
             } catch (Exception ex) { editor.error(ex); }
         }));
         buttons.add(ProjectTools.button("Disable", () -> {

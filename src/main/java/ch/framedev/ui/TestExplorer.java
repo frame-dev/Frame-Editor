@@ -3,6 +3,7 @@ package ch.framedev.ui;
 import static ch.framedev.ui.TestDiscovery.*;
 import ch.framedev.config.Platform;
 import ch.framedev.config.JdkHomes;
+import ch.framedev.theme.Theme;
 import javax.swing.*;
 import javax.swing.tree.*;
 import java.awt.*;
@@ -18,12 +19,20 @@ import java.util.stream.Collectors;
 /** Themed Test Explorer panel with asynchronous discovery, running and cancellation. */
 final class TestExplorer {
     private final Editor e;
-    private final JPanel panel = new JPanel(new BorderLayout(8, 6));
+    private final JPanel panel = new JPanel(new BorderLayout());
+    private final JPanel header = new JPanel(new BorderLayout(8, 0));
+    private final JLabel title = DockStyle.label("TEST EXPLORER", "testExplorer");
+    private final JLabel testTitle = DockStyle.label("TEST CASES", "structure");
+    private final JLabel outputTitle = DockStyle.label("RUN OUTPUT", "terminal");
     private final JTextArea log = new JTextArea();
+    private final BufferedConsole console = new BufferedConsole(log);
     private final JLabel status = new JLabel("Open a project to discover tests.");
     private final DefaultMutableTreeNode rootNode = new DefaultMutableTreeNode("Tests");
     private final DefaultTreeModel model = new DefaultTreeModel(rootNode);
     private final JTree tree = new JTree(model);
+    private final JScrollPane testScroll = new JScrollPane(tree), outputScroll = new JScrollPane(log);
+    private final JSplitPane split = new ResponsiveDockSplit(.36, .55);
+    private Theme theme;
     private final JButton refresh, run, runAll, stop, source;
     private final Map<Case, Result> results = new HashMap<>();
     private Path root;
@@ -39,36 +48,40 @@ final class TestExplorer {
         panel.setName("testExplorer");
         tree.setName("testExplorerTree");
         status.setName("testExplorerStatus");
+        status.setIconTextGap(7);
         log.setName("testExplorerOutput");
-        refresh = ProjectTools.button("Refresh", this::refresh);
-        run = ProjectTools.button("Run selected", () -> start(selected()));
-        runAll = ProjectTools.button("Run all", () -> start(discovered));
-        stop = ProjectTools.button("Stop", this::stop);
-        source = ProjectTools.button("Open source", this::openSource);
-        tree.setRootVisible(false);
-        tree.setShowsRootHandles(true);
+        refresh = DockStyle.tool("Refresh", "refresh", false, this::refresh);
+        run = DockStyle.tool("Run selected", "run", true, () -> start(selected()));
+        runAll = DockStyle.tool("Run all", "run", true, () -> start(discovered));
+        runAll.setIcon(new RunAllIcon());
+        stop = DockStyle.tool("Stop", "stopRun", false, this::stop);
+        source = DockStyle.tool("Open source", "page", false, this::openSource);
+        DockStyle.tree(tree);
         tree.getSelectionModel().setSelectionMode(TreeSelectionModel.DISCONTIGUOUS_TREE_SELECTION);
-        tree.setCellRenderer(new DefaultTreeCellRenderer() {
-            @Override public Component getTreeCellRendererComponent(JTree t, Object value, boolean selected,
-                    boolean expanded, boolean leaf, int row, boolean focus) {
-                super.getTreeCellRendererComponent(t, value, selected, expanded, leaf, row, focus);
-                putClientProperty("html.disable", true);
-                if (value instanceof DefaultMutableTreeNode node && node.getUserObject() instanceof Case c) {
-                    Result result = results.getOrDefault(c, new Result(State.READY, ""));
-                    setText(c.method() + "  [" + result.state().name().toLowerCase(Locale.ROOT) + "]");
-                    setToolTipText(c.file() + ":" + c.line() + (result.detail().isBlank() ? "" : " | " + result.detail()));
-                    if (!selected) {
-                        Color color = switch (result.state()) {
-                            case PASSED -> UIManager.getColor("Actions.Green");
-                            case FAILED -> UIManager.getColor("Actions.Red");
-                            case RUNNING -> Glyph.accent();
-                            default -> null;
-                        };
-                        if (color != null) setForeground(color);
-                    }
-                } else setToolTipText(null);
-                return this;
+        rootNode.add(new DefaultMutableTreeNode("Discover tests in a project"));
+        var rowRenderer = new DockStyle.Row();
+        tree.setCellRenderer((t, value, selected, expanded, leaf, row, focus) -> {
+            var node = (DefaultMutableTreeNode) value;
+            if (node.getUserObject() instanceof Case c) {
+                Result result = results.getOrDefault(c, new Result(State.READY, ""));
+                String state = switch (result.state()) {
+                    case READY -> "Not run";
+                    case RUNNING -> "Running";
+                    case PASSED -> "Passed";
+                    case FAILED -> "Failed";
+                    case SKIPPED -> "Skipped";
+                    case UNREPORTED -> "Unreported";
+                    case CANCELLED -> "Cancelled";
+                };
+                rowRenderer.detail.setPreferredSize(new Dimension(t.getFontMetrics(t.getFont()).stringWidth("Unreported") + 6, 18));
+                return rowRenderer.render(t, c.method(), new ResultIcon(result.state()), state,
+                        resultColor(result.state()), selected, false,
+                        c.file() + ":" + c.line() + (result.detail().isBlank() ? "" : " | " + result.detail()));
             }
+            rowRenderer.detail.setPreferredSize(null);
+            String text = Objects.toString(node.getUserObject());
+            Icon icon = node.getChildCount() == 0 ? null : new Glyph(node.getLevel() == 1 ? "folder" : "code", 15);
+            return rowRenderer.render(t, text, icon, "", null, selected, node.getLevel() == 1, text);
         });
         ToolTipManager.sharedInstance().registerComponent(tree);
         tree.addTreeSelectionListener(event -> buttons());
@@ -82,28 +95,147 @@ final class TestExplorer {
             @Override public void actionPerformed(ActionEvent event) { openSource(); }
         });
         log.setEditable(false);
-        log.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
-        var controls = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 0));
-        controls.add(Workspace.label("TESTS", 11, Font.BOLD));
-        for (var b : List.of(refresh, run, runAll, stop, source)) {
-            b.putClientProperty("JButton.buttonType", "toolBarButton");
-            controls.add(b);
-        }
-        var split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, new JScrollPane(tree), new JScrollPane(log));
+        log.setLineWrap(false);
+        log.setMargin(new Insets(8, 10, 8, 10));
+        console.reset(generation, "Run a test or group to see its output here.");
+        log.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 13));
+        var controls = new JPanel(new FlowLayout(FlowLayout.RIGHT, 2, 0));
+        for (var b : List.of(refresh, runAll, run, stop, source)) controls.add(b);
+        header.setName("testExplorerHeader");
+        header.add(title, BorderLayout.WEST);
+        header.add(controls, BorderLayout.EAST);
+
+        var casesPane = section(testTitle, testScroll);
+        var outputPane = section(outputTitle, outputScroll);
+        casesPane.setMinimumSize(new Dimension(90, 30));
+        outputPane.setMinimumSize(new Dimension(90, 30));
+        split.setName("testExplorerSplit");
+        split.setLeftComponent(casesPane);
+        split.setRightComponent(outputPane);
         split.setResizeWeight(.34);
         split.setContinuousLayout(true);
-        split.setDividerLocation(310);
-        panel.setBorder(BorderFactory.createEmptyBorder(7, 10, 6, 10));
-        panel.add(controls, BorderLayout.NORTH);
+        split.setDividerSize(4);
+        split.setBorder(BorderFactory.createEmptyBorder());
+        panel.setMinimumSize(new Dimension(0, 105));
+        panel.add(header, BorderLayout.NORTH);
         panel.add(split);
         panel.add(status, BorderLayout.SOUTH);
+        status.addPropertyChangeListener("text", event -> status.setToolTipText(status.getText()));
+        panel.addComponentListener(new ComponentAdapter() {
+            @Override public void componentResized(ComponentEvent event) { adaptToolbar(panel.getWidth()); }
+        });
         buttons();
     }
 
+    private static JPanel section(JLabel heading, JScrollPane content) {
+        var panel = new JPanel(new BorderLayout());
+        content.setBorder(BorderFactory.createEmptyBorder());
+        panel.add(heading, BorderLayout.NORTH);
+        panel.add(content);
+        return panel;
+    }
+
+    private void adaptToolbar(int width) {
+        if (width <= 0) return;
+        title.setVisible(width >= 350);
+        boolean captions = width >= 480;
+        runAll.setText(captions ? "Run all" : "");
+        run.setText(captions ? "Run selected" : "");
+        header.revalidate();
+    }
+
+    void applyTheme(Theme value) {
+        var viewport = outputScroll.getViewport();
+        Point previous = viewport.getViewPosition();
+        var scrollBar = outputScroll.getVerticalScrollBar();
+        boolean follow = scrollBar.getValue() + scrollBar.getVisibleAmount() >= scrollBar.getMaximum() - 4;
+        theme = value;
+        SwingUtilities.updateComponentTreeUI(panel);
+        value.paintToolPanel(panel);
+        DockStyle.tree(tree);
+        split.setDividerSize(4);
+        split.setBorder(BorderFactory.createEmptyBorder());
+        title.setForeground(DockStyle.readable(value.color("accent"), value.color("sidebar")));
+        header.setBorder(BorderFactory.createCompoundBorder(DockStyle.divider(0, 0, 1, 0),
+                BorderFactory.createEmptyBorder(4, 10, 4, 7)));
+        for (JLabel label : List.of(testTitle, outputTitle)) {
+            label.setForeground(DockStyle.muted(value.color("sidebar")));
+            label.setBorder(BorderFactory.createCompoundBorder(DockStyle.divider(0, 0, 1, 0),
+                    BorderFactory.createEmptyBorder(6, 9, 6, 8)));
+        }
+        testScroll.setBorder(BorderFactory.createEmptyBorder());
+        outputScroll.setBorder(BorderFactory.createEmptyBorder());
+        log.setBackground(value.color("background"));
+        outputScroll.getViewport().setBackground(value.color("background"));
+        log.setForeground(value.color("foreground"));
+        log.setCaretColor(value.color("caret"));
+        log.setFont(new Font(value.yaml().group("font").str("family"), Font.PLAIN, 13));
+        status.setForeground(DockStyle.muted(value.color("sidebar")));
+        status.setFont(status.getFont().deriveFont(Font.PLAIN, 11f));
+        status.setBorder(BorderFactory.createCompoundBorder(DockStyle.divider(1, 0, 0, 0),
+                BorderFactory.createEmptyBorder(5, 10, 5, 10)));
+        for (JButton button : List.of(refresh, run, runAll, stop, source)) DockStyle.tool(button);
+        tree.repaint();
+        SwingUtilities.invokeLater(() -> {
+            if (theme != value) return;
+            if (follow) scrollBar.setValue(scrollBar.getMaximum());
+            else viewport.setViewPosition(previous);
+        });
+    }
+
+    private Color resultColor(State state) {
+        if (theme == null) return DockStyle.color("Label.foreground", Color.GRAY);
+        return switch (state) {
+            case PASSED -> theme.color("string");
+            case FAILED -> theme.color("error");
+            case RUNNING -> theme.color("accent");
+            case SKIPPED -> theme.color("constant");
+            default -> theme.color("comment");
+        };
+    }
+
+    private final class RunAllIcon implements Icon {
+        public int getIconWidth() { return 15; }
+        public int getIconHeight() { return 15; }
+        public void paintIcon(Component c, Graphics graphics, int x, int y) {
+            var g = (Graphics2D) graphics.create();
+            g.translate(x, y);
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setColor(c.isEnabled() ? DockStyle.readable(resultColor(State.PASSED), c.getBackground()) : c.getForeground());
+            g.fillPolygon(new int[]{1, 8, 1}, new int[]{3, 7, 12}, 3);
+            g.fillPolygon(new int[]{7, 14, 7}, new int[]{3, 7, 12}, 3);
+            g.dispose();
+        }
+    }
+    /** Shape and text both distinguish states, even for monochrome/colorblind users. */
+    private final class ResultIcon implements Icon {
+        private final State state;
+        ResultIcon(State state) { this.state = state; }
+        public int getIconWidth() { return 16; }
+        public int getIconHeight() { return 16; }
+        public void paintIcon(Component c, Graphics graphics, int x, int y) {
+            var g = (Graphics2D) graphics.create();
+            g.translate(x, y);
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g.setColor(DockStyle.readable(resultColor(state), c.getBackground()));
+            g.drawOval(2, 2, 12, 12);
+            switch (state) {
+                case PASSED -> { g.drawLine(5, 8, 7, 10); g.drawLine(7, 10, 11, 6); }
+                case FAILED -> { g.drawLine(5, 5, 11, 11); g.drawLine(5, 11, 11, 5); }
+                case RUNNING -> g.fillPolygon(new int[] {6, 11, 6}, new int[] {5, 8, 11}, 3);
+                case SKIPPED, CANCELLED -> g.drawLine(5, 8, 11, 8);
+                case UNREPORTED -> g.fillOval(7, 7, 2, 2);
+                case READY -> { }
+            }
+            g.dispose();
+        }
+    }
     void register() { e.actions.register("testExplorer", "Test Explorer", this::show); }
 
     void show() {
         e.terminals.panel("Tests", panel);
+        applyTheme(e.config.theme);
         if (!Objects.equals(root, projectRoot()) || discovered.isEmpty()) refresh();
     }
 
@@ -117,8 +249,10 @@ final class TestExplorer {
         root = null;
         discovered = List.of();
         rootNode.removeAllChildren();
+        rootNode.add(new DefaultMutableTreeNode("Discover tests in a project"));
         model.reload();
         results.clear();
+        console.reset(generation, "Run a test or group to see its output here.");
         status.setText("Open a project to discover tests.");
         buttons();
     }
@@ -185,10 +319,11 @@ final class TestExplorer {
             });
             owner.add(new DefaultMutableTreeNode(c, false));
         }
+        if (rootNode.getChildCount() == 0) rootNode.add(new DefaultMutableTreeNode("No tests found"));
         model.reload();
         for (int row = 0; row < tree.getRowCount(); row++) {
             TreePath path = tree.getPathForRow(row);
-            if (path != null && path.getPathCount() <= 2) tree.expandRow(row);
+            if (path != null && path.getPathCount() <= (discovered.size() <= 100 ? 3 : 2)) tree.expandRow(row);
         }
     }
 
@@ -210,6 +345,10 @@ final class TestExplorer {
         run.setEnabled(!running && !scanning && !selected().isEmpty());
         stop.setEnabled(running && !cancel);
         source.setEnabled(selected().size() == 1);
+        State state = running || scanning ? State.RUNNING
+                : results.values().stream().anyMatch(r -> r.state() == State.FAILED) ? State.FAILED
+                : !results.isEmpty() && results.values().stream().allMatch(r -> r.state() == State.PASSED) ? State.PASSED : State.READY;
+        status.setIcon(new ResultIcon(state));
     }
 
     private void openSource() {
@@ -239,7 +378,7 @@ final class TestExplorer {
         long id = ++generation;
         running = true;
         cancel = false;
-        log.setText("");
+        console.reset(id, "");
         for (Case c : tests) results.put(c, new Result(State.RUNNING, ""));
         tree.repaint();
         status.setText("Running " + tests.size() + " selected tests...");
@@ -341,16 +480,7 @@ final class TestExplorer {
         }
     }
 
-    private void append(long id, String text) {
-        SwingUtilities.invokeLater(() -> {
-            if (generation != id) return;
-            log.append(text);
-            if (log.getDocument().getLength() > 400_000)
-                try { log.getDocument().remove(0, log.getDocument().getLength() - 300_000); }
-                catch (javax.swing.text.BadLocationException ignored) {}
-            log.setCaretPosition(log.getDocument().getLength());
-        });
-    }
+    private void append(long id, String text) { console.append(id, text); }
 
     private void stop() {
         if (!running) return;

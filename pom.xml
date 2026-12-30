@@ -186,11 +186,18 @@
                                         <exclude>META-INF/*.DSA</exclude>
                                     </excludes>
                                 </filter>
+                                <!-- This library has its own example entry point with our application class name. -->
+                                <filter>
+                                    <artifact>io.github.frame-dev:simple-yaml-utils-java</artifact>
+                                    <excludes>
+                                        <exclude>ch/framedev/Main.class</exclude>
+                                    </excludes>
+                                </filter>
                             </filters>
                             <transformers>
                                 <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
                                 <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
-                                    <mainClass>ch.framedev.Main</mainClass>
+                                    <mainClass>ch.framedev.FrameLauncher</mainClass>
                                     <manifestEntries>
                                         <Enable-Native-Access>ALL-UNNAMED</Enable-Native-Access>
                                         <Multi-Release>true</Multi-Release>

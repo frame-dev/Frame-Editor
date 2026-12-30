@@ -21,6 +21,10 @@ class Explorer extends JScrollPane {
     private int baseRowHeight;
     private int iconSize = 16;
     private Path directory;
+    private long refreshVersion;
+    private Thread refreshWorker;
+    private final java.util.Set<Thread> branchWorkers = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final java.util.concurrent.Semaphore branchSlots = new java.util.concurrent.Semaphore(2);
 
     Explorer(Editor editor) {
         this.editor = editor;
@@ -39,12 +43,21 @@ class Explorer extends JScrollPane {
         }
         if (zoom.adjust(event, baseFont.getSize())) {
             applyZoom((JTree) getViewport().getView(), event.getY() - getViewport().getY());
+            if (editor.windowPreferences != null) editor.windowPreferences.changed();
         }
     }
 
     void resetZoom() {
         zoom.reset();
-        applyZoom((JTree) getViewport().getView(), 0);
+        if (tree != null && baseFont != null) applyZoom(tree, 0);
+        if (editor.windowPreferences != null) editor.windowPreferences.changed();
+    }
+
+    int zoomOffset() { return zoom.offset(); }
+
+    void restoreZoom(int offset) {
+        zoom.restore(offset);
+        if (tree != null && baseFont != null) applyZoom(tree, 0);
     }
 
     private void applyZoom(JTree tree, int pointerY) {
@@ -64,9 +77,13 @@ class Explorer extends JScrollPane {
     }
 
     void showFolder(Path path, Consumer<Path> open) {
+        refreshVersion++;
+        cancelBranchReads();
+        if (refreshWorker != null) refreshWorker.interrupt();
+        if (tree != null) ToolTipManager.sharedInstance().unregisterComponent(tree);
         directory = path.toAbsolutePath().normalize();
         Entry root = new Entry(directory);
-        root.load();
+        root.ensure(true);
         tree =
                 new JTree(root) {
                     @Override
@@ -107,7 +124,7 @@ class Explorer extends JScrollPane {
         tree.addTreeWillExpandListener(
                 new javax.swing.event.TreeWillExpandListener() {
                     public void treeWillExpand(javax.swing.event.TreeExpansionEvent e) {
-                        if (e.getPath().getLastPathComponent() instanceof Entry entry) entry.load();
+                        if (e.getPath().getLastPathComponent() instanceof Entry entry) loadBranch(entry, tree, true);
                     }
 
                     public void treeWillCollapse(javax.swing.event.TreeExpansionEvent e) {}
@@ -150,6 +167,7 @@ class Explorer extends JScrollPane {
                 });
         setViewportView(tree);
         applyZoom(tree, 0);
+        if (!root.loaded) loadBranch(root, tree, false);
     }
 
     void collapseAll() {
@@ -177,31 +195,67 @@ class Explorer extends JScrollPane {
         refresh(selection, null);
     }
 
-    // Restore expanded paths, including descendants of a renamed directory.
+    // Refresh only the branches needed to restore the user's view. On a wide project
+    // prepare the replacement tree off the Swing event thread and swap it once.
     void refresh(Path selection, Path movedFrom) {
         if (tree == null || directory == null) return;
         if (selection == null) {
             var selected = tree.getSelectionPath();
-            selection =
-                    selected != null && selected.getLastPathComponent() instanceof Entry entry
-                            ? entry.path
-                            : directory;
+            selection = selected != null && selected.getLastPathComponent() instanceof Entry entry
+                    ? entry.path : directory;
         }
         if (!selection.startsWith(directory)) return;
         var expanded = new ArrayList<Path>();
         var paths = tree.getExpandedDescendants(new TreePath(tree.getModel().getRoot()));
-        if (paths != null)
-            while (paths.hasMoreElements()) {
-                var node = paths.nextElement().getLastPathComponent();
-                if (node instanceof Entry entry) {
-                    Path path = entry.path;
-                    if (movedFrom != null && path.startsWith(movedFrom))
-                        path = selection.resolve(movedFrom.relativize(path));
-                    expanded.add(path);
-                }
+        if (paths != null) while (paths.hasMoreElements()) {
+            var node = paths.nextElement().getLastPathComponent();
+            if (node instanceof Entry entry) {
+                Path path = entry.path;
+                if (movedFrom != null && path.startsWith(movedFrom))
+                    path = selection.resolve(movedFrom.relativize(path));
+                expanded.add(path);
             }
+        }
+        expanded.sort(Comparator.comparingInt(Path::getNameCount));
         var root = new Entry(directory);
-        root.load();
+        var selected = selection;
+        var expected = tree;
+        long request = ++refreshVersion;
+        if (refreshWorker != null) refreshWorker.interrupt();
+        if (expanded.size() <= 8 && prepare(root, expanded, selected, true)) {
+            restore(root, expanded, selected);
+            return;
+        }
+        refreshWorker = Thread.startVirtualThread(() -> {
+            try {
+                prepare(root, expanded, selected, false);
+                SwingUtilities.invokeLater(() -> {
+                    if (tree == expected && request == refreshVersion) restore(root, expanded, selected);
+                });
+            } catch (java.util.concurrent.CancellationException ignored) {}
+        });
+    }
+
+    private static boolean prepare(Entry root, List<Path> expanded, Path selection, boolean small) {
+        if (!root.ensure(small)) return false;
+        for (var path : expanded) if (!preparePath(root, path, true, small)) return false;
+        return preparePath(root, selection, false, small);
+    }
+
+    private static boolean preparePath(Entry root, Path target, boolean loadTarget, boolean small) {
+        if (!target.startsWith(root.path)) return true;
+        Entry entry = root;
+        for (Path part : root.path.relativize(target)) {
+            if (part.toString().isEmpty()) continue;
+            if (!entry.ensure(small)) return false;
+            entry = entry.child(part);
+            if (entry == null) return true; // A deleted path falls back to the root.
+        }
+        return !loadTarget || entry.ensure(small);
+    }
+
+    private void restore(Entry root, List<Path> expanded, Path selection) {
+        cancelBranchReads();
         tree.setModel(new DefaultTreeModel(root));
         for (var path : expanded) {
             TreePath restored = locate(root, path);
@@ -213,46 +267,116 @@ class Explorer extends JScrollPane {
         tree.scrollPathToVisible(target);
     }
 
-    private TreePath locate(Entry entry, Path path) {
-        if (path.equals(directory)) return new TreePath(entry);
-        for (Path part : directory.relativize(path)) {
-            entry.load();
-            Entry next = null;
-            for (int i = 0; i < entry.getChildCount(); i++) {
-                if (entry.getChildAt(i) instanceof Entry child
-                        && child.path.getFileName().equals(part)) {
-                    next = child;
-                    break;
-                }
-            }
-            if (next == null) return null;
-            entry = next;
+    private static TreePath locate(Entry root, Path path) {
+        if (!path.startsWith(root.path)) return null;
+        Entry entry = root;
+        for (Path part : root.path.relativize(path)) {
+            if (part.toString().isEmpty()) continue;
+            entry = entry.child(part);
+            if (entry == null) return null;
         }
         return new TreePath(entry.getPath());
     }
 
+    private void cancelBranchReads() {
+        for (var worker : branchWorkers) worker.interrupt();
+    }
+
+    private void loadBranch(Entry entry, JTree expected, boolean probe) {
+        if (entry.loaded || entry.loading || !entry.directory) return;
+        if (probe && entry.ensure(true)) return;
+        entry.loading = true;
+        var worker = Thread.ofVirtual().unstarted(() -> {
+            try {
+                branchSlots.acquire();
+                try {
+                    var children = Entry.read(entry.path, Entry.MAX_DIRECTORY_ENTRIES);
+                    SwingUtilities.invokeLater(() -> {
+                        if (tree != expected || expected.getModel().getRoot() != entry.getRoot()) return;
+                        var path = new TreePath(entry.getPath());
+                        boolean wasExpanded = expected.isExpanded(path);
+                        entry.attach(children);
+                        ((DefaultTreeModel) expected.getModel()).nodeStructureChanged(entry);
+                        if (wasExpanded || entry.isRoot()) expected.expandPath(path);
+                    });
+                } finally { branchSlots.release(); }
+            } catch (InterruptedException | java.util.concurrent.CancellationException ignored) {
+                Thread.currentThread().interrupt();
+            } finally { branchWorkers.remove(Thread.currentThread()); }
+        });
+        branchWorkers.add(worker);
+        worker.start();
+    }
+
+
     static class Entry extends DefaultMutableTreeNode {
+        private static final int SMALL_DIRECTORY = 128;
+        private static final int MAX_DIRECTORY_ENTRIES = 100_000;
         final Path path;
         final boolean directory;
+        // This state is EDT-owned except when preparing detached trees in a worker.
+        boolean loaded, loading;
 
-        Entry(Path p) {
+        Entry(Path p) { this(p, Files.isDirectory(p)); }
+        private Entry(Path p, boolean directory) {
             super(p.getFileName() == null ? p : p.getFileName());
             path = p;
-            directory = Files.isDirectory(p);
+            this.directory = directory;
             if (directory) add(new DefaultMutableTreeNode("Loading…"));
+            else loaded = true;
         }
 
-        void load() {
-            if (getChildCount() != 1 || getChildAt(0) instanceof Entry) return;
-            removeAllChildren();
-            try (var paths = Files.list(path)) {
-                paths.sorted(
-                                java.util.Comparator.comparing((Path p) -> !Files.isDirectory(p))
-                                        .thenComparing(Path::toString))
-                        .forEach(p -> add(new Entry(p)));
-            } catch (IOException | UncheckedIOException e) {
-                add(new DefaultMutableTreeNode("Cannot read folder"));
+        // A small directory remains immediate. At most SMALL_DIRECTORY names are probed
+        // before moving the entire listing to a worker. Sort cached types, never call
+        // Files.isDirectory repeatedly from a sort comparator.
+        boolean ensure(boolean small) {
+            if (loaded) return true;
+            var children = read(path, small ? SMALL_DIRECTORY : MAX_DIRECTORY_ENTRIES);
+            if (children == null) return false;
+            attach(children);
+            return true;
+        }
+
+        void load() { ensure(false); }
+        Entry child(Path name) {
+            for (int i = 0; i < getChildCount(); i++)
+                if (getChildAt(i) instanceof Entry child && child.path.getFileName().equals(name)) return child;
+            return null;
+        }
+
+        private static List<DefaultMutableTreeNode> read(Path path, int limit) {
+            try (var stream = Files.newDirectoryStream(path)) {
+                var paths = new ArrayList<Path>();
+                boolean truncated = false;
+                for (Path p : stream) {
+                    if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
+                    if (paths.size() >= limit) {
+                        if (limit == SMALL_DIRECTORY) return null;
+                        truncated = true;
+                        break;
+                    }
+                    paths.add(p);
+                }
+                var result = new ArrayList<Entry>(paths.size());
+                for (Path p : paths) {
+                    if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
+                    result.add(new Entry(p, Files.isDirectory(p)));
+                }
+                result.sort(Comparator.comparing((Entry value) -> !value.directory)
+                        .thenComparing(value -> value.path.toString()));
+                var nodes = new ArrayList<DefaultMutableTreeNode>(result);
+                if (truncated) nodes.add(new DefaultMutableTreeNode("Directory display limited to 100,000 entries"));
+                return nodes;
+            } catch (IOException | UncheckedIOException | DirectoryIteratorException e) {
+                return List.of(new DefaultMutableTreeNode("Cannot read folder"));
             }
+        }
+
+        private void attach(List<DefaultMutableTreeNode> children) {
+            removeAllChildren();
+            for (var child : children) add(child);
+            loaded = true;
+            loading = false;
         }
     }
 }

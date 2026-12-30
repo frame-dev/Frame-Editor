@@ -67,20 +67,15 @@ final class CommandPalette {
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         list.setFixedCellHeight(32);
         list.getAccessibleContext().setAccessibleName("Available commands");
+        var row = new DockStyle.Row();
+        row.setBorder(BorderFactory.createEmptyBorder(3, 10, 3, 10));
         list.setCellRenderer((source, command, index, selected, focus) -> {
-            var row = new JPanel(new BorderLayout(12, 0));
-            row.setOpaque(true);
-            row.setBorder(BorderFactory.createEmptyBorder(3, 10, 3, 10));
             row.setBackground(selected ? source.getSelectionBackground() : source.getBackground());
-            var name = new JLabel(command.category + "  ›  " + command.name);
-            var shortcut = new JLabel(command.shortcut);
-            name.putClientProperty("html.disable", true);
-            shortcut.putClientProperty("html.disable", true);
-            name.setForeground(selected ? source.getSelectionForeground() : source.getForeground());
+            row.name.setText(command.category + "  >  " + command.name);
+            row.detail.setText(command.shortcut);
+            row.name.setForeground(selected ? source.getSelectionForeground() : source.getForeground());
             var muted = UIManager.getColor("Frame.muted");
-            shortcut.setForeground(selected ? source.getSelectionForeground() : muted == null ? source.getForeground() : muted);
-            row.add(name);
-            row.add(shortcut, BorderLayout.EAST);
+            row.detail.setForeground(selected ? source.getSelectionForeground() : muted == null ? source.getForeground() : muted);
             return row;
         });
         var info = Workspace.label("", 12, Font.PLAIN);

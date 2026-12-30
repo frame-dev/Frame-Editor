@@ -1,8 +1,10 @@
 package ch.framedev.ui;
 
 import ch.framedev.config.Yaml;
-
+import ch.framedev.editor.DocumentTab;
+import ch.framedev.editor.TextFileIO;
 import com.google.gson.Gson;
+import com.google.gson.JsonParseException;
 
 import java.awt.*;
 import java.io.*;
@@ -10,95 +12,142 @@ import java.nio.channels.*;
 import java.nio.file.*;
 import java.util.*;
 import java.util.List;
-import java.util.concurrent.*;
-
+import java.util.function.Consumer;
 import javax.swing.*;
 
 final class Sessions {
-    record Tab(String file, int caret, String syntax, String draft, long stamp, boolean second) {}
-
-    record State(
-            String folder, List<String> recent, List<Tab> tabs, int selected, int orientation) {}
+    record Tab(String file, int caret, String syntax, String draft, long stamp, boolean second,
+               String fingerprint, String recoveryOrigin) {}
+    record State(String folder, List<String> recent, List<Tab> tabs, int selected, int orientation) {}
+    private record Draft(int revision, String text) {}
 
     private final Editor e;
     private final List<String> recent = new ArrayList<>();
+    private final Map<DocumentTab, Draft> drafts = new IdentityHashMap<>();
     private static final Gson JSON = new Gson();
-    private final Path file = Yaml.HOME.resolve("session.json");
     private final javax.swing.Timer timer = new javax.swing.Timer(5000, event -> snapshot(false));
-    private final ExecutorService writer =
-            Executors.newSingleThreadExecutor(Thread.ofVirtual().factory());
-    private FileChannel lock;
+    private final javax.swing.Timer idle = new javax.swing.Timer(900, event -> snapshot(false));
+    private final List<Claim> restoredOrphans = new ArrayList<>();
+    private Claim claim;
+    private RecoveryStore store;
+    private CoalescedWriter writer;
     private State last;
+    private boolean started, finished, closed, secondary;
+    private int recoveredOrphanDrafts;
 
     Sessions(Editor e) {
         this.e = e;
+        idle.setRepeats(false);
+    }
+
+    /** Edits schedule a short idle snapshot; the periodic timer also covers continuous typing. */
+    void changed() {
+        if (started && !closed && !finished) idle.restart();
     }
 
     void start(boolean restore) {
+        if (started || closed) return;
         try {
-            lock =
-                    FileChannel.open(
-                            file.resolveSibling("session.lock"),
-                            StandardOpenOption.CREATE,
-                            StandardOpenOption.WRITE);
-            if (lock.tryLock() == null) {
-                lock.close();
-                lock = null;
-                e.status.setText("Another window owns session recovery");
-                return;
+            Path primary = Yaml.HOME.resolve("session.json");
+            claim = Claim.acquire(primary);
+            if (claim == null) {
+                secondary = true;
+                claim = Claim.acquire(Yaml.HOME.resolve("session-window-" + UUID.randomUUID() + ".json"));
             }
-            if (Files.exists(file)) {
-                State state = null;
-                try {
-                    state = readState(file);
-                } catch (com.google.gson.JsonParseException malformed) {
-                    // Keep the original recovery data before allowing a new snapshot.
-                    Path backup = Files.createTempFile(file.getParent(), "session-corrupt-", ".json");
-                    Files.copy(file, backup, StandardCopyOption.REPLACE_EXISTING);
-                    e.status.setText("Invalid session data preserved in " + backup.getFileName());
-                }
-                if (state != null) {
-                    recent.addAll(state.recent);
-                    boolean reopen = restore && e.config.settings.flag("restoreSession");
-                    Path savedFolder = validPath(state.folder);
-                    if (reopen && savedFolder != null && Files.isDirectory(savedFolder))
-                        e.folder(savedFolder);
-                    if (!restore) remember(e.projectDirectory());
-                    restore(state, reopen);
-                }
+            if (claim == null) throw new IOException("Could not acquire a session recovery file");
+            store = new RecoveryStore(claim.file());
+            State state = store.load(e.status::setText);
+            if (state != null) {
+                recent.addAll(state.recent);
+                boolean reopen = restore && e.config.settings.flag("restoreSession");
+                Path folder = validPath(state.folder);
+                if (reopen && folder != null && Files.isDirectory(folder)) e.folder(folder);
+                if (!restore && e.projectDirectory() != null) remember(e.projectDirectory());
+                restore(state, reopen);
             }
+            if (!secondary) restoreOtherWindows();
             if (e.documents.isEmpty()) e.startScreen();
+            writer = new CoalescedWriter(next -> {
+                store.persist(next);
+                // If recovery is disabled (or the drafts were discarded before a write), retain originals.
+                if (next.tabs().stream().filter(t -> t.draft() != null).count() >= recoveredOrphanDrafts) consumeOrphans();
+            }, failure -> SwingUtilities.invokeLater(() -> {
+                if (!closed) {
+                    last = null;
+                    e.status.setText("Recovery failed: " + failure.getMessage());
+                } else System.err.println("Frame Editor recovery: " + failure.getMessage());
+            }));
+            started = true;
             timer.start();
+            snapshot(false);
+            if (secondary) e.status.setText("Independent recovery enabled for this window");
         } catch (Exception ex) {
             close();
             e.error(ex);
         }
     }
 
+    private void restoreOtherWindows() throws IOException {
+        try (var paths = Files.list(Yaml.HOME)) {
+            for (Path path : paths.filter(p -> p.getFileName().toString()
+                    .matches("session-(window|emergency)-[0-9a-fA-F-]{36}\\.json")).sorted().toList()) {
+                Claim orphan = Claim.acquire(path);
+                if (orphan == null) continue; // An open window still owns it.
+                try {
+                    var other = new RecoveryStore(path);
+                    State session = other.load(e.status::setText);
+                    if (session == null) {
+                        orphan.close();
+                        continue;
+                    }
+                    restore(session, false);
+                    recoveredOrphanDrafts += (int) session.tabs.stream().filter(t -> t.draft != null).count();
+                    // Never delete the original before the merged primary snapshot succeeds.
+                    restoredOrphans.add(orphan);
+                } catch (IOException | RuntimeException ex) {
+                    orphan.close();
+                    e.status.setText("Separate recovery preserved: " + path.getFileName());
+                }
+            }
+        }
+    }
+
+    private void consumeOrphans() {
+        for (var orphan : restoredOrphans) {
+            try {
+                // Archive exact original bytes in the local configuration folder;
+                // they no longer participate in automatic recovery.
+                if (Files.exists(orphan.file())) Files.move(orphan.file(), orphan.file().resolveSibling(orphan.file().getFileName() + ".recovered"));
+                Path prior = previous(orphan.file());
+                if (Files.exists(prior)) Files.move(prior, prior.resolveSibling(prior.getFileName() + ".recovered"));
+            } catch (IOException ignored) {
+                // Better to offer a duplicate recovered draft than lose recovery.
+            } finally { orphan.close(); }
+        }
+        restoredOrphans.clear();
+    }
+
     static State readState(Path file) throws IOException {
         State state = JSON.fromJson(Files.readString(file), State.class);
         if (state == null || state.recent == null || state.tabs == null)
-            throw new com.google.gson.JsonParseException("Incomplete session data");
+            throw new JsonParseException("Incomplete session data");
         if (state.tabs.stream().anyMatch(Objects::isNull))
-            throw new com.google.gson.JsonParseException("Invalid session tab");
+            throw new JsonParseException("Invalid session tab");
         var recent = state.recent.stream().filter(Objects::nonNull)
                 .filter(path -> validPath(path) != null).distinct().limit(12).toList();
         int orientation = state.orientation == JSplitPane.VERTICAL_SPLIT
                 ? JSplitPane.VERTICAL_SPLIT : JSplitPane.HORIZONTAL_SPLIT;
-        return new State(state.folder, recent, state.tabs, state.selected, orientation);
+        return new State(state.folder, recent, List.copyOf(state.tabs), state.selected, orientation);
     }
 
     private static Path validPath(String path) {
         if (path == null || path.isBlank()) return null;
-        try {
-            return Path.of(path);
-        } catch (InvalidPathException invalid) {
-            return null;
-        }
+        try { return Path.of(path); }
+        catch (InvalidPathException invalid) { return null; }
     }
 
     void restore(State s, boolean reopen) throws IOException {
-        ch.framedev.editor.DocumentTab selected = null;
+        DocumentTab selected = null;
         for (int i = 0; i < s.tabs.size(); i++) {
             Tab t = s.tabs.get(i);
             if (!reopen && t.draft == null) continue;
@@ -108,10 +157,13 @@ final class Sessions {
                 if (t.draft == null) continue;
                 path = null;
             }
-            if (path != null
-                    && t.draft != null
-                    && (Files.getLastModifiedTime(path).toMillis() != t.stamp || !reopen))
-                path = null;
+            if (path != null && t.draft != null) {
+                try {
+                    // A legacy draft lacks the original fingerprint; recover it separately.
+                    if (!reopen || t.fingerprint == null || !t.fingerprint.equals(TextFileIO.sha256(path)))
+                        path = null;
+                } catch (IOException inaccessible) { path = null; }
+            }
             if (t.second && reopen && !e.documents.isEmpty()) e.views.split(s.orientation, false);
             else e.views.active = e.tabs;
             int count = e.documents.size();
@@ -119,19 +171,28 @@ final class Sessions {
             if (e.documents.size() == count) {
                 if (t.draft == null) continue;
                 e.open(null);
+                path = null;
             }
             var d = e.current();
+            if (d == null) continue;
+            // If disk bytes changed while the editor opened the file, keep that source tab intact.
+            if (t.draft != null && path != null && !Objects.equals(t.fingerprint, d.savedFingerprint())) {
+                e.open(null);
+                d = e.current();
+                path = null;
+            }
             d.override = t.syntax;
             if (t.syntax != null) e.configure(d);
             if (t.draft != null) {
                 d.area.setText(t.draft);
                 d.dirty = true;
-                if (path == null && t.file != null)
-                    e.views
-                            .group(d)
-                            .setToolTipTextAt(
-                                    e.views.group(d).indexOfComponent(d.pane),
-                                    "Recovered from " + t.file);
+                if (path == null) {
+                    d.recoveryOrigin = t.file != null ? t.file : t.recoveryOrigin;
+                    var group = e.views.group(d);
+                    int index = group.indexOfComponent(d.pane);
+                    group.setTitleAt(index, d.title());
+                    if (d.recoveryOrigin != null) group.setToolTipTextAt(index, "Recovered from " + d.recoveryOrigin);
+                }
             }
             d.area.setCaretPosition(Math.clamp(t.caret, 0, d.area.getDocument().getLength()));
             if (i == s.selected) selected = d;
@@ -140,69 +201,187 @@ final class Sessions {
     }
 
     State capture(boolean clean) {
+        drafts.keySet().removeIf(d -> !d.dirty || !e.documents.containsKey(d.pane));
         var tabs = new ArrayList<Tab>();
         int current = 0;
+        boolean recovery = !clean && e.config.settings.flag("autosave");
         for (var group : List.of(e.tabs, e.views.other))
             for (int i = 0; i < group.getTabCount(); i++) {
                 var d = e.documents.get(group.getComponentAt(i));
-                if (d == null || (clean && d.path == null && d.dirty)) continue;
+                if (d == null || d.readOnly() || (clean && d.path == null && d.dirty)) continue;
                 if (d == e.current()) current = tabs.size();
-                if (d.readOnly()) continue;
-                String draft =
-                        !clean && d.dirty && e.config.settings.flag("autosave")
-                                ? d.area.getText()
-                                : null;
-                tabs.add(
-                        new Tab(
-                                d.path == null ? null : d.path.toString(),
-                                d.area.getCaretPosition(),
-                                d.override,
-                                draft,
-                                d.stamp,
-                                group != e.tabs));
+                String text = null;
+                if (recovery && d.dirty) {
+                    Draft cached = drafts.get(d);
+                    if (cached == null || cached.revision != d.revision) {
+                        cached = new Draft(d.revision, d.area.getText());
+                        drafts.put(d, cached);
+                    }
+                    text = cached.text;
+                } else drafts.remove(d);
+                tabs.add(new Tab(d.path == null ? null : d.path.toString(), d.area.getCaretPosition(),
+                        d.override, text, d.stamp, group != e.tabs,
+                        text != null ? d.savedFingerprint() : null, d.recoveryOrigin));
             }
-        return new State(
-                e.projectDirectory().toString(),
-                List.copyOf(recent),
-                tabs,
-                current,
-                e.views.split.getOrientation());
+        Path folder = e.projectDirectory();
+        return new State(folder == null ? null : folder.toString(), List.copyOf(recent),
+                List.copyOf(tabs), current, e.views.split.getOrientation());
     }
 
     void snapshot(boolean clean) {
-        if (lock == null) return;
+        if (!started || closed || writer == null) return;
         var state = capture(clean);
         if (state.equals(last)) return;
         last = state;
-        writer.submit(
-                () -> {
-                    try {
-                        write(file, JSON.toJson(state));
-                    } catch (IOException ex) {
-                        SwingUtilities.invokeLater(
-                                () -> {
-                                    last = null;
-                                    e.status.setText("Recovery failed · " + ex.getMessage());
-                                });
-                    }
-                });
+        writer.submit(state);
     }
 
     static void write(Path file, String text) throws IOException {
-        var temp = Files.createTempFile(file.getParent(), ".frame-", ".tmp");
-        try {
-            Files.writeString(temp, text);
+        TextFileIO.write(file, text, TextFileIO.version(file));
+    }
+
+    private static Path previous(Path file) {
+        return file.resolveSibling(file.getFileName().toString().replaceFirst("\\.json$", ".previous.json"));
+    }
+
+    /** Own a recovery file until every queued write exits. */
+    private record Claim(Path file, FileChannel channel, FileLock lock) {
+        static Claim acquire(Path file) throws IOException {
+            Path lockPath = file.resolveSibling(file.getFileName().toString().replaceFirst("\\.json$", ".lock"));
+            FileChannel channel = FileChannel.open(lockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
             try {
-                Files.move(
-                        temp,
-                        file,
-                        StandardCopyOption.ATOMIC_MOVE,
-                        StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException ex) {
-                Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
+                FileLock lock;
+                try { lock = channel.tryLock(); }
+                catch (OverlappingFileLockException occupied) { lock = null; }
+                if (lock != null) return new Claim(file, channel, lock);
+                channel.close();
+                return null;
+            } catch (IOException | RuntimeException failure) {
+                channel.close();
+                throw failure;
             }
-        } finally {
-            Files.deleteIfExists(temp);
+        }
+        void close() {
+            try { channel.close(); } catch (IOException ignored) {}
+        }
+    }
+
+    /** Current and previous valid generation; serialized off the EDT. */
+    static final class RecoveryStore {
+        final Path file;
+        private TextFileIO.Version expected;
+        private boolean primaryValid;
+        private Path emergency;
+
+        RecoveryStore(Path file) throws IOException {
+            this.file = file;
+            expected = TextFileIO.version(file);
+        }
+
+        State load(Consumer<String> notice) throws IOException {
+            if (expected.exists()) {
+                try {
+                    State state = readState(file);
+                    if (!expected.equals(TextFileIO.version(file)))
+                        throw new IOException("Session changed while reading " + file.getFileName());
+                    primaryValid = true;
+                    return state;
+                } catch (JsonParseException | java.nio.charset.CharacterCodingException malformed) {
+                    // Keep an exact copy before replacing a malformed current generation.
+                    Path backup = Files.createTempFile(file.getParent(), "session-corrupt-", ".json");
+                    Files.copy(file, backup, StandardCopyOption.REPLACE_EXISTING);
+                    notice.accept("Invalid session preserved in " + backup.getFileName());
+                }
+            }
+            Path fallback = previous(file);
+            if (!Files.isRegularFile(fallback)) return null;
+            try {
+                State state = readState(fallback);
+                notice.accept("Recovered the previous valid session");
+                return state;
+            } catch (JsonParseException | java.nio.charset.CharacterCodingException malformed) {
+                Path backup = Files.createTempFile(file.getParent(), "session-corrupt-", ".json");
+                Files.copy(fallback, backup, StandardCopyOption.REPLACE_EXISTING);
+                notice.accept("Invalid previous session preserved in " + backup.getFileName());
+                return null;
+            }
+        }
+
+        void persist(State state) throws IOException {
+            String text = JSON.toJson(state);
+            if (emergency != null || !expected.equals(TextFileIO.version(file))) {
+                if (emergency == null) emergency = file.resolveSibling("session-emergency-" + UUID.randomUUID() + ".json");
+                write(emergency, text);
+                throw new IOException("Recovery file changed externally; latest drafts preserved in " + emergency.getFileName());
+            }
+            if (primaryValid && expected.exists()) {
+                String old = Files.readString(file);
+                if (!expected.equals(TextFileIO.version(file)))
+                    throw new IOException("Recovery file changed while preparing its previous generation");
+                write(previous(file), old);
+            }
+            TextFileIO.write(file, text, expected);
+            expected = TextFileIO.version(file);
+            primaryValid = true;
+        }
+    }
+
+    /**
+     * At most one in-flight and one pending state. A non-daemon writer finishes the
+     * accepted final state even when the last Swing window closes normally.
+     */
+    static final class CoalescedWriter {
+        interface Sink { void accept(State state) throws IOException; }
+        private final Sink sink;
+        private final Consumer<IOException> failures;
+        private State pending;
+        private boolean running, closing;
+        private Runnable after;
+
+        CoalescedWriter(Sink sink, Consumer<IOException> failures) {
+            this.sink = sink;
+            this.failures = failures;
+        }
+
+        synchronized void submit(State state) {
+            if (closing) return;
+            pending = state;
+            if (!running) {
+                running = true;
+                Thread.ofPlatform().name("frame-session-writer").daemon(false).start(this::drain);
+            }
+        }
+
+        void close(Runnable released) {
+            synchronized (this) {
+                if (closing) return;
+                closing = true;
+                if (running) { after = released; return; }
+            }
+            released.run();
+        }
+
+        private void drain() {
+            for (;;) {
+                State next;
+                Runnable released;
+                synchronized (this) {
+                    next = pending;
+                    pending = null;
+                    if (next == null) {
+                        running = false;
+                        released = after;
+                        after = null;
+                    } else released = null;
+                }
+                if (next == null) {
+                    if (released != null) released.run();
+                    return;
+                }
+                try { sink.accept(next); }
+                catch (IOException failure) { failures.accept(failure); }
+                catch (RuntimeException failure) { failures.accept(new IOException("Could not serialize session", failure)); }
+            }
         }
     }
 
@@ -210,6 +389,7 @@ final class Sessions {
         recent.remove(dir.toString());
         recent.addFirst(dir.toString());
         if (recent.size() > 12) recent.removeLast();
+        changed();
     }
 
     JPanel buttons() {
@@ -231,30 +411,40 @@ final class Sessions {
             e.actions.get("folder").actionPerformed(null);
             return;
         }
-        var path =
-                JOptionPane.showInputDialog(
-                        e,
-                        "Open folder",
-                        "Recent projects",
-                        JOptionPane.PLAIN_MESSAGE,
-                        null,
-                        recent.toArray(),
-                        recent.getFirst());
+        var path = JOptionPane.showInputDialog(e, "Open folder", "Recent projects",
+                JOptionPane.PLAIN_MESSAGE, null, recent.toArray(), recent.getFirst());
         if (path != null) e.folder(Path.of(path.toString()));
     }
 
     void finish() {
         snapshot(true);
+        finished = true;
     }
 
     void close() {
+        if (closed) return;
         timer.stop();
-        writer.close();
-        if (lock != null)
-            try {
-                lock.close();
-            } catch (IOException ignored) {
+        idle.stop();
+        // Direct disposal (e.g. an abnormal close request) is not a confirmed discard.
+        if (!finished) snapshot(false);
+        closed = true;
+        drafts.clear();
+        Runnable release = () -> {
+            for (var orphan : restoredOrphans) orphan.close();
+            restoredOrphans.clear();
+            if (claim != null) {
+                if (secondary && finished) {
+                    try {
+                        if (Files.isRegularFile(claim.file()) && readState(claim.file()).tabs().stream().noneMatch(t -> t.draft != null)) {
+                            Files.deleteIfExists(claim.file());
+                            Files.deleteIfExists(previous(claim.file()));
+                        }
+                    } catch (IOException | RuntimeException ignored) {}
+                }
+                claim.close();
             }
-        lock = null;
+        };
+        if (writer != null) writer.close(release);
+        else release.run();
     }
 }

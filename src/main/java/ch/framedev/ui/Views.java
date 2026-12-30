@@ -31,6 +31,8 @@ final class Views {
     private final JPanel stages = new JPanel(new BorderLayout());
     private final Timer refresh = new Timer(240, a -> render());
     private boolean showing;
+    private boolean rendering, disposed;
+    private final Timer minimapRefresh = new Timer(90, e -> map.repaint());
     private DocumentTab visible;
     private Path path;
     private Component dragging;
@@ -41,6 +43,7 @@ final class Views {
         this.e = e;
         active = e.tabs;
         refresh.setRepeats(false);
+        minimapRefresh.setRepeats(false);
         split.setResizeWeight(.5);
         preview.setResizeWeight(.55);
         html.setEditable(false);
@@ -69,6 +72,8 @@ final class Views {
                 "Toggle live preview",
                 () -> {
                     showing = !showing;
+                    epoch++;
+                    if (!showing) refresh.stop();
                     if (showing) {
                         preview.setLeftComponent(stages);
                         container.add(preview);
@@ -108,6 +113,7 @@ final class Views {
     }
 
     void theme() {
+        map.invalidateImage();
         SwingUtilities.updateComponentTreeUI(container);
         if (preview.getParent() == null) SwingUtilities.updateComponentTreeUI(preview);
         if (other.getParent() == null) SwingUtilities.updateComponentTreeUI(other);
@@ -163,6 +169,7 @@ final class Views {
     }
 
     void style(DocumentTab d) {
+        if (e.current() == d) map.invalidateImage();
         d.area.setPaintTabLines(e.config.settings.flag("guides"));
         ((CodeArea) d.area).rainbow(e.config.settings.flag("rainbow"));
     }
@@ -240,7 +247,7 @@ final class Views {
                         }
                     }
                 });
-        d.pane.getViewport().addChangeListener(a -> map.repaint());
+        d.pane.getViewport().addChangeListener(a -> { if (map.isShowing() && e.current() == d) map.repaint(); });
     }
 
     void move(DocumentTab d, JTabbedPane dest, int index) {
@@ -344,8 +351,8 @@ final class Views {
     void changed(DocumentTab d) {
         if (e.current() == d) {
             epoch++;
-            refresh.restart();
-            map.repaint();
+            if (showing) refresh.restart();
+            if (map.isShowing() && !minimapRefresh.isRunning()) minimapRefresh.start();
         }
     }
 
@@ -362,34 +369,53 @@ final class Views {
     }
 
     private void render() {
-        if (!showing || e.current() == null) return;
+        if (disposed || rendering || !showing || e.current() == null) return;
         long id = ++epoch;
         var d = e.current();
+        if (d.area.getDocument().getLength() > 1_000_000) {
+            html.setText("<html><body>Live preview paused for this large document.</body></html>");
+            return;
+        }
+        rendering = true;
         String source = d.area.getText();
         boolean markdown = !"HTML".equals(d.language);
-        Thread.startVirtualThread(
-                () -> {
-                    String result = markup(source, markdown);
-                    SwingUtilities.invokeLater(
-                            () -> {
-                                if (epoch != id || !showing) return;
-                                int pos = html.getCaretPosition();
-                                html.setText(
-                                        "<html><body style='margin:12px'>"
-                                                + result
-                                                + "</body></html>");
-                                html.setCaretPosition(
-                                        Math.min(pos, html.getDocument().getLength()));
-                            });
-                });
+        Thread.startVirtualThread(() -> {
+            String result;
+            try { result = markup(source, markdown); }
+            catch (RuntimeException ex) { result = null; }
+            final String rendered = result;
+            SwingUtilities.invokeLater(() -> {
+                rendering = false;
+                if (disposed || !showing) return;
+                if (epoch != id || e.current() != d) {
+                    refresh.restart();
+                    return;
+                }
+                if (rendered == null) {
+                    html.setText("<html><body>Could not render the live preview.</body></html>");
+                    return;
+                }
+                int pos = html.getCaretPosition();
+                html.setText("<html><body style='margin:12px'>" + rendered + "</body></html>");
+                html.setCaretPosition(Math.min(pos, html.getDocument().getLength()));
+            });
+        });
     }
 
     void close() {
+        disposed = true;
         refresh.stop();
+        minimapRefresh.stop();
+        map.invalidateImage();
         epoch++;
     }
 
     private final class MiniMap extends JComponent {
+        private java.awt.image.BufferedImage image;
+        private DocumentTab imageTab;
+        private long imageRevision = -1;
+        private String imageSyntax;
+        private void invalidateImage() { image = null; imageTab = null; }
         MiniMap() {
             setPreferredSize(new Dimension(76, 1));
             var mouse =
@@ -432,28 +458,38 @@ final class Views {
             if (d == null) return;
             var a = d.area;
             int h = getHeight(), n = a.getLineCount();
-            g.setColor(a.getBackground());
-            g.fillRect(0, 0, getWidth(), h);
-            g.setColor(UIManager.getColor("Frame.muted"));
-            h = Math.min(h, n * 4);
-            for (int i = 0; i < Math.min(h, n); i++) {
-                int row = n > h ? i * n / h : i;
-                int x = 5;
-                for (var token = a.getTokenListForLine(row);
-                        token != null && token.isPaintable() && x < 72;
-                        token = token.getNextToken()) {
-                    int length = token.length();
-                    if (!token.isWhitespace()) {
-                        g.setColor(a.getForegroundForToken(token));
-                        g.fillRect(
-                                x,
-                                row * h / n,
-                                Math.min(72 - x, Math.max(1, length - 1)),
-                                h / n > 2 ? 2 : 1);
+            int width = getWidth(), height = h;
+            if (width <= 0 || height <= 0) return;
+            h = Math.min(height, Math.max(1, n * 4));
+            String syntax = a.getSyntaxEditingStyle();
+            if (image == null || imageTab != d || imageRevision != d.revision ||
+                    !Objects.equals(imageSyntax, syntax) || image.getWidth() != width || image.getHeight() != height) {
+                image = new java.awt.image.BufferedImage(width, height, java.awt.image.BufferedImage.TYPE_INT_RGB);
+                imageTab = d;
+                imageRevision = d.revision;
+                imageSyntax = syntax;
+                Graphics2D raster = image.createGraphics();
+                try {
+                    raster.setColor(a.getBackground());
+                    raster.fillRect(0, 0, width, height);
+                    int limit = Math.min(72, width);
+                    for (int i = 0; i < Math.min(h, n); i++) {
+                        int row = n > h ? (int)((long)i * n / h) : i;
+                        int x = 5;
+                        for (var token = a.getTokenListForLine(row);
+                             token != null && token.isPaintable() && x < limit; token = token.getNextToken()) {
+                            int length = token.length();
+                            if (!token.isWhitespace()) {
+                                raster.setColor(a.getForegroundForToken(token));
+                                raster.fillRect(x, (int)((long)row * h / n),
+                                        Math.min(limit - x, Math.max(1, length - 1)), h / n > 2 ? 2 : 1);
+                            }
+                            x += length;
+                        }
                     }
-                    x += length;
-                }
+                } finally { raster.dispose(); }
             }
+            g.drawImage(image, 0, 0, null);
             var rect = a.getVisibleRect();
             var c = Glyph.accent();
             g.setColor(new Color(c.getRed(), c.getGreen(), c.getBlue(), 60));

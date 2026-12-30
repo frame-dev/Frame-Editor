@@ -60,12 +60,77 @@ public final class JdkHomes {
         String compiler = java.io.File.separatorChar == '\\' ? "javac.exe" : "javac";
         return v >= min && v <= max && Files.isRegularFile(javaExecutable(home)) && Files.isRegularFile(home.resolve("bin").resolve(compiler));
     }
-    public static int gradleMaxJava(Path root) throws IOException {
+    private record GradleVersion(int major, int minor) {}
+    private static final Pattern GRADLE_VERSION = Pattern.compile("gradle-(?:launcher-)?(\\d+)\\.(\\d+)");
+
+    private static GradleVersion gradleVersion(String text) {
+        var matcher = GRADLE_VERSION.matcher(text);
+        if (!matcher.find()) return null;
+        try { return new GradleVersion(Integer.parseInt(matcher.group(1)), Integer.parseInt(matcher.group(2))); }
+        catch (NumberFormatException ex) { return null; }
+    }
+
+    private static GradleVersion wrapperVersion(Path root) throws IOException {
         Path props = root.resolve("gradle/wrapper/gradle-wrapper.properties");
-        if (!Files.isRegularFile(props)) return 27;
-        var matcher = Pattern.compile("gradle-(\\d+)\\.(\\d+)").matcher(Files.readString(props));
-        if (!matcher.find()) return 27;
-        int major = Integer.parseInt(matcher.group(1)), minor = Integer.parseInt(matcher.group(2));
+        return Files.isRegularFile(props) ? gradleVersion(Files.readString(props)) : null;
+    }
+
+    /** A Gradle distribution's launcher JAR records its version. Read its name
+     * rather than invoking gradle --version with a possibly incompatible JDK.
+     * Also works with symlinked launchers and distributions renamed by the user. */
+    private static GradleVersion distributionVersion(Path home) {
+        if (home == null) return null;
+        Path lib = home.resolve("lib");
+        if (!Files.isDirectory(lib)) return null;
+        try (var jars = Files.list(lib)) {
+            var versions = jars.filter(Files::isRegularFile)
+                    .map(p -> p.getFileName().toString())
+                    .filter(name -> name.startsWith("gradle-launcher-") && name.endsWith(".jar"))
+                    .map(JdkHomes::gradleVersion).filter(Objects::nonNull)
+                    .sorted(Comparator.comparingInt(GradleVersion::major).thenComparingInt(GradleVersion::minor))
+                    .findFirst();
+            if (versions.isPresent()) return versions.get();
+        } catch (IOException ignored) {}
+        return home.getFileName() == null ? null : gradleVersion(home.getFileName().toString());
+    }
+
+    private static GradleVersion executableVersion(Path executable) {
+        if (executable == null) return null;
+        Path actual;
+        try { actual = executable.toRealPath(); }
+        catch (IOException ex) { actual = executable.toAbsolutePath().normalize(); }
+        for (Path candidate : List.of(actual, executable.toAbsolutePath().normalize())) {
+            Path bin = candidate.getParent();
+            if (bin == null) continue;
+            GradleVersion version = distributionVersion(bin.getParent());
+            if (version != null) return version;
+        }
+        return null;
+    }
+
+    public static int gradleMaxJava(Path root) throws IOException {
+        GradleVersion wrapper = wrapperVersion(root);
+        if (wrapper != null) return maxJava(wrapper);
+        Path executable = null;
+        try { executable = Runners.executable("gradle"); } catch (IOException ignored) {}
+        Path configuredHome = null;
+        String home = Platform.environment("GRADLE_HOME");
+        if (home != null && !home.isBlank()) {
+            try { configuredHome = Path.of(home); } catch (InvalidPathException ignored) {}
+        }
+        return gradleMaxJava(root, executable, configuredHome);
+    }
+
+    // Package-private inputs make the precedence and no-execution detection testable.
+    static int gradleMaxJava(Path root, Path executable, Path configuredHome) throws IOException {
+        GradleVersion version = wrapperVersion(root);
+        if (version == null) version = executableVersion(executable);
+        if (version == null) version = distributionVersion(configuredHome);
+        return version == null ? 27 : maxJava(version);
+    }
+
+    private static int maxJava(GradleVersion version) {
+        int major = version.major(), minor = version.minor();
         if (major > 9 || major == 9 && minor >= 8) return 27;
         if (major == 9 && minor >= 4) return 26;
         if (major == 9 && minor >= 1) return 25;

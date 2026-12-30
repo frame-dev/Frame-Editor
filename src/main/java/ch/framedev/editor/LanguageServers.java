@@ -25,7 +25,12 @@ import javax.swing.SwingUtilities;
 public final class LanguageServers implements AutoCloseable {
     private record Key(Path root, List<String> command) {}
 
+    public record Failure(String server, Path workspace, String detail, boolean retrying, int attempt) {}
+    private volatile Consumer<Failure> failureListener = ignored -> {};
+    public void listenFailures(Consumer<Failure> listener) { failureListener = Objects.requireNonNull(listener); }
+
     private final Map<Key, Session> sessions = new HashMap<>();
+    private final Map<Path, CompletableFuture<Void>> closing = new HashMap<>();
     private static final Set<CompletableFuture<Void>> SHUTDOWNS = ConcurrentHashMap.newKeySet();
 
     public Document connect(
@@ -43,7 +48,9 @@ public final class LanguageServers implements AutoCloseable {
         if (id.equals("java")) workspace = javaWorkspace(file, workspace);
         var key = new Key(workspace, command);
         return new Document(
-                sessions.computeIfAbsent(key, Session::new), file.toUri().toString(), id);
+                sessions.computeIfAbsent(key, k -> new Session(k, event -> failureListener.accept(event),
+                        closing.get(k.root()))),
+                file.toUri().toString(), id);
     }
 
     // Opening a source file directly can leave the explorer inside its package or in another
@@ -156,8 +163,9 @@ public final class LanguageServers implements AutoCloseable {
 
     @Override
     public void close() {
-        sessions.values().forEach(Session::close);
+        sessions.forEach((key,session) -> closing.merge(key.root(),session.close(),CompletableFuture::allOf));
         sessions.clear();
+        closing.entrySet().removeIf(entry -> entry.getValue().isDone() && !entry.getValue().isCompletedExceptionally());
     }
 
     static Path indexCache(Path cacheRoot, Path workspace) {
@@ -203,27 +211,33 @@ public final class LanguageServers implements AutoCloseable {
     public static final class Document implements AutoCloseable {
         private final Session session;
         private final String uri, language;
-        private volatile int generation;
-        private volatile int version;
+        private final Path path;
+        private volatile int generation, version;
+        private volatile long transportGeneration = -1;
         private Position end;
+        private String snapshot;
+        private volatile String latestText;
+        private volatile boolean closed;
+        private volatile Consumer<List<Diagnostic>> diagnostics;
+        private volatile Consumer<String> progressListener;
+        private final Set<CompletableFuture<?>> pending = ConcurrentHashMap.newKeySet();
+        private final java.util.concurrent.atomic.AtomicBoolean syncQueued = new java.util.concurrent.atomic.AtomicBoolean();
+        private CompletableFuture<?> completion;
 
         private Document(Session session, String uri, String language) {
             this.session = session;
             this.uri = uri;
             this.language = language;
+            path = Path.of(java.net.URI.create(uri));
             session.attached.add(this);
         }
 
-        public int documentVersion() { return version; }
-
-        public boolean available() {
-            return !session.stopped;
+        public int documentVersion() { return transportGeneration == connectionGeneration() ? version : -1; }
+        public long connectionGeneration() {
+            var current = session.connection;
+            return current == null || !current.ready ? -1 : current.generation;
         }
-
-        private String snapshot;
-        private volatile boolean closed;
-        private Consumer<List<Diagnostic>> diagnostics;
-        private volatile Consumer<String> progressListener;
+        public boolean available() { return !closed && !session.stopped; }
         public String progress() { return session.progressState; }
         public void listenProgress(Consumer<String> listener) { progressListener = listener; listener.accept(progress()); }
 
@@ -234,86 +248,107 @@ public final class LanguageServers implements AutoCloseable {
             });
         }
 
-        public void listen(Consumer<List<Diagnostic>> listener) {
-            diagnostics = listener;
+        public void listen(Consumer<List<Diagnostic>> listener) { diagnostics = listener; }
+
+        /** All calls (including transport writes) happen on the session queue. */
+        private void sendText(Connection connection, String text) {
+            if (closed || !session.isCurrent(connection) || text == null) return;
+            if (transportGeneration != connection.generation) {
+                transportGeneration = connection.generation;
+                version = 0;
+                snapshot = null;
+                end = null;
+            }
+            if (text.equals(snapshot)) return;
+            var service = connection.server.getTextDocumentService();
+            if (version == 0) {
+                session.open.put(path, this);
+                service.didOpen(new DidOpenTextDocumentParams(new TextDocumentItem(uri, language, ++version, text)));
+            } else {
+                var change = new TextDocumentContentChangeEvent(text);
+                if (connection.incremental) change.setRange(new Range(new Position(0, 0), end));
+                service.didChange(new DidChangeTextDocumentParams(new VersionedTextDocumentIdentifier(uri, ++version), List.of(change)));
+            }
+            snapshot = text;
+            end = new Position((int) text.chars().filter(c -> c == '\n').count(),
+                    text.length() - text.lastIndexOf('\n') - 1);
         }
 
-        public <T> CompletableFuture<T> query(
-                String text,
-                BiFunction<TextDocumentService, TextDocumentIdentifier, CompletableFuture<T>>
-                        request) {
+        public <T> CompletableFuture<T> query(String text,
+                BiFunction<TextDocumentService, TextDocumentIdentifier, CompletableFuture<T>> request) {
             return query(text,request,15);
         }
 
         public <T> CompletableFuture<T> query(String text,
                 BiFunction<TextDocumentService,TextDocumentIdentifier,CompletableFuture<T>> request,
                 long timeoutSeconds) {
+            latestText = text;
             var result = new CompletableFuture<T>();
-            if (closed || session.stopped)
-                return CompletableFuture.failedFuture(
-                        new IllegalStateException(
-                                "Language server unavailable. Check Code → Language server"
-                                        + " manager."));
-            session.queue.execute(
-                    () -> {
-                        try {
-                            if (closed || !session.ready(uri) || closed)
-                                throw new IllegalStateException(
-                                        "Language server unavailable. Check Code → Language server"
-                                                + " manager.");
-                            var service = session.server.getTextDocumentService();
-                            if (!text.equals(snapshot)) {
-                                if (version == 0) {
-                                    session.open.put(Path.of(java.net.URI.create(uri)), this);
-                                    service.didOpen(
-                                            new DidOpenTextDocumentParams(
-                                                    new TextDocumentItem(
-                                                            uri, language, ++version, text)));
-                                } else {
-                                    var change = new TextDocumentContentChangeEvent(text);
-                                    if (session.incremental)
-                                        change.setRange(new Range(new Position(0, 0), end));
-                                    service.didChange(
-                                            new DidChangeTextDocumentParams(
-                                                    new VersionedTextDocumentIdentifier(
-                                                            uri, ++version),
-                                                    List.of(change)));
-                                }
-                                snapshot = text;
-                                end =
-                                        new Position(
-                                                (int) text.chars().filter(c -> c == '\n').count(),
-                                                text.length() - text.lastIndexOf('\n') - 1);
-                            }
-                            request.apply(service, new TextDocumentIdentifier(uri))
-                                    .orTimeout(timeoutSeconds, TimeUnit.SECONDS)
-                                    .whenComplete(
-                                            (value, error) -> {
-                                                if (error != null)
-                                                    result.completeExceptionally(error);
-                                                else result.complete(value);
-                                            });
-                        } catch (Exception ex) {
-                            result.completeExceptionally(ex);
-                        }
+            if (closed || !session.track(result)) return CompletableFuture.failedFuture(session.unavailable());
+            pending.add(result);
+            result.whenComplete((value,error) -> pending.remove(result));
+            if (!session.execute(() -> {
+                if (result.isDone() || closed) { result.cancel(false); return; }
+                try {
+                    Connection connection = session.ready(uri);
+                    if (connection == null || closed || !session.isCurrent(connection))
+                        throw session.unavailable();
+                    if (result.isDone()) return;
+                    sendText(connection, text);
+                    if (!session.isCurrent(connection) || result.isDone()) return;
+                    CompletableFuture<T> wire = request.apply(connection.server.getTextDocumentService(), new TextDocumentIdentifier(uri));
+                    // Cancel transport requests only on the worker queue; cancellation can write to the pipe.
+                    result.whenComplete((value,error) -> {
+                        if (error != null && !wire.isDone())
+                            session.execute(() -> { if (session.isCurrent(connection)) wire.cancel(true); });
                     });
+                    ScheduledFuture<?> timeout = session.changes.schedule(() ->
+                            result.completeExceptionally(new TimeoutException("Language server request timed out")),
+                            timeoutSeconds, TimeUnit.SECONDS);
+                    result.whenComplete((value,error) -> timeout.cancel(false));
+                    wire.whenComplete((value,error) -> {
+                        if (!session.isCurrent(connection) || closed)
+                            result.completeExceptionally(session.unavailable());
+                        else if (error != null) result.completeExceptionally(error);
+                        else result.complete(value);
+                    });
+                } catch (Exception ex) { result.completeExceptionally(ex); }
+            })) result.completeExceptionally(session.unavailable());
             return result.orTimeout(Math.max(48,timeoutSeconds+35), TimeUnit.SECONDS);
         }
 
         /** Prepare/validate renames when the server advertises support, then request the semantic edit. */
         public CompletableFuture<WorkspaceEdit> rename(String text, Position position, String newName) {
+            return rename(text, position, newName, ignored -> {});
+        }
+
+        public CompletableFuture<WorkspaceEdit> rename(String text, Position position, String newName,
+                java.util.function.LongConsumer onSend) {
             return query(text, (service, id) -> {
-                if (!session.prepareRename) return service.rename(new RenameParams(id, position, newName));
+                var connection = session.connection;
+                onSend.accept(connectionGeneration());
+                if (connection == null || !connection.prepareRename)
+                    return service.rename(new RenameParams(id, position, newName));
                 return service.prepareRename(new PrepareRenameParams(id, position)).thenCompose(prepared -> {
-                    if (prepared == null)
+                    if (prepared == null || !session.isCurrent(connection))
                         return CompletableFuture.failedFuture(new IllegalArgumentException("Selected symbol cannot be renamed"));
                     return service.rename(new RenameParams(id, position, newName));
                 });
             }, 45);
         }
 
+        // Retain only the latest pending edit while a server imports or restarts.
         public void sync(String text) {
-            if (available()) query(text, (service, id) -> CompletableFuture.completedFuture(null));
+            latestText = text;
+            if (!available() || !syncQueued.compareAndSet(false, true)) return;
+            if (!session.execute(() -> {
+                syncQueued.set(false);
+                if (!available()) return;
+                try {
+                    var connection = session.ready(uri);
+                    if (connection != null) sendText(connection, latestText);
+                } catch (Exception ignored) { /* the next retry replays latestText */ }
+            })) syncQueued.set(false);
         }
 
         public void request(String text, Position position, Consumer<List<CompletionItem>> display) {
@@ -321,10 +356,11 @@ public final class LanguageServers implements AutoCloseable {
         }
 
         public CompletableFuture<String> classFileContents(String uri) {
-            if (!"jdt".equals(java.net.URI.create(uri).getScheme()) || session.endpoint == null || closed)
+            if (!"jdt".equals(java.net.URI.create(uri).getScheme()) || closed || latestText == null)
                 return CompletableFuture.failedFuture(new IllegalArgumentException("External Java source unavailable"));
-            return session.endpoint.request("java/classFileContents", new TextDocumentIdentifier(uri))
-                    .orTimeout(30, TimeUnit.SECONDS).handleAsync((value,error) -> {
+            return query(latestText, (service,id) ->
+                    session.connection.endpoint.request("java/classFileContents", new TextDocumentIdentifier(uri)), 30)
+                    .handleAsync((value,error) -> {
                         String content = value instanceof String string ? string : value instanceof com.google.gson.JsonPrimitive primitive
                                 ? primitive.getAsString() : value == null ? "" : value.toString();
                         if (error == null && !content.isBlank() && !content.toLowerCase(Locale.ROOT).contains("source not found")
@@ -336,36 +372,48 @@ public final class LanguageServers implements AutoCloseable {
                     });
         }
 
-        public void request(String text, Position position, Consumer<List<CompletionItem>> display, Consumer<Throwable> failure) {
-            int ticket = ++generation;
-            query(text, (service, id) -> service.completion(new CompletionParams(id, position)))
-                    .whenCompleteAsync((result, error) -> {
-                        if (ticket != generation || closed) return;
-                        if (error != null) { failure.accept(error); return; }
-                        if (result == null) { display.accept(List.of()); return; }
-                        var items = result.isLeft() ? result.getLeft() : result.getRight().getItems();
-                        display.accept(items == null ? List.of() : items);
-                    }, SwingUtilities::invokeLater);
+        public synchronized void cancelCompletion() {
+            generation++;
+            if (completion != null) { completion.cancel(false); completion = null; }
+        }
+
+        public synchronized void request(String text, Position position, Consumer<List<CompletionItem>> display, Consumer<Throwable> failure) {
+            cancelCompletion();
+            int ticket = generation;
+            var epoch = new java.util.concurrent.atomic.AtomicLong(-1);
+            var requested = query(text, (service, id) -> {
+                var current = session.connection;
+                if (current == null) return CompletableFuture.failedFuture(session.unavailable());
+                epoch.set(current.generation);
+                return service.completion(new CompletionParams(id, position));
+            });
+            completion = requested;
+            requested.whenCompleteAsync((result, error) -> {
+                if (ticket != generation || closed) return;
+                if (error != null) { failure.accept(error); return; }
+                if (epoch.get() != connectionGeneration()) return;
+                if (result == null) { display.accept(List.of()); return; }
+                var items = result.isLeft() ? result.getLeft() : result.getRight().getItems();
+                display.accept(items == null ? List.of() : items);
+            }, SwingUtilities::invokeLater);
         }
 
         @Override
         public void close() {
+            if (closed) return;
             closed = true;
             session.attached.remove(this);
-            session.open.remove(Path.of(java.net.URI.create(uri)), this);
-            generation++;
-            if (!session.queue.isShutdown())
-                session.queue.execute(
-                        () -> {
-                            if (version > 0 && !session.stopped)
-                                session.server
-                                        .getTextDocumentService()
-                                        .didClose(
-                                                new DidCloseTextDocumentParams(
-                                                        new TextDocumentIdentifier(uri)));
-                        });
+            cancelCompletion();
+            pending.forEach(result -> result.cancel(false));
+            session.execute(() -> {
+                var connection = session.connection;
+                if (session.open.remove(path, this) && connection != null && connection.ready
+                        && transportGeneration == connection.generation)
+                    connection.server.getTextDocumentService().didClose(new DidCloseTextDocumentParams(new TextDocumentIdentifier(uri)));
+            });
         }
     }
+
 
     public interface Client extends LanguageClient {
         @JsonNotification("language/status")
@@ -383,6 +431,57 @@ public final class LanguageServers implements AutoCloseable {
         default void typescriptVersion(Object message) {}
     }
 
+    /** One transport generation. A killed child can never signal a newer transport. */
+    private static final class Connection {
+        final long generation;
+        final Process process;
+        final long started = System.nanoTime();
+        final ExecutorService rpc = Executors.newVirtualThreadPerTaskExecutor();
+        final CompletableFuture<Void> dead = new CompletableFuture<>();
+        final Set<ProcessHandle> knownChildren = ConcurrentHashMap.newKeySet();
+        volatile LanguageServer server;
+        volatile org.eclipse.lsp4j.jsonrpc.Endpoint endpoint;
+        volatile Future<?> listening;
+        volatile boolean ready;
+        boolean incremental, prepareRename;
+
+        Connection(long generation, Process process) {
+            this.generation = generation;
+            this.process = process;
+        }
+    }
+
+    /** Scope every notification to the child that emitted it. */
+    private record ClientRelay(Session owner, Connection connection) implements Client {
+        private boolean current() { return owner.isCurrent(connection); }
+        @Override public void publishDiagnostics(PublishDiagnosticsParams value) {
+            if (current()) owner.publishDiagnostics(connection, value);
+        }
+        @Override public void notifyProgress(ProgressParams value) { synchronized(owner) { if (current()) owner.notifyProgress(value); } }
+        @Override public void javaStatus(Object value) { synchronized(owner) { if (current()) owner.javaStatus(value); } }
+        @Override public void javaEvent(Object value) { synchronized(owner) { if(current()) owner.javaEvent(value); } }
+        @Override public void indexingStarted(Object value) { synchronized(owner) { if (current()) owner.indexingStarted(value); } }
+        @Override public void indexingEnded(Object value) { synchronized(owner) { if (current()) owner.indexingEnded(value); } }
+        @Override public void telemetryEvent(Object value) {}
+        @Override public void logMessage(MessageParams value) {}
+        @Override public void showMessage(MessageParams value) {}
+        @Override public CompletableFuture<MessageActionItem> showMessageRequest(ShowMessageRequestParams value) {
+            return CompletableFuture.completedFuture(null);
+        }
+        @Override public CompletableFuture<Void> createProgress(WorkDoneProgressCreateParams value) {
+            return CompletableFuture.completedFuture(null);
+        }
+        @Override public CompletableFuture<List<Object>> configuration(ConfigurationParams value) {
+            return owner.configuration(value);
+        }
+    }
+
+    private static ScheduledThreadPoolExecutor scheduler() {
+        var executor = new ScheduledThreadPoolExecutor(1, Thread.ofVirtual().factory());
+        executor.setRemoveOnCancelPolicy(true);
+        return executor;
+    }
+
     private static final class Session implements Client {
         final ExecutorService queue =
                 Executors.newSingleThreadExecutor(Thread.ofVirtual().factory());
@@ -392,18 +491,43 @@ public final class LanguageServers implements AutoCloseable {
         volatile String progressState = "Starting language server";
         final Key key;
         volatile boolean stopped;
-        private volatile Process process;
-        private LanguageServer server;
-        private org.eclipse.lsp4j.jsonrpc.Endpoint endpoint;
-        private boolean incremental;
-        private boolean prepareRename;
+        volatile boolean explicitlyClosed;
+        volatile Connection connection;
+        private long nextGeneration;
+        private int failures;
+        private long restartAfter;
+        private ScheduledFuture<?> restart;
+        private volatile CompletableFuture<Void> retired = CompletableFuture.completedFuture(null);
+        private final Consumer<Failure> failureListener;
+        private final Set<CompletableFuture<?>> pending = ConcurrentHashMap.newKeySet();
         private volatile WorkspaceWatcher watcher;
-        private final ScheduledExecutorService changes = Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().factory());
+        private final ScheduledExecutorService changes = scheduler();
         private final Map<Path, FileChangeType> pendingChanges = new LinkedHashMap<>();
         private ScheduledFuture<?> flush;
 
-        Session(Key key) {
+        Session(Key key, Consumer<Failure> listener, CompletableFuture<Void> previousShutdown) {
             this.key = key;
+            failureListener = listener;
+            if (previousShutdown != null) retired = previousShutdown;
+        }
+
+        boolean isCurrent(Connection value) { return !stopped && value != null && connection == value; }
+
+        synchronized boolean track(CompletableFuture<?> result) {
+            if (stopped) return false;
+            pending.add(result);
+            result.whenComplete((v,e) -> pending.remove(result));
+            return true;
+        }
+
+        boolean execute(Runnable work) {
+            try { queue.execute(work); return true; }
+            catch (RejectedExecutionException closed) { return false; }
+        }
+
+        IllegalStateException unavailable() {
+            return new IllegalStateException(stopped ? "Language server unavailable; reconnect in the Language server manager."
+                    : "Language server is reconnecting or unavailable; retry shortly.");
         }
 
         void refresh(List<Path> buildFiles) {
@@ -430,10 +554,11 @@ public final class LanguageServers implements AutoCloseable {
             if (batch.isEmpty() || stopped) return;
             try {
                 queue.execute(() -> {
-                    if (stopped || server == null || endpoint == null) return;
+                    var active = connection;
+                    if (!isCurrent(active) || !active.ready) return;
                     var files = batch.entrySet().stream()
                             .map(entry -> new FileEvent(entry.getKey().toUri().toString(), entry.getValue())).toList();
-                    server.getWorkspaceService().didChangeWatchedFiles(new DidChangeWatchedFilesParams(files));
+                    active.server.getWorkspaceService().didChangeWatchedFiles(new DidChangeWatchedFilesParams(files));
                     boolean jdt = key.command().getFirst().toLowerCase(Locale.ROOT).matches(".*jdtls(\\.(bat|cmd|exe))?");
                     var descriptors = batch.keySet().stream().filter(p -> BUILD_FILES.contains(p.getFileName().toString())).toList();
                     if (!jdt || descriptors.isEmpty()) return;
@@ -443,7 +568,7 @@ public final class LanguageServers implements AutoCloseable {
                     for (Path file : descriptors) identifiers.add(new TextDocumentIdentifier(file.toUri().toString()));
                     if (!identifiers.isEmpty()) {
                         state("Refreshing Java project");
-                        endpoint.notify("java/projectConfigurationsUpdate", Map.of("identifiers", List.copyOf(identifiers)));
+                        active.endpoint.notify("java/projectConfigurationsUpdate", Map.of("identifiers", List.copyOf(identifiers)));
                     }
                 });
             } catch (RejectedExecutionException ignored) { /* workspace already closed */ }
@@ -495,10 +620,21 @@ public final class LanguageServers implements AutoCloseable {
         @Override public void indexingStarted(Object message) { state("Indexing project"); }
         @Override public void indexingEnded(Object message) { state("Ready"); }
 
-        private boolean ready(String firstFile) {
-            if (stopped) return false;
-            if (server != null) return process.isAlive();
+        private Connection ready(String firstFile) {
+            if (stopped || attached.isEmpty()) return null;
+            var existing = connection;
+            if (existing != null) {
+                if (existing.ready && existing.process.isAlive()) return existing;
+                if (!existing.process.isAlive()) lost(existing, "Process exited");
+                return null;
+            }
+            if (System.nanoTime() < restartAfter) return null;
+            Connection active = null;
             try {
+                // A previous process must release workspace locks before a new one starts.
+                retired.get(12, TimeUnit.SECONDS);
+                if (stopped) return null;
+                state("Starting language server");
                 var command = new ArrayList<>(key.command());
                 boolean jdt = key.command().getFirst().toLowerCase(Locale.ROOT).matches(".*jdtls(\\.(bat|cmd|exe))?");
                 Path installed = null;
@@ -540,30 +676,31 @@ public final class LanguageServers implements AutoCloseable {
                     builder.environment()
                             .put("PATH", executable.getParent() + File.pathSeparator + Platform.path());
                 }
-                // Stderr is kept separate from JSON-RPC; bounded tail is available for diagnostics.
-                process = builder.start();
-                Process started = process;
+                // Stderr is kept separate from JSON-RPC.
+                if (stopped || attached.isEmpty()) return null;
+                Process started = builder.start();
+                active = new Connection(++nextGeneration, started);
+                final Connection child = active;
+                synchronized (this) {
+                    if (stopped) { retired = retire(child, false); return null; }
+                    connection = child;
+                }
                 Thread.startVirtualThread(() -> {
                     try (var stream = started.getErrorStream()) {
                         byte[] bytes = new byte[4096];
                         while (stream.read(bytes) >= 0) { /* drain to prevent server blocking */ }
                     } catch (java.io.IOException ignored) {}
                 });
-                if (stopped) {
-                    process.destroyForcibly();
-                    return false;
-                }
-                process.onExit().thenRun(() -> { if (!stopped) state("Language server stopped"); stopped = true; });
-                var launcher =
-                        LSPLauncher.createClientLauncher(
-                                this,
-                                process.getInputStream(),
-                                process.getOutputStream(),
-                                Executors.newVirtualThreadPerTaskExecutor(),
-                                consumer -> consumer);
-                server = launcher.getRemoteProxy();
-                endpoint = launcher.getRemoteEndpoint();
-                launcher.startListening();
+                started.onExit().thenRun(() -> lost(child, "Process exited (" + started.exitValue() + ")"));
+                var launcher = LSPLauncher.createClientLauncher(
+                        new ClientRelay(this,child), started.getInputStream(), started.getOutputStream(), child.rpc, consumer -> consumer);
+                child.server = launcher.getRemoteProxy();
+                child.endpoint = launcher.getRemoteEndpoint();
+                child.listening = launcher.startListening();
+                Thread.startVirtualThread(() -> {
+                    try { child.listening.get(); } catch (Exception ignored) {}
+                    lost(child, "Language server connection closed (EOF)");
+                });
                 var params = new InitializeParams();
                 params.setProcessId((int) ProcessHandle.current().pid());
                 String root = key.root().toUri().toString();
@@ -611,89 +748,188 @@ public final class LanguageServers implements AutoCloseable {
                     Files.createDirectories(phpCache);
                     params.setInitializationOptions(Map.of("storagePath", phpCache.toString()));
                 }
-                var serverCapabilities = server.initialize(params).get(30, TimeUnit.SECONDS).getCapabilities();
-                var renameProvider = serverCapabilities.getRenameProvider();
-                prepareRename = renameProvider != null && renameProvider.isRight()
+                var initialize = child.server.initialize(params);
+                CompletableFuture.anyOf(initialize, child.dead).get(30, TimeUnit.SECONDS);
+                if (!isCurrent(child)) return null;
+                var capabilities = initialize.get().getCapabilities();
+                var renameProvider = capabilities.getRenameProvider();
+                child.prepareRename = renameProvider != null && renameProvider.isRight()
                         && Boolean.TRUE.equals(renameProvider.getRight().getPrepareProvider());
-                var sync = serverCapabilities.getTextDocumentSync();
+                var sync = capabilities.getTextDocumentSync();
                 if (sync != null)
-                    incremental =
-                            (sync.isLeft() ? sync.getLeft() : sync.getRight().getChange())
-                                    == TextDocumentSyncKind.Incremental;
-                server.initialized(new InitializedParams());
+                    child.incremental = (sync.isLeft() ? sync.getLeft() : sync.getRight().getChange()) == TextDocumentSyncKind.Incremental;
+                child.server.initialized(new InitializedParams());
+                // Reconstruct all open documents, including unsaved text, before serving requests.
+                for (var document : attached) document.sendText(child, document.latestText);
+                if (!isCurrent(child)) return null;
+                child.ready = true;
+                started.descendants().forEach(child.knownChildren::add);
                 if (progressState.equals("Starting language server")) state("Connected");
-                if (!stopped) try { watcher = new WorkspaceWatcher(key.root(), this::changed); if (stopped) watcher.close(); } catch (java.io.IOException ignored) {}
-                return !stopped;
-            } catch (Exception e) {
-                fail(e);
-                return false;
+                if (watcher == null && !stopped) try {
+                    watcher = new WorkspaceWatcher(key.root(), this::changed);
+                    if (stopped) watcher.close();
+                } catch (java.io.IOException ignored) {}
+                return child;
+            } catch (Exception error) {
+                if (active != null) lost(active, Objects.toString(error.getMessage(), error.getClass().getSimpleName()));
+                else startupFailed(error);
+                return null;
             }
         }
 
-        void fail(Exception e) {
-            state("Error: " + Objects.toString(e.getMessage(), e.getClass().getSimpleName()));
-            if (!stopped && !(e instanceof NoSuchFileException))
-                System.err.println(key.command().getFirst() + ": " + e);
-            stopped = true;
-            if (process != null) process.destroyForcibly();
-        }
+        private static final long[] BACKOFF_MILLIS = {250, 1000, 3000};
 
-        void close() {
-            stopped = true;
-            changes.shutdownNow();
-            if (watcher != null) watcher.close();
-            queue.shutdownNow();
-            Runnable shutdown = () -> {
-                try { queue.awaitTermination(5, TimeUnit.SECONDS); }
-                catch (InterruptedException ex) { Thread.currentThread().interrupt(); }
-                Process child = process;
-                if (child == null || !child.isAlive()) return;
-                try {
-                    if (server != null) {
-                        server.shutdown().get(1, TimeUnit.SECONDS);
-                        server.exit();
-                    }
-                    child.waitFor(1, TimeUnit.SECONDS);
-                } catch (Exception ignored) {
-                    // A server may have exited before receiving shutdown.
-                } finally {
-                    if (child.isAlive()) child.destroyForcibly();
-                    try {
-                        child.waitFor(2, TimeUnit.SECONDS);
-                    } catch (InterruptedException ex) {
-                        Thread.currentThread().interrupt();
-                    }
+        private void lost(Connection gone, String reason) {
+            final List<CompletableFuture<?>> waiting;
+            final boolean retry;
+            final int attempt;
+            synchronized (this) {
+                if (connection != gone || explicitlyClosed || stopped) return;
+                connection = null;
+                gone.dead.completeExceptionally(new IllegalStateException(reason));
+                open.clear();
+                jobs.clear();
+                if (gone.ready && System.nanoTime() - gone.started > TimeUnit.SECONDS.toNanos(30)) failures = 0;
+                attempt = ++failures;
+                retry = !attached.isEmpty() && attempt <= BACKOFF_MILLIS.length;
+                waiting = List.copyOf(pending);
+                retired = retire(gone, false);
+                if (retry) {
+                    long delay = BACKOFF_MILLIS[attempt - 1];
+                    restartAfter = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(delay);
+                    // Schedule rather than loop on the event thread. Typing cannot shorten this delay.
+                    restart = changes.schedule(() -> execute(() -> {
+                        if (stopped || connection != null) return;
+                        var first = attached.stream().findFirst().orElse(null);
+                        if (first != null) ready(first.uri);
+                    }), delay, TimeUnit.MILLISECONDS);
+                } else if (!attached.isEmpty()) {
+                    stopped = true;
+                    if (watcher != null) watcher.close();
                 }
-            };
-            if (SwingUtilities.isEventDispatchThread()) {
-                var finished = new CompletableFuture<Void>();
-                SHUTDOWNS.add(finished);
-                Thread.startVirtualThread(() -> {
-                    try { shutdown.run(); finished.complete(null); }
-                    catch (Throwable ex) { finished.completeExceptionally(ex); }
-                    finally { SHUTDOWNS.remove(finished); }
-                });
-            } else shutdown.run();
+            }
+            var failure = new IllegalStateException(reason + (retry ? "; reconnecting" : "; automatic recovery stopped"));
+            waiting.forEach(result -> result.completeExceptionally(failure));
+            state(retry ? "Language server restarting (" + attempt + "/" + BACKOFF_MILLIS.length + ")"
+                    : "Language server stopped: " + reason);
+            SwingUtilities.invokeLater(() -> {
+                if (connection != null || explicitlyClosed) return;
+                for (var doc : attached)
+                    if (!doc.closed && doc.diagnostics != null) doc.diagnostics.accept(List.of());
+            });
+            // At most a first-loss and exhausted-retry toast for a crash sequence.
+            if (attempt == 1 || !retry) report(reason,retry,attempt);
         }
 
-        @Override
-        public void telemetryEvent(Object event) {}
+        private void startupFailed(Exception error) {
+            final List<CompletableFuture<?>> waiting;
+            String message = Objects.toString(error.getMessage(), error.getClass().getSimpleName());
+            synchronized (this) {
+                if (stopped || explicitlyClosed) return;
+                stopped = true;
+                waiting = List.copyOf(pending);
+                if (watcher != null) watcher.close();
+            }
+            waiting.forEach(result -> result.completeExceptionally(error));
+            state("Error: " + message);
+            report(message,false,failures);
+        }
 
-        @Override
-        public void publishDiagnostics(PublishDiagnosticsParams params) {
+        private void report(String message, boolean retry, int attempt) {
+            String serverName = key.command().getFirst();
+            try { serverName = Path.of(serverName).getFileName().toString(); }
+            catch (InvalidPathException ignored) { /* retain the original configured command */ }
+            var event = new Failure(serverName,key.root(),message,retry,attempt);
+            SwingUtilities.invokeLater(() -> {
+                if (!explicitlyClosed && !attached.isEmpty()) failureListener.accept(event);
+            });
+        }
+
+        private static CompletableFuture<Void> retire(Connection old, boolean graceful) {
+            var finished = new CompletableFuture<Void>();
+            SHUTDOWNS.add(finished);
+            Thread.startVirtualThread(() -> {
+                try {
+                    Process child = old.process;
+                    var descendants = new LinkedHashSet<>(old.knownChildren);
+                    child.descendants().forEach(descendants::add);
+                    if (graceful && child.isAlive() && old.ready && old.server != null) {
+                        try {
+                            old.server.shutdown().get(1, TimeUnit.SECONDS);
+                            old.server.exit();
+                            child.waitFor(1, TimeUnit.SECONDS);
+                        } catch (Exception ignored) {}
+                    }
+                    // The process may be a cmd/node wrapper. Kill only descendants of this child.
+                    descendants.forEach(handle -> { if (handle.isAlive()) handle.destroyForcibly(); });
+                    if (child.isAlive()) child.destroyForcibly();
+                    if (!child.waitFor(3, TimeUnit.SECONDS))
+                        throw new IllegalStateException("Language server process did not terminate: " + child.pid());
+                    finished.complete(null);
+                } catch (Exception error) { finished.completeExceptionally(error); }
+                finally {
+                    if (old.listening != null) old.listening.cancel(true);
+                    old.rpc.shutdownNow();
+                    SHUTDOWNS.remove(finished);
+                }
+            });
+            return finished;
+        }
+
+        CompletableFuture<Void> close() {
+            final Connection child;
+            final List<CompletableFuture<?>> waiting;
+            synchronized (this) {
+                if (explicitlyClosed) return retired;
+                explicitlyClosed = true;
+                stopped = true;
+                child = connection;
+                connection = null;
+                if (child != null) child.dead.completeExceptionally(unavailable());
+                waiting = List.copyOf(pending);
+                if (restart != null) restart.cancel(false);
+                changes.shutdownNow();
+                if (watcher != null) watcher.close();
+                queue.shutdownNow();
+            }
+            waiting.forEach(result -> result.completeExceptionally(unavailable()));
+            if (child != null) retired = retire(child,true);
+            // Wait for an interrupted startup too, so cache cleanup cannot race a late child.
+            var completion = new CompletableFuture<Void>();
+            SHUTDOWNS.add(completion);
+            Runnable shutdown = () -> {
+                try {
+                    if (!queue.awaitTermination(10, TimeUnit.SECONDS))
+                        throw new TimeoutException("Language server worker did not stop");
+                    retired.get(5, TimeUnit.SECONDS);
+                    completion.complete(null);
+                } catch (Exception error) { completion.completeExceptionally(error); }
+                finally { SHUTDOWNS.remove(completion); }
+            };
+            if (SwingUtilities.isEventDispatchThread()) Thread.startVirtualThread(shutdown);
+            else shutdown.run();
+            return completion;
+        }
+
+        @Override public void telemetryEvent(Object event) {}
+        @Override public void publishDiagnostics(PublishDiagnosticsParams params) {
+            publishDiagnostics(connection, params);
+        }
+
+        void publishDiagnostics(Connection active, PublishDiagnosticsParams params) {
+            if (!isCurrent(active)) return;
             var uri = java.net.URI.create(params.getUri());
             if (!"file".equals(uri.getScheme())) return;
             var doc = open.get(Path.of(uri));
             if (doc == null) return;
-            SwingUtilities.invokeLater(
-                    () -> {
-                        if (!doc.closed
-                                && doc.diagnostics != null
-                                && (params.getVersion() == null
-                                        || params.getVersion() == doc.version))
-                            doc.diagnostics.accept(params.getDiagnostics());
-                    });
+            SwingUtilities.invokeLater(() -> {
+                if (isCurrent(active) && !doc.closed && doc.diagnostics != null
+                        && doc.transportGeneration == active.generation
+                        && (params.getVersion() == null || params.getVersion() == doc.version))
+                    doc.diagnostics.accept(params.getDiagnostics());
+            });
         }
+
 
         @Override
         public void logMessage(MessageParams params) {}

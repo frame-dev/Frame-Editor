@@ -156,6 +156,12 @@ public class Config {
                 .equals(menus.data().get("View")))
             menus.data().put("View", defaultMenus.list("View"));
         var toolbar = layout.list("toolbar");
+        if (toolbar.contains("run")) {
+            var expanded = new ArrayList<>(toolbar);
+            for (String action : List.of("runProject", "runConfig", "debug"))
+                if (!expanded.contains(action)) expanded.add(Math.min(expanded.size(), expanded.indexOf("run") + 1), action);
+            layout.data().put("toolbar", expanded);
+        }
         if (toolbar.equals(
                         List.of("new", "open", "folder", "save", "undo", "redo", "find", "themes"))
                 || toolbar.equals(
@@ -178,6 +184,8 @@ public class Config {
             menus.data().put("File", fileItems);
         }
         var viewItems = new ArrayList<>(menus.list("View"));
+        if (!viewItems.contains("notifications")) viewItems.add("notifications");
+        menus.data().put("View", viewItems);
         if (!viewItems.contains("extensions")) {
             viewItems.add("extensions");
             menus.data().put("View", viewItems);

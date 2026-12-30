@@ -1,0 +1,130 @@
+package ch.framedev.ui;
+
+import ch.framedev.config.*;
+import ch.framedev.editor.LanguageServers;
+import org.eclipse.lsp4j.CompletionParams;
+import org.eclipse.lsp4j.Position;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.junit.jupiter.api.io.TempDir;
+
+import javax.swing.*;
+import javax.tools.ToolProvider;
+import java.awt.GraphicsEnvironment;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.List;
+import java.util.concurrent.*;
+import java.util.jar.*;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/** Opt-in network smoke: install the actual Python extension and complete a project symbol in an already open editor. */
+@EnabledIfSystemProperty(named="frame.live.extension.activation",matches="true")
+class ExtensionActivationSmokeTest {
+    @TempDir static Path home;
+
+    private static <T> T edt(Callable<T> callback) throws Exception {
+        FutureTask<T> task=new FutureTask<>(callback);
+        SwingUtilities.invokeAndWait(task);
+        return task.get();
+    }
+
+    @Test void enablingPythonInOpenEditorInstallsAndConnectsRealServer(@TempDir Path project) throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        var compiler=ToolProvider.getSystemJavaCompiler();
+        Assumptions.assumeTrue(compiler!=null);
+        String original=System.getProperty("user.home");
+        try {
+            System.setProperty("user.home",home.toString());
+            Yaml.install();
+            Path settings=Yaml.HOME.resolve("settings.yml");
+            Files.writeString(settings,Files.readString(settings).replace("autoUpdateLanguageServers: true","autoUpdateLanguageServers: false"));
+        } finally { System.setProperty("user.home",original); }
+        Path dir=Files.createDirectories(Yaml.HOME.resolve("extensions"));
+        Path classes=Files.createDirectory(home.resolve("classes"));
+        Path source=Path.of("extensions/python/src/main/java/ch/framedev/extensions/python/LanguageExtension.java");
+        assertTrue(Files.isRegularFile(source));
+        assertEquals(0,compiler.run(null,null,null,"--release","25","-cp",System.getProperty("java.class.path"),
+                "-d",classes.toString(),source.toString()));
+        Path installed=dir.resolve("python.jar");
+        try (var jar=new JarOutputStream(Files.newOutputStream(installed));var files=Files.walk(classes)) {
+            for(Path f:files.filter(Files::isRegularFile).toList()){
+                jar.putNextEntry(new JarEntry(classes.relativize(f).toString().replace('\\','/')));
+                Files.copy(f,jar);jar.closeEntry();
+            }
+            jar.putNextEntry(new JarEntry("META-INF/services/ch.framedev.extensions.FrameExtension"));
+            jar.write("ch.framedev.extensions.python.LanguageExtension".getBytes(StandardCharsets.UTF_8));jar.closeEntry();
+        }
+        var command=List.of("pyright-langserver","--stdio");
+        boolean wasInstalled=LanguagePacks.installed(command);
+        String text="from helper import Helper\nHelper().extension_activation_";
+        Files.writeString(project.resolve("helper.py"),"class Helper:\n    def extension_activation_method(self):\n        return 42\n");
+        Path file=Files.writeString(project.resolve("main.py"),text);
+        Editor editor=edt(()->{
+            var frame=new Editor(new String[]{project.toString()});
+            frame.setVisible(true);
+            frame.openPath(file);
+            return frame;
+        });
+        try {
+            // The existing editor's host is kept private; the test calls exactly the Enable action's lifecycle.
+            var hostField=Editor.class.getDeclaredField("extensions");hostField.setAccessible(true);
+            var host=(ExtensionHost)hostField.get(editor);
+            assertFalse(edt(()->editor.languageExtensionEnabled("python")));
+            assertNull(edt(()->editor.current().server));
+            assertTrue(edt(()->editor.notifications.history().stream().anyMatch(n->n.title().equals("Python language support") && "Extensions".equals(n.actionLabel()))), "Missing actionable extension prompt");
+            long start=System.nanoTime();
+            edt(()->{host.enableExtension("python.jar");return null;});
+            assertTrue(edt(()->editor.languageExtensionEnabled("python")));
+            assertEquals(List.of("pyright@1.1.414"),edt(()->editor.languageServerPackages("python")));
+            if(!wasInstalled){
+                long promptDeadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(10);
+                boolean shown=false;
+                while(System.nanoTime()<promptDeadline){
+                    shown=edt(()->editor.notifications.history().stream().anyMatch(n->n.title().equals("Python language server") && "Install".equals(n.actionLabel())));
+                    if(shown)break;
+                    Thread.sleep(100);
+                }
+                assertTrue(shown,"Missing actionable language-server installation prompt");
+            }
+            edt(()->{editor.config.settings.data().put("autoUpdateLanguageServers",true);editor.status();return null;});
+            long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(125);
+            boolean ready=false;
+            while(System.nanoTime()<deadline){
+                ready=LanguagePacks.installed(ManagedLanguageServers.command("python",command))
+                        && edt(()->editor.current().server!=null);
+                if(ready)break;
+                Thread.sleep(400);
+            }
+            assertTrue(ready,"Missing server was not installed/activated");
+            assertTrue(ServerManager.installed("python",command),"Manager does not detect resolved managed server");
+            if(!wasInstalled)assertNotEquals(command,ManagedLanguageServers.command("python",command),
+                    "Expected isolated managed install rather than changing global tools");
+            boolean found=false;
+            Throwable last=null;
+            deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(75);
+            while(System.nanoTime()<deadline&&!found){
+                var doc=edt(()->editor.current().server);
+                if(doc!=null)try {
+                    var reply=doc.query(text,(svc,id)->svc.completion(new CompletionParams(id,
+                            new Position(1,"Helper().extension_activation_".length())))).get(20,TimeUnit.SECONDS);
+                    if(reply!=null) {
+                        var choices=reply.isLeft()?reply.getLeft():reply.getRight().getItems();
+                        found=choices!=null&&choices.stream().anyMatch(item->item.getLabel().contains("extension_activation_method"));
+                    }
+                } catch(ExecutionException|TimeoutException e){last=e;}
+                if(!found)Thread.sleep(600);
+            }
+            assertTrue(found,"Completion did not include project method: "+last);
+            System.out.printf("REAL PROFILE PYTHON ACTIVATION AND COMPLETION VERIFIED (%.1f s, server previously installed=%s)%n",
+                    (System.nanoTime()-start)/1e9,wasInstalled);
+            edt(()->{host.disableExtension("python.jar");return null;});
+            assertNull(edt(()->editor.current().server));
+            assertTrue(edt(()->editor.notifications.history().stream().anyMatch(n->n.title().equals("Python language support") && "Extensions".equals(n.actionLabel()))), "Missing actionable extension prompt");
+        } finally {
+            edt(()->{editor.dispose();return null;});
+            LanguageServers.awaitShutdowns();
+        }
+    }
+}

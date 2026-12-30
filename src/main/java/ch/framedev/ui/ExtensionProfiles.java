@@ -82,10 +82,10 @@ final class ExtensionProfiles {
 
     String active() { return active; }
     List<String> names() { return List.copyOf(profiles.keySet()); }
-    Map<String, String> enabled() { return Collections.unmodifiableMap(new LinkedHashMap<>(profiles.get(active))); }
+    Map<String, String> enabled() { return Collections.unmodifiableMap(profiles.get(active)); }
     Map<String, String> enabled(String profile) {
         if (!profiles.containsKey(profile)) throw new IllegalArgumentException("Unknown profile: " + profile);
-        return Collections.unmodifiableMap(new LinkedHashMap<>(profiles.get(profile)));
+        return Collections.unmodifiableMap(profiles.get(profile));
     }
 
     private LinkedHashMap<String, Map<String, String>> copy() {

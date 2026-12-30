@@ -510,25 +510,15 @@ final class JavaProjects {
                             "projects"
                         });
         choices.setEditable(true);
-        var bar = new JPanel(new BorderLayout(10, 0));
-        bar.add(
-                new JLabel(
-                        root.getFileName()
-                                + "  /  "
-                                + (Files.exists(root.resolve("gradlew"))
-                                        ? "Gradle wrapper"
-                                        : "System Gradle")),
-                BorderLayout.WEST);
-        bar.add(choices);
-        bar.add(
-                ProjectTools.button(
-                        "Run task",
-                        () -> {
-                            String task = choices.getEditor().getItem().toString().strip();
-                            if (task.isEmpty() || !editor.projectDirectory().equals(root)) return;
-                            editor.project.launchBuild(root, true, task);
-                        }),
-                BorderLayout.EAST);
+        var label = new JLabel(root.getFileName() + " / "
+                + (Files.exists(root.resolve("gradlew")) ? "Gradle wrapper" : "System Gradle"));
+        label.setToolTipText(label.getText());
+        var run = ProjectTools.button("Run task", () -> {
+            String task = choices.getEditor().getItem().toString().strip();
+            if (task.isEmpty() || !editor.projectDirectory().equals(root)) return;
+            editor.project.launchBuild(root, true, task);
+        });
+        var bar = DockStyle.responsiveFields(label, choices, run);
         panel.add(bar, BorderLayout.NORTH);
         panel.add(
                 new JLabel(

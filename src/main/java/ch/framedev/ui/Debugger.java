@@ -1,9 +1,11 @@
 package ch.framedev.ui;
 
 import ch.framedev.editor.DocumentTab;
+import ch.framedev.theme.Theme;
 
 import com.sun.jdi.*;
 import com.sun.jdi.connect.IllegalConnectorArgumentsException;
+import com.sun.jdi.connect.TransportTimeoutException;
 import com.sun.jdi.event.*;
 import com.sun.jdi.request.EventRequest;
 import com.sun.jdi.request.StepRequest;
@@ -17,6 +19,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import javax.swing.*;
 import javax.swing.table.DefaultTableModel;
+import javax.swing.table.DefaultTableCellRenderer;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 
 /** Java debugger built on JDI. The paused view contains immutable snapshots, never live debuggee objects. */
 final class Debugger {
@@ -24,6 +29,8 @@ final class Debugger {
     private final Map<Breakpoint, Gutter> breakpoints =
             new java.util.concurrent.ConcurrentHashMap<>();
     private final JTextArea output = new JTextArea();
+    private final BufferedConsole console = new BufferedConsole(output);
+    private volatile long outputGeneration;
     private final JPanel panel = new JPanel(new BorderLayout());
     private final DefaultListModel<FrameView> stackModel = new DefaultListModel<>();
     private final JList<FrameView> stack = new JList<>(stackModel);
@@ -35,6 +42,37 @@ final class Debugger {
     };
     private final JTable variables = new JTable(variablesModel);
     private final JLabel sessionStatus = new JLabel("Ready to debug");
+    private final JPanel header = new JPanel(new BorderLayout(5, 0));
+    private final JLabel heading = DockStyle.label("DEBUGGER", "debug");
+    private final JLabel stackTitle = DockStyle.label("CALL STACK", "structure");
+    private final JLabel variablesTitle = DockStyle.label("VARIABLES", "code");
+    private final JLabel pointsTitle = DockStyle.label("BREAKPOINTS", null);
+    private final JLabel outputTitle = DockStyle.label("DEBUG CONSOLE", "terminal");
+    private final JPanel body = new JPanel(new BorderLayout());
+    private final JPanel stackPane = new JPanel(new BorderLayout());
+    private final JPanel pointsPane = new JPanel(new BorderLayout());
+    private final JPanel variablesPane = new JPanel(new BorderLayout());
+    private final JPanel outputPane = new JPanel(new BorderLayout());
+    private final JScrollPane stackScroll = new JScrollPane(stack);
+    private final JScrollPane pointsScroll = new JScrollPane(points);
+    private final JScrollPane variablesScroll = new JScrollPane(variables);
+    private final JScrollPane outputScroll = new JScrollPane(output);
+    private final JTabbedPane compactTabs = new JTabbedPane(JTabbedPane.TOP, JTabbedPane.SCROLL_TAB_LAYOUT);
+    private final JTabbedPane navigatorTabs = new JTabbedPane();
+    private final JSplitPane inspectorSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT);
+    private final JSplitPane mainSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT);
+    private final java.util.List<JButton> commands = new ArrayList<>();
+    private final java.util.List<String> captions = new ArrayList<>();
+    private final JLabel stackEmpty = placeholder("Pause at a breakpoint to inspect the call stack.");
+    private final JLabel pointsEmpty = placeholder("Toggle a breakpoint in a Java source file.");
+    private final JLabel variablesEmpty = placeholder("Pause execution to inspect variables.");
+    private final JPanel stackContent = new JPanel(new CardLayout());
+    private final JPanel pointsContent = new JPanel(new CardLayout());
+    private final JPanel variablesContent = new JPanel(new CardLayout());
+    private JButton removePointButton;
+    private Boolean wideLayout;
+    private Theme theme;
+    private final Map<DocumentTab, GutterClick> gutterClicks = new IdentityHashMap<>();
     private final Object requestLock = new Object();
     private volatile EventSet pausedEvents;
     private java.util.List<Path> sourceRoots = java.util.List.of();
@@ -72,14 +110,63 @@ final class Debugger {
     }
 
     private record Gutter(DocumentTab tab, org.fife.ui.rtextarea.GutterIconInfo mark) {}
+    private record GutterClick(org.fife.ui.rtextarea.IconRowHeader header, java.awt.event.MouseListener listener) {}
 
     Debugger(Editor editor) {
         e = editor;
         output.setEditable(false);
-        output.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 13));
+        output.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
+        output.setMargin(new Insets(8, 10, 8, 10));
+        console.reset(outputGeneration, "Run a Java debug session to see its console output.");
+        output.setName("Debug console");
+        output.getAccessibleContext().setAccessibleName("Debug console output");
+        panel.setName("debuggerPanel");
+        panel.setMinimumSize(new Dimension(0, 110));
+        panel.setPreferredSize(new Dimension(900, 220));
     }
 
-    void applyTheme(ch.framedev.theme.Theme theme){theme.paintToolPanel(panel);}
+    void applyTheme(Theme value) {
+        theme = value;
+        SwingUtilities.updateComponentTreeUI(panel);
+        value.paintToolPanel(panel);
+        heading.setForeground(DockStyle.readable(value.color("accent"), value.color("sidebar")));
+        header.setBorder(BorderFactory.createCompoundBorder(DockStyle.divider(0, 0, 1, 0),
+                BorderFactory.createEmptyBorder(4, 10, 4, 7)));
+        for (JLabel label : java.util.List.of(stackTitle, variablesTitle, pointsTitle, outputTitle)) {
+            label.setForeground(DockStyle.muted(value.color("sidebar")));
+            label.setBorder(BorderFactory.createCompoundBorder(DockStyle.divider(0, 0, 1, 0),
+                    BorderFactory.createEmptyBorder(5, 9, 5, 7)));
+        }
+        for (JLabel label : java.util.List.of(stackEmpty, pointsEmpty, variablesEmpty))
+            label.setForeground(DockStyle.muted(value.color("sidebar")));
+        sessionStatus.setForeground(DockStyle.muted(value.color("sidebar")));
+        sessionStatus.setFont(sessionStatus.getFont().deriveFont(Font.PLAIN, 11f));
+        sessionStatus.setBorder(BorderFactory.createCompoundBorder(DockStyle.divider(1, 0, 0, 0),
+                BorderFactory.createEmptyBorder(4, 10, 4, 8)));
+        for (JScrollPane pane : java.util.List.of(stackScroll, pointsScroll, variablesScroll, outputScroll)) {
+            pane.setBorder(BorderFactory.createEmptyBorder());
+            pane.getViewport().setBackground(value.color("sidebar"));
+        }
+        output.setFont(new Font(value.yaml().group("font").str("family"), Font.PLAIN, 12));
+        output.setBackground(value.color("sidebar"));
+        output.setForeground(DockStyle.readable(value.color("foreground"), value.color("sidebar")));
+        output.setCaretColor(value.color("caret"));
+        variables.getTableHeader().setBackground(value.color("sidebar"));
+        variables.getTableHeader().setForeground(DockStyle.muted(value.color("sidebar")));
+        variables.setGridColor(DockStyle.color("Component.borderColor", value.color("selection")));
+        variables.setSelectionForeground(DockStyle.readable(value.color("foreground"), value.color("selection")));
+        stack.setSelectionForeground(DockStyle.readable(value.color("foreground"), value.color("selection")));
+        points.setSelectionForeground(DockStyle.readable(value.color("foreground"), value.color("selection")));
+        compactTabs(compactTabs);
+        compactTabs(navigatorTabs);
+        configureSplit(mainSplit, .69);
+        configureSplit(inspectorSplit, .37);
+        commands.forEach(DockStyle::tool);
+        if (removePointButton != null) DockStyle.tool(removePointButton);
+        panel.revalidate();
+        panel.repaint();
+    }
+
     JPanel debugPanel(){return panel;}
     void register() {
         e.actions.register("breakpoint", "Toggle breakpoint", this::toggleBreakpoint);
@@ -90,56 +177,329 @@ final class Debugger {
         e.actions.register("stepOut", "Step out", () -> step(StepRequest.STEP_OUT));
         e.actions.register("stopDebug", "Stop debugger", this::stop);
         e.actions.register("clearBreakpoints", "Remove all breakpoints", this::clearBreakpoints);
-        var controls = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 3));
-        for (String id : java.util.List.of("resume", "step", "stepInto", "stepOut", "stopDebug"))
-            controls.add(new JButton(e.actions.get(id)));
-        sessionStatus.setBorder(BorderFactory.createEmptyBorder(3, 8, 3, 8));
-        controls.add(sessionStatus);
-        panel.add(controls, BorderLayout.NORTH);
+        var controls = new JPanel(new FlowLayout(FlowLayout.RIGHT, 2, 0));
+        controls.add(command("resume", "Continue", new Glyph("run", 15)));
+        controls.add(command("step", "Step over", new StepIcon(StepRequest.STEP_OVER)));
+        controls.add(command("stepInto", "Step into", new StepIcon(StepRequest.STEP_INTO)));
+        controls.add(command("stepOut", "Step out", new StepIcon(StepRequest.STEP_OUT)));
+        controls.add(command("stopDebug", "Stop", new Glyph("stopDebug", 15)));
+        header.setName("debuggerHeader");
+        header.add(heading, BorderLayout.WEST);
+        header.add(controls, BorderLayout.EAST);
+        panel.add(header, BorderLayout.NORTH);
+
         stack.setName("Debug call stack");
         points.setName("Debug breakpoints");
         variables.setName("Debug variables");
+        stack.getAccessibleContext().setAccessibleName("Call stack");
+        points.getAccessibleContext().setAccessibleName("Breakpoints");
+        variables.getAccessibleContext().setAccessibleName("Frame local variables");
         stack.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         points.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        variables.setFillsViewportHeight(true);
+        stack.setFixedCellHeight(26);
+        points.setFixedCellHeight(26);
+        stack.setBorder(BorderFactory.createEmptyBorder(2, 3, 3, 3));
+        points.setBorder(BorderFactory.createEmptyBorder(2, 3, 3, 3));
+        stack.setCellRenderer(new DefaultListCellRenderer() {
+            @Override public Component getListCellRendererComponent(JList<?> list, Object value, int index,
+                    boolean selected, boolean focus) {
+                super.getListCellRendererComponent(list, value, index, selected, focus);
+                if (value instanceof FrameView frame) {
+                    int dot = frame.method.lastIndexOf('.');
+                    int owner = dot <= 0 ? -1 : frame.method.lastIndexOf('.', dot - 1);
+                    setText(frame.method.substring(owner + 1) + "   " + frame.source + ":" + frame.line);
+                    setIcon(new Glyph("code", 14));
+                    setToolTipText(frame.method + "  (" + (frame.path == null ? frame.source : frame.path) + ":" + frame.line + ")");
+                }
+                configureListRow(this, list, selected);
+                return this;
+            }
+        });
+        points.setCellRenderer(new DefaultListCellRenderer() {
+            @Override public Component getListCellRendererComponent(JList<?> list, Object value, int index,
+                    boolean selected, boolean focus) {
+                super.getListCellRendererComponent(list, value, index, selected, focus);
+                if (value instanceof Breakpoint point) {
+                    setText(point.toString());
+                    setIcon(DOT);
+                    setToolTipText("Breakpoint: " + point.file + ":" + point.line);
+                }
+                configureListRow(this, list, selected);
+                return this;
+            }
+        });
+        ToolTipManager.sharedInstance().registerComponent(stack);
+        ToolTipManager.sharedInstance().registerComponent(points);
+        configTable();
         stack.addListSelectionListener(ev -> {
             if (ev.getValueIsAdjusting()) return;
             FrameView selected = stack.getSelectedValue();
             variablesModel.setRowCount(0);
-            if (selected == null) return;
-            for (VariableView value : selected.variables)
-                variablesModel.addRow(new Object[] {value.name, value.type, value.value});
-            if (selected.path != null && selected.line > 0)
-                e.project.go(selected.path, selected.line - 1, 0);
+            if (selected != null) {
+                for (VariableView value : selected.variables)
+                    variablesModel.addRow(new Object[] {value.name, value.type, value.value});
+                if (selected.path != null && selected.line > 0)
+                    e.project.go(selected.path, selected.line - 1, 0);
+            }
+            updateInspectionCards();
         });
         points.addMouseListener(new java.awt.event.MouseAdapter() {
             @Override public void mouseClicked(java.awt.event.MouseEvent ev) {
-                Breakpoint selected = points.getSelectedValue();
-                if (ev.getClickCount() == 2 && selected != null)
-                    e.project.go(selected.file, selected.line - 1, 0);
+                if (ev.getClickCount() == 2 && SwingUtilities.isLeftMouseButton(ev)) openPoint();
             }
         });
-        var pointPanel = new JPanel(new BorderLayout(3, 3));
-        var pointButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 3, 0));
-        var remove = new JButton("Remove selected");
-        remove.addActionListener(ev -> { if (points.getSelectedValue() != null) removePoint(points.getSelectedValue()); });
-        pointButtons.add(remove);
-        pointButtons.add(new JButton(e.actions.get("clearBreakpoints")));
-        pointPanel.add(pointButtons, BorderLayout.NORTH);
-        pointPanel.add(new JScrollPane(points));
-        var inspections = new JTabbedPane();
-        inspections.addTab("Variables", new JScrollPane(variables));
-        inspections.addTab("Call stack", new JScrollPane(stack));
-        inspections.addTab("Breakpoints", pointPanel);
-        var split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, inspections, new JScrollPane(output));
-        split.setResizeWeight(0.65);
-        split.setDividerLocation(440);
-        panel.add(split);
+        points.getInputMap().put(KeyStroke.getKeyStroke("ENTER"), "openBreakpoint");
+        points.getActionMap().put("openBreakpoint", new AbstractAction() {
+            @Override public void actionPerformed(java.awt.event.ActionEvent event) { openPoint(); }
+        });
+        points.addListSelectionListener(ev -> {
+            if (!ev.getValueIsAdjusting() && removePointButton != null)
+                removePointButton.setEnabled(points.getSelectedValue() != null);
+        });
+
+        var pointButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 2, 0));
+        removePointButton = DockStyle.tool("Remove selected breakpoint", "delete", false,
+                () -> { if (points.getSelectedValue() != null) removePoint(points.getSelectedValue()); });
+        removePointButton.setEnabled(false);
+        pointButtons.add(removePointButton);
+        var clear = new JButton(e.actions.get("clearBreakpoints"));
+        clear.setIcon(new Glyph("delete", 15));
+        clear.setText("Clear all");
+        clear.setToolTipText("Remove all breakpoints");
+        clear.getAccessibleContext().setAccessibleName("Remove all breakpoints");
+        DockStyle.tool(clear);
+        pointButtons.add(clear);
+        var pointsHeader = new JPanel(new BorderLayout());
+        pointsHeader.add(pointsTitle, BorderLayout.WEST);
+        pointsHeader.add(pointButtons, BorderLayout.EAST);
+
+        cards(stackContent, stackScroll, stackEmpty);
+        cards(pointsContent, pointsScroll, pointsEmpty);
+        cards(variablesContent, variablesScroll, variablesEmpty);
+        stackPane.add(stackTitle, BorderLayout.NORTH);
+        stackPane.add(stackContent);
+        pointsPane.add(pointsHeader, BorderLayout.NORTH);
+        pointsPane.add(pointsContent);
+        variablesPane.add(variablesTitle, BorderLayout.NORTH);
+        variablesPane.add(variablesContent);
+        outputPane.add(outputTitle, BorderLayout.NORTH);
+        outputPane.add(outputScroll);
+        for (JPanel section : java.util.List.of(stackPane, pointsPane, variablesPane, outputPane))
+            section.setMinimumSize(new Dimension(100, 30));
+
+        compactTabs.setName("debuggerCompactTabs");
+        navigatorTabs.setName("debuggerNavigatorTabs");
+        mainSplit.setName("debuggerMainSplit");
+        inspectorSplit.setName("debuggerInspectorSplit");
+        compactTabs(compactTabs);
+        compactTabs(navigatorTabs);
+        configureSplit(mainSplit, .69);
+        configureSplit(inspectorSplit, .37);
+        panel.add(body);
+        sessionStatus.setName("debuggerSessionStatus");
+        sessionStatus.addPropertyChangeListener("text", ev -> sessionStatus.setToolTipText(sessionStatus.getText()));
+        panel.add(sessionStatus, BorderLayout.SOUTH);
+        panel.addComponentListener(new ComponentAdapter() {
+            @Override public void componentResized(ComponentEvent ev) { adaptLayout(panel.getWidth()); }
+        });
+        adaptLayout(panel.getWidth());
+        updateInspectionCards();
         updateControls();
     }
 
+    private static JLabel placeholder(String text) {
+        var label = new JLabel(text, SwingConstants.CENTER);
+        label.setFont(label.getFont().deriveFont(Font.PLAIN, 12f));
+        label.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+        label.setToolTipText(text);
+        return label;
+    }
+
+    private static void cards(JPanel pane, JScrollPane content, JLabel empty) {
+        content.setBorder(BorderFactory.createEmptyBorder());
+        pane.add(content, "content");
+        pane.add(empty, "empty");
+    }
+
+    private void updateInspectionCards() {
+        ((CardLayout) stackContent.getLayout()).show(stackContent, stackModel.isEmpty() ? "empty" : "content");
+        ((CardLayout) pointsContent.getLayout()).show(pointsContent, pointModel.isEmpty() ? "empty" : "content");
+        variablesEmpty.setText(stackModel.isEmpty() ? "Pause execution to inspect variables." : "No local variables in this frame.");
+        ((CardLayout) variablesContent.getLayout()).show(variablesContent,
+                variablesModel.getRowCount() == 0 ? "empty" : "content");
+    }
+
+    private JButton command(String id, String caption, Icon icon) {
+        var button = new JButton(e.actions.get(id));
+        button.setIcon(icon);
+        button.setName(id);
+        button.setToolTipText(caption + (Workspace.shortcut(e.actions.get(id)).isBlank()
+                ? "" : " (" + Workspace.shortcut(e.actions.get(id)) + ")"));
+        button.getAccessibleContext().setAccessibleName(caption);
+        DockStyle.tool(button);
+        commands.add(button);
+        captions.add(caption);
+        return button;
+    }
+
+    private record StepIcon(int depth) implements Icon {
+        public int getIconWidth() { return 16; }
+        public int getIconHeight() { return 16; }
+        public void paintIcon(Component c, Graphics graphics, int x, int y) {
+            var g = (Graphics2D) graphics.create();
+            try {
+                g.translate(x, y);
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g.setColor(c.isEnabled() ? c.getForeground() : DockStyle.muted(c.getBackground()));
+                g.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g.drawLine(3, 12, 13, 12);
+                if (depth == StepRequest.STEP_OVER) {
+                    g.drawArc(2, 2, 11, 11, 0, 180);
+                    g.drawLine(13, 7, 10, 4);
+                    g.drawLine(13, 7, 15, 4);
+                } else if (depth == StepRequest.STEP_INTO) {
+                    g.drawLine(8, 1, 8, 10);
+                    g.drawLine(4, 6, 8, 10);
+                    g.drawLine(12, 6, 8, 10);
+                } else {
+                    g.drawLine(8, 10, 8, 1);
+                    g.drawLine(4, 5, 8, 1);
+                    g.drawLine(12, 5, 8, 1);
+                }
+            } finally { g.dispose(); }
+        }
+    }
+
+    private static void configureListRow(JLabel label, JList<?> list, boolean selected) {
+        label.setBorder(BorderFactory.createEmptyBorder(2, 6, 2, 5));
+        label.putClientProperty("html.disable", true);
+        Color background = selected ? list.getSelectionBackground() : list.getBackground();
+        Color foreground = selected ? list.getSelectionForeground() : list.getForeground();
+        label.setForeground(DockStyle.readable(foreground, background));
+        label.setBackground(background);
+    }
+
+    private void configTable() {
+        variables.setFillsViewportHeight(true);
+        variables.setRowHeight(25);
+        variables.setShowVerticalLines(false);
+        variables.setShowHorizontalLines(true);
+        variables.setIntercellSpacing(new Dimension(0, 1));
+        variables.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        variables.setAutoResizeMode(JTable.AUTO_RESIZE_LAST_COLUMN);
+        var columns = variables.getColumnModel();
+        columns.getColumn(0).setPreferredWidth(104);
+        columns.getColumn(0).setMinWidth(55);
+        columns.getColumn(1).setPreferredWidth(100);
+        columns.getColumn(1).setMinWidth(55);
+        columns.getColumn(2).setPreferredWidth(155);
+        columns.getColumn(2).setMinWidth(60);
+        variables.getTableHeader().setReorderingAllowed(false);
+        variables.getTableHeader().setPreferredSize(new Dimension(0, 24));
+        variables.getTableHeader().getAccessibleContext().setAccessibleName("Variable name, type and value");
+        var renderer = new DefaultTableCellRenderer() {
+            @Override public Component getTableCellRendererComponent(JTable table, Object value,
+                    boolean selected, boolean focus, int row, int column) {
+                super.getTableCellRendererComponent(table, value, selected, focus, row, column);
+                putClientProperty("html.disable", true);
+                setBorder(BorderFactory.createEmptyBorder(0, 7, 0, 5));
+                Color background = selected ? table.getSelectionBackground() : table.getBackground();
+                Color foreground = selected ? table.getSelectionForeground() : table.getForeground();
+                setBackground(background);
+                setForeground(DockStyle.readable(foreground, background));
+                setFont(column == 2 && theme != null
+                        ? new Font(theme.yaml().group("font").str("family"), Font.PLAIN, 12)
+                        : table.getFont());
+                setToolTipText("Value: " + Objects.toString(value, ""));
+                return this;
+            }
+        };
+        variables.setDefaultRenderer(Object.class, renderer);
+    }
+
+    private void openPoint() {
+        Breakpoint selected = points.getSelectedValue();
+        if (selected != null) e.project.go(selected.file, selected.line - 1, 0);
+    }
+
+    private static void compactTabs(JTabbedPane tabs) {
+        tabs.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
+        tabs.putClientProperty("JTabbedPane.tabHeight", 26);
+        tabs.putClientProperty("JTabbedPane.minimumTabWidth", 54);
+        tabs.putClientProperty("JTabbedPane.tabInsets", new Insets(3, 8, 3, 8));
+        tabs.putClientProperty("JTabbedPane.tabAreaInsets", new Insets(0, 2, 0, 2));
+        tabs.setBorder(BorderFactory.createEmptyBorder());
+    }
+
+    private static void configureSplit(JSplitPane split, double weight) {
+        split.setBorder(BorderFactory.createEmptyBorder());
+        split.setDividerSize(4);
+        split.setResizeWeight(weight);
+        split.setContinuousLayout(true);
+        split.setMinimumSize(new Dimension(0, 30));
+    }
+
+    // All views and models are reused across width changes. Narrow docks need
+    // tabs, whereas a wide dock has space to see the call stack, variables and
+    // console together.
+    private void adaptLayout(int width) {
+        boolean wide = !ResponsiveDockSplit.sidebar(panel) && (width >= 950 || Boolean.TRUE.equals(wideLayout) && width >= 900);
+        boolean showCaptions = width >= 680;
+        heading.setVisible(width == 0 || width >= 300);
+        for (int i = 0; i < commands.size(); i++)
+            commands.get(i).setText(showCaptions ? captions.get(i) : "");
+        if (wideLayout != null && wideLayout == wide) {
+            header.revalidate();
+            return;
+        }
+        wideLayout = wide;
+        body.removeAll();
+        compactTabs.removeAll();
+        navigatorTabs.removeAll();
+        mainSplit.setLeftComponent(null);
+        mainSplit.setRightComponent(null);
+        inspectorSplit.setLeftComponent(null);
+        inspectorSplit.setRightComponent(null);
+        if (wide) {
+            navigatorTabs.addTab("Call stack", stackPane);
+            navigatorTabs.addTab("Breakpoints", pointsPane);
+            inspectorSplit.setLeftComponent(navigatorTabs);
+            inspectorSplit.setRightComponent(variablesPane);
+            mainSplit.setLeftComponent(inspectorSplit);
+            mainSplit.setRightComponent(outputPane);
+            body.add(mainSplit);
+            SwingUtilities.invokeLater(() -> {
+                if (Boolean.TRUE.equals(wideLayout) && mainSplit.getWidth() > 0) {
+                    mainSplit.setDividerLocation(.69);
+                    inspectorSplit.setDividerLocation(.37);
+                }
+            });
+        } else {
+            compactTabs.addTab("Variables", variablesPane);
+            compactTabs.addTab("Call stack", stackPane);
+            compactTabs.addTab("Breakpoints", pointsPane);
+            compactTabs.addTab("Console", outputPane);
+            body.add(compactTabs);
+            if (sessionStatus.getText().startsWith("Preparing") || sessionStatus.getText().startsWith("Launching")
+                    || sessionStatus.getText().startsWith("Running") || sessionStatus.getText().endsWith("ended"))
+                revealConsole();
+        }
+        if (theme != null) applyTheme(theme);
+        body.revalidate();
+        body.repaint();
+    }
+
+    private void revealConsole() {
+        if (Boolean.FALSE.equals(wideLayout) && compactTabs.indexOfComponent(outputPane) >= 0)
+            compactTabs.setSelectedComponent(outputPane);
+    }
+
     void attach(DocumentTab d) {
-        if (d.path == null || d.readOnly()) return;
+        if (d.path == null || d.readOnly() || !"text/java".equals(d.area.getSyntaxEditingStyle())) {
+            detachClick(d);
+            return;
+        }
+        attachGutterClick(d);
         Path path = d.path.toAbsolutePath().normalize();
         for (var entry : breakpoints.entrySet()) {
             Breakpoint point = entry.getKey();
@@ -151,8 +511,80 @@ final class Debugger {
     }
 
     void detach(DocumentTab d) {
+        if (vm == null) reconcilePoints(d);
+        detachClick(d);
         breakpoints.replaceAll((point, gutter) ->
                 gutter.tab == d ? new Gutter(null, null) : gutter);
+    }
+
+    private void attachGutterClick(DocumentTab d) {
+        d.pane.setIconRowHeaderEnabled(true);
+        var header = Arrays.stream(d.pane.getGutter().getComponents())
+                .filter(org.fife.ui.rtextarea.IconRowHeader.class::isInstance)
+                .map(org.fife.ui.rtextarea.IconRowHeader.class::cast).findFirst().orElse(null);
+        if (header == null) return;
+        var existing = gutterClicks.get(d);
+        if (existing != null && existing.header == header) return;
+        detachClick(d);
+        var listener = new java.awt.event.MouseAdapter() {
+            @Override public void mousePressed(java.awt.event.MouseEvent event) {
+                if (!SwingUtilities.isLeftMouseButton(event) || event.getClickCount() != 1) return;
+                try {
+                    Point position = SwingUtilities.convertPoint(header, event.getPoint(), d.area);
+                    position.x = d.area.getInsets().left + 1;
+                    int offset = d.area.viewToModel2D(position);
+                    if (offset < 0) return;
+                    int line = d.area.getLineOfOffset(offset);
+                    // Ignore clicks below actual text rather than toggling the final line.
+                    int first = d.area.getLineStartOffset(line);
+                    int last = Math.max(first, Math.min(d.area.getDocument().getLength(),
+                            d.area.getLineEndOffset(line) - 1));
+                    var top = d.area.modelToView2D(first);
+                    var bottom = d.area.modelToView2D(last);
+                    if (top == null || bottom == null || position.y < top.getY()
+                            || position.y >= bottom.getY() + bottom.getHeight()) return;
+                    toggleBreakpoint(d, line + 1);
+                    event.consume();
+                } catch (javax.swing.text.BadLocationException ex) { e.error(ex); }
+            }
+        };
+        header.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        header.setToolTipText("Click to toggle breakpoint");
+        header.addMouseListener(listener);
+        gutterClicks.put(d, new GutterClick(header, listener));
+    }
+
+    private void detachClick(DocumentTab d) {
+        var click = gutterClicks.remove(d);
+        if (click != null) {
+            click.header.removeMouseListener(click.listener);
+            click.header.setCursor(Cursor.getDefaultCursor());
+            click.header.setToolTipText(null);
+        }
+    }
+
+    // Tracking icons move with inserted/deleted lines. Reconcile their source
+    // coordinates before a new compile (do not rebase a running VM's bytecode).
+    private void reconcilePoints(DocumentTab d) {
+        if (d.path == null) return;
+        record Move(Breakpoint oldPoint, Breakpoint newPoint, Gutter gutter) {}
+        var moves = new ArrayList<Move>();
+        for (var entry : java.util.List.copyOf(breakpoints.entrySet())) {
+            var point = entry.getKey();
+            var gutter = entry.getValue();
+            if (gutter.tab != d || gutter.mark == null) continue;
+            try {
+                var next = new Breakpoint(d.path.toAbsolutePath().normalize(),
+                        d.area.getLineOfOffset(gutter.mark.getMarkedOffset()) + 1);
+                if (!point.equals(next)) moves.add(new Move(point, next, gutter));
+            } catch (javax.swing.text.BadLocationException ignored) {}
+        }
+        // Remove the old coordinates first so two adjacent points can both shift.
+        moves.forEach(move -> breakpoints.remove(move.oldPoint, move.gutter));
+        for (Move move : moves)
+            if (breakpoints.putIfAbsent(move.newPoint, move.gutter) != null)
+                d.pane.getGutter().removeTrackingIcon(move.gutter.mark);
+        if (!moves.isEmpty()) refreshPoints();
     }
 
     private static Gutter marker(DocumentTab tab, Breakpoint point) throws javax.swing.text.BadLocationException {
@@ -166,6 +598,7 @@ final class Debugger {
         breakpoints.keySet().stream().sorted(Comparator.comparing((Breakpoint b) -> b.file.toString())
                 .thenComparingInt(Breakpoint::line)).forEach(pointModel::addElement);
         e.actions.get("clearBreakpoints").setEnabled(!breakpoints.isEmpty());
+        updateInspectionCards();
     }
 
     private void clearBreakpoints() { java.util.List.copyOf(breakpoints.keySet()).forEach(this::removePoint); }
@@ -186,7 +619,13 @@ final class Debugger {
             e.error(new IOException("Save the file before adding a breakpoint"));
             return;
         }
-        var key = new Breakpoint(d.path.toAbsolutePath().normalize(), d.area.getCaretLineNumber() + 1);
+        toggleBreakpoint(d, d.area.getCaretLineNumber() + 1);
+    }
+
+    private void toggleBreakpoint(DocumentTab d, int oneBasedLine) {
+        if (d.path == null || d.readOnly() || !"text/java".equals(d.area.getSyntaxEditingStyle())) return;
+        if (vm == null) reconcilePoints(d);
+        var key = new Breakpoint(d.path.toAbsolutePath().normalize(), oneBasedLine);
         if (breakpoints.containsKey(key)) {
             removePoint(key);
             return;
@@ -265,21 +704,71 @@ final class Debugger {
             e.error(new IOException("Open a saved Java source file to debug"));
             return;
         }
-        if (d.dirty && !e.save(d, false)) return;
         if (worker != null && !worker.isDone()) return;
-        stopping.set(false);
-        debugProcess = null;
-        output.setText("");
-        clearInspection("Launching...");
-        e.terminals.panel("Debug", panel);
+        if (d.dirty && !e.save(d, false)) return;
         var source = d.path.toAbsolutePath().normalize();
         var projectRoot = e.projectDirectory();
+        var project = ManagedJavaRun.detect(source);
+        boolean gradle = project != null && !project.maven();
+        String chosenMain = null;
+        if (project != null) {
+            if (project.maven() && project.gradle()) {
+                Object tool = JOptionPane.showInputDialog(e, "Choose build system", "Debug Java project",
+                        JOptionPane.QUESTION_MESSAGE, null, new String[] {"Maven", "Gradle"}, "Maven");
+                if (tool == null) return;
+                gradle = tool.equals("Gradle");
+            }
+            chosenMain = ProjectTools.suggestedMain(source, d.area.getText());
+            if (chosenMain.isBlank()) {
+                chosenMain = JOptionPane.showInputDialog(e,
+                        "Enter the application's fully qualified Java main class. Run JUnit tests using the Test Explorer.",
+                        "");
+                if (chosenMain == null) return;
+                chosenMain = chosenMain.strip();
+            }
+            if (!ManagedJavaRun.validMain(chosenMain)) {
+                e.error(new IOException("Enter a fully qualified Java main class."));
+                return;
+            }
+            Path owner = gradle ? ManagedJavaRun.gradleRoot(project.module())
+                    : ManagedJavaRun.mavenWrapperRoot(project.module());
+            for (var document : java.util.List.copyOf(e.documents.values()))
+                if (document.path != null && document.path.startsWith(owner)
+                        && document.dirty && !e.save(document, false)) return;
+        }
+        final boolean useGradle = gradle;
+        final String projectMain = chosenMain;
+        e.documents.values().forEach(this::reconcilePoints);
+        stopping.set(false);
+        debugProcess = null;
+        long runEpoch = ++outputGeneration;
+        console.reset(runEpoch, "");
+        clearInspection(project == null ? "Launching..."
+                : "Preparing " + (useGradle ? "Gradle" : "Maven") + " project...");
+        revealConsole();
+        e.terminals.panel("Debug", panel);
         worker =
                 new SwingWorker<>() {
                     @Override
                     protected Void doInBackground() throws Exception {
                         Path temp = null;
                         try {
+                            if (project != null) {
+                                publish("Building and resolving " + (useGradle ? "Gradle" : "Maven") + " project...\n");
+                                var plan = ManagedJavaRun.prepare(source, projectMain, useGradle,
+                                        line -> publish(line + "\n"), stopping::get);
+                                sourceFile = source;
+                                mainClass = plan.mainClass();
+                                classpath = plan.classpath();
+                                var roots = new LinkedHashSet<Path>(plan.sourceRoots());
+                                roots.addAll(sourceRoots(plan.directory(), source));
+                                for (Breakpoint point : breakpoints.keySet())
+                                    if (Files.isRegularFile(point.file) && point.file.startsWith(project.toolRoot()))
+                                        roots.addAll(sourceRoots(project.toolRoot(), point.file));
+                                sourceRoots = java.util.List.copyOf(roots);
+                                if (!stopping.get()) launchManaged(plan);
+                                return null;
+                            }
                             temp = Files.createTempDirectory("frame-debug-");
                             sourceRoots = sourceRoots(projectRoot, source);
                             classpath = JavaProjects.classpath(projectRoot, source);
@@ -354,8 +843,7 @@ final class Debugger {
 
                     @Override
                     protected void process(java.util.List<String> chunks) {
-                        for (String chunk : chunks) output.append(chunk);
-                        output.setCaretPosition(output.getDocument().getLength());
+                        console.append(runEpoch, String.join("", chunks));
                     }
 
                     @Override
@@ -365,6 +853,7 @@ final class Debugger {
                         suspended = null;
                         pausedEvents = null;
                         clearInspection("Debug session ended");
+                        revealConsole();
                         Process process = debugProcess;
                         boolean ended = process == null || !process.isAlive();
                         if (stopping.get()) {
@@ -406,24 +895,77 @@ final class Debugger {
             launched.exit(0);
             return;
         }
-        var process = launched.process();
-        for (var stream : java.util.List.of(process.getInputStream(), process.getErrorStream()))
-            Thread.startVirtualThread(
-                    () -> {
-                        try (var reader =
-                                new java.io.InputStreamReader(stream, StandardCharsets.UTF_8)) {
-                            char[] chars = new char[2048];
-                            int n;
-                            while ((n = reader.read(chars)) != -1) {
-                                String value = new String(chars, 0, n);
-                                SwingUtilities.invokeLater(() -> output.append(value));
-                            }
-                        } catch (IOException ignored) {
-                        }
-                    });
+        streamOutput(debugProcess);
         addClassPrepare(launched);
         log("Debugging " + sourceFile.getFileName());
         consumeEvents(launched);
+    }
+
+    /** Build-tool preparation has already resolved actual dependency jars and class output.
+     * Use a loopback-only JDI listener so the exact selected Java executable and
+     * module working directory are preserved without a shell or a fixed port. */
+    private void launchManaged(ManagedJavaRun.Launch plan) throws Exception {
+        var connector = Bootstrap.virtualMachineManager().listeningConnectors().stream()
+                .filter(c -> "com.sun.jdi.SocketListen".equals(c.name())).findFirst()
+                .orElseThrow(() -> new IOException("The JDK socket listening connector is unavailable"));
+        var arguments = connector.defaultArguments();
+        setArgument(arguments, "localAddress", "127.0.0.1");
+        setArgument(arguments, "port", "0");
+        setArgument(arguments, "timeout", "1000");
+        String bound = connector.startListening(arguments);
+        VirtualMachine launched = null;
+        try {
+            int colon = bound.lastIndexOf(':');
+            int port = Integer.parseInt(colon < 0 ? bound : bound.substring(colon + 1));
+            if (port < 1 || port > 65535) throw new IOException("Invalid local JDI listener port");
+            var command = new ArrayList<>(plan.command());
+            command.add(1, "-agentlib:jdwp=transport=dt_socket,server=n,suspend=y,address=127.0.0.1:" + port);
+            if (stopping.get()) return;
+            var process = new ProcessBuilder(command).directory(plan.directory().toFile()).start();
+            debugProcess = process;
+            streamOutput(process);
+            // Listener timeouts let Stop work even when a JVM exits before connecting.
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+            while (!stopping.get() && process.isAlive() && System.nanoTime() < deadline) {
+                try {
+                    launched = connector.accept(arguments);
+                    break;
+                } catch (TransportTimeoutException ignored) {}
+            }
+            if (stopping.get()) {
+                if (launched != null) launched.exit(0);
+                return;
+            }
+            if (launched == null)
+                throw new IOException(process.isAlive() ? "Timed out waiting for the project JVM to connect"
+                        : "The project JVM exited before debugging could start (exit " + process.exitValue() + ")");
+        } finally {
+            try { connector.stopListening(arguments); }
+            catch (IOException ex) { if (launched == null && !stopping.get()) throw ex; }
+        }
+        vm = launched;
+        if (stopping.get()) {
+            launched.exit(0);
+            return;
+        }
+        addClassPrepare(launched);
+        log("Debugging " + plan.mainClass() + " using the project's resolved runtime classpath");
+        consumeEvents(launched);
+    }
+
+    private void streamOutput(Process process) {
+        long epoch = outputGeneration;
+        for (var stream : java.util.List.of(process.getInputStream(), process.getErrorStream()))
+            Thread.startVirtualThread(() -> {
+                try (var reader = new java.io.InputStreamReader(stream, StandardCharsets.UTF_8)) {
+                    char[] chars = new char[2048];
+                    int n;
+                    while ((n = reader.read(chars)) != -1) {
+                        String value = new String(chars, 0, n);
+                        console.append(epoch, value);
+                    }
+                } catch (IOException ignored) {}
+            });
     }
 
     private static String command(Path source) {
@@ -512,11 +1054,12 @@ final class Debugger {
         catch (InvalidPathException ignored) { return null; }
         if (path.isAbsolute() || path.normalize().startsWith("..")) return null;
         // The actual entry source can have an unconventional path (single-file Java).
-        if (sourceFile != null && relative.replace('\\', '/')
-                .equals(mainClass.replace('.', '/') + ".java")) return sourceFile;
+        if (sourceFile != null && sourceFile.getFileName().equals(path.getFileName())
+                && relative.replace('\\', '/').equals(mainClass.replace('.', '/') + ".java")) return sourceFile;
         for (Path root : sourceRoots) {
             Path candidate = root.resolve(path).normalize();
-            if (candidate.startsWith(root) && Files.isRegularFile(candidate)) return candidate;
+            if (candidate.startsWith(root) && Files.isRegularFile(candidate))
+                try { return candidate.toRealPath(); } catch (IOException ignored) { return candidate; }
         }
         return null;
     }
@@ -612,6 +1155,9 @@ final class Debugger {
             frames.forEach(stackModel::addElement);
             sessionStatus.setText("Paused - " + threadName(thread));
             if (!stackModel.isEmpty()) stack.setSelectedIndex(0);
+            if (Boolean.FALSE.equals(wideLayout) && compactTabs.getSelectedComponent() == outputPane)
+                compactTabs.setSelectedComponent(variablesPane);
+            updateInspectionCards();
             updateControls();
         });
     }
@@ -625,6 +1171,7 @@ final class Debugger {
         stackModel.clear();
         variablesModel.setRowCount(0);
         sessionStatus.setText(text);
+        updateInspectionCards();
     }
 
     private void resume() {
@@ -673,13 +1220,7 @@ final class Debugger {
         e.actions.get("clearBreakpoints").setEnabled(!breakpoints.isEmpty());
     }
 
-    private void log(String text) {
-        SwingUtilities.invokeLater(
-                () -> {
-                    output.append(text + "\n");
-                    output.setCaretPosition(output.getDocument().getLength());
-                });
-    }
+    private void log(String text) { console.append(outputGeneration, text + "\n"); }
 
     private static String message(Exception ex) {
         for (Throwable value = ex; value != null; value = value.getCause())

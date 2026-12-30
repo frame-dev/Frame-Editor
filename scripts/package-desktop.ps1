@@ -16,7 +16,7 @@ try{
   $jpackage=Join-Path $jdk 'bin/jpackage.exe'
   if(!(Test-Path -LiteralPath $jpackage)){throw 'Use a full JDK with jpackage'}
   $packArgs=@('--type','app-image','--name','FrameEditor','--vendor','FrameDev','--app-version','1.0.0',
-    '--input',"$stage/input",'--main-jar','FrameEditor.jar','--main-class','ch.framedev.Main','--dest',"$stage/image",
+    '--input',"$stage/input",'--main-jar','FrameEditor.jar','--main-class','ch.framedev.FrameLauncher','--dest',"$stage/image",
     '--java-options','--enable-native-access=ALL-UNNAMED')
   if($env:FRAME_PACKAGE_RUNTIME){
     $runtime=(Resolve-Path -LiteralPath $env:FRAME_PACKAGE_RUNTIME).Path
@@ -32,6 +32,18 @@ try{
   if(!(Test-Path -LiteralPath "$image/FrameEditor.exe") -or !(Test-Path -LiteralPath "$image/runtime/bin/java.exe")){throw 'Incomplete portable EXE'}
   Copy-Item -LiteralPath (Join-Path $root 'THIRD-PARTY-NOTICES.txt') -Destination $image
   Copy-Item -LiteralPath (Join-Path $root 'LICENSE.txt') -Destination $image
+  $memoryHome=Join-Path $stage 'memory-test-home'
+  $memoryConfig=Join-Path $memoryHome '.framedev/editor'
+  New-Item -ItemType Directory -Path $memoryConfig -Force|Out-Null
+  Set-Content -LiteralPath (Join-Path $memoryConfig 'max-heap-mib.txt') -Encoding ascii -Value '512'
+  & "$image/runtime/bin/java.exe" '-Djava.awt.headless=true' -jar "$image/app/FrameEditor.jar" --self-test
+  if($LASTEXITCODE -ne 0){throw 'Packaged Java self-test failed'}
+  $memoryOutput=& "$image/runtime/bin/java.exe" '-Djava.awt.headless=true' "-Duser.home=$memoryHome" -jar "$image/app/FrameEditor.jar" --memory-info
+  if($LASTEXITCODE -ne 0 -or ($memoryOutput -join ' ') -notlike '*heap maximum MiB: 512; managed=true*'){throw "Packaged memory self-test failed: $memoryOutput"}
+  Write-Host $memoryOutput
+  $overrideOutput=& "$image/runtime/bin/java.exe" '-Djava.awt.headless=true' "-Duser.home=$memoryHome" '-Xmx384m' -jar "$image/app/FrameEditor.jar" --memory-info
+  if($LASTEXITCODE -ne 0 -or ($overrideOutput -join ' ') -notlike '*heap maximum MiB: 384; managed=false*'){throw "Packaged manual heap self-test failed: $overrideOutput"}
+  Write-Host $overrideOutput
   $arch=if($env:PROCESSOR_ARCHITECTURE -eq 'ARM64'){'arm64'}else{'x64'}
   $zip=Join-Path $out "FrameEditor-Windows-$arch.zip"
   $pending="$zip.partial.zip"

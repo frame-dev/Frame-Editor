@@ -21,7 +21,15 @@ public final class LanguagePacks {
         new Pack("rust","Rust",false,List.of("rust-analyzer")),
         new Pack("go","Go",false,List.of("gopls")),
         new Pack("c","C",false,List.of("clangd")),
-        new Pack("cpp","C++",false,List.of("clangd")));
+        new Pack("cpp","C++",false,List.of("clangd")),
+        new Pack("csharp","C#",false,List.of("csharp-ls")),
+        new Pack("dart","Dart",false,List.of("dart","language-server","--protocol=lsp")),
+        new Pack("kotlin","Kotlin",false,List.of("kotlin-language-server")),
+        new Pack("lua","Lua",false,List.of("lua-language-server")),
+        new Pack("markdown","Markdown",false,List.of("marksman","server")),
+        new Pack("ruby","Ruby",false,List.of("ruby-lsp")),
+        new Pack("swift","Swift",false,List.of("sourcekit-lsp")),
+        new Pack("zig","Zig",false,List.of("zls")));
     private LanguagePacks(){}
     public static String id(String lang){return switch(lang.toLowerCase(Locale.ROOT)){case "golang"->"go";case "unix"->"shellscript";case "cs"->"csharp";default->lang.toLowerCase(Locale.ROOT);};}
     public static Optional<Pack> forLanguage(String lang){return ALL.stream().filter(p->p.id().equals(id(lang))).findFirst();}

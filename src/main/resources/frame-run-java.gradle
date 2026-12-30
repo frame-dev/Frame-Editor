@@ -1,0 +1,31 @@
+// Prepare the selected Java source set on Gradle's own resolved runtime classpath.
+gradle.projectsEvaluated {
+    def properties = gradle.startParameter.projectProperties
+    def requested = properties.get('frameEditorRunDirectory')
+    def outputPath = properties.get('frameEditorRunOutput')
+    def source = properties.get('frameEditorRunSourceSet') ?: 'main'
+    if (!requested || !outputPath) return
+    def module = gradle.rootProject.allprojects.find { p ->
+        p.projectDir.canonicalFile == new File(requested).canonicalFile
+    }
+    if (module == null) throw new GradleException("Frame Editor: selected Gradle module is not part of this build")
+    def sourceSets = module.extensions.findByName('sourceSets')
+    def target = sourceSets?.findByName(source)
+    if (target == null) throw new GradleException("Frame Editor: selected module has no Java " + source + " source set")
+    if (module.tasks.findByName('frameEditorPrepareJava') != null)
+        throw new GradleException("Frame Editor: task frameEditorPrepareJava already exists; use the project's run configuration")
+    module.tasks.register('frameEditorPrepareJava') {
+        group = 'application'
+        description = 'Resolve the selected Java source set for Frame Editor'
+        dependsOn(module.tasks.named(target.classesTaskName))
+        doLast {
+            def output = new File(outputPath)
+            new File(output, 'classpath.txt').setText(target.runtimeClasspath.asPath, 'UTF-8')
+            def executable = module.javaToolchains.launcherFor(module.java.toolchain).get().executablePath.asFile
+            new File(output, 'java.txt').setText(executable.absolutePath, 'UTF-8')
+            def dirs = new LinkedHashSet(target.allJava.srcDirs)
+            if (source == 'test' && sourceSets.findByName('main') != null) dirs.addAll(sourceSets.main.allJava.srcDirs)
+            new File(output, 'sources.txt').setText(dirs.collect { it.absolutePath }.join(System.lineSeparator()), 'UTF-8')
+        }
+    }
+}

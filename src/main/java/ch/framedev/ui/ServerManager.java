@@ -1,6 +1,8 @@
 package ch.framedev.ui;
 
 import ch.framedev.config.Platform;
+import ch.framedev.config.ManagedLanguageServers;
+import ch.framedev.config.LanguagePacks;
 import ch.framedev.config.Runners;
 import ch.framedev.config.Yaml;
 
@@ -37,15 +39,16 @@ final class ServerManager {
         }
 
         var catalog = new LinkedHashMap<String,List<String>>(commands);
+        editor.config.servers.forEach(catalog::putIfAbsent);
         for(var pack:ch.framedev.config.LanguagePacks.ALL) catalog.putIfAbsent(pack.id(),pack.command());
         var list = new JList<>(catalog.keySet().toArray(String[]::new));
         var detected = new java.util.HashMap<String,Boolean>();
-        catalog.forEach((id,cmd)->detected.put(id,ch.framedev.config.LanguagePacks.installed(cmd)));
+
         list.setCellRenderer(new DefaultListCellRenderer() {
             @Override public java.awt.Component getListCellRendererComponent(JList<?> owner,Object value,int index,boolean selected,boolean focus){
                 String id=value.toString();
                 String label=ch.framedev.config.LanguagePacks.forLanguage(id).map(p->p.title()+(p.core()?" (Core)":"")).orElse(id);
-                return super.getListCellRendererComponent(owner,(!editor.languageExtensionEnabled(id)?"Extension required | ":detected.getOrDefault(id,false)?"Installed | ":"Missing | ")+label,index,selected,focus);
+                return super.getListCellRendererComponent(owner,(!editor.languageExtensionEnabled(id)?"Extension required | ":detected.containsKey(id)?(detected.get(id)?"Installed | ":"Missing | "):"Checking | ")+label,index,selected,focus);
             }
         });
         var args = new JTextArea(8, 42);
@@ -78,6 +81,38 @@ final class ServerManager {
         var help =
                 new JLabel("Clear the command to remove this language. Changes apply after Save.");
         help.setBorder(BorderFactory.createEmptyBorder(0, 0, 6, 0));
+        var generation = new int[1];
+        Runnable updateHelp = () -> {
+            String selected=list.getSelectedValue();
+            if(selected==null) return;
+            var cmd=catalog.get(selected);
+            if(!editor.languageExtensionEnabled(selected)) {
+                help.setText("Install and enable the language extension JAR in Extensions.");
+                help.setToolTipText(null);
+            } else if(!detected.containsKey(selected)) {
+                help.setText("Checking executable availability...");
+                help.setToolTipText(null);
+            } else if(detected.get(selected)) {
+                help.setText("Available - " + ManagedLanguageServers.command(selected,cmd).getFirst());
+                help.setToolTipText(ManagedLanguageServers.command(selected,cmd).getFirst());
+            } else {
+                help.setText("Executable unavailable. Install the server or configure its path.");
+                help.setToolTipText(null);
+            }
+        };
+        Runnable refreshDetected = () -> {
+            int ticket=++generation[0];
+            detected.clear(); list.repaint(); updateHelp.run();
+            var snapshot=new LinkedHashMap<>(catalog);
+            Thread.startVirtualThread(() -> {
+                var result=new java.util.HashMap<String,Boolean>();
+                snapshot.forEach((id,cmd)->result.put(id, installed(id,cmd)));
+                SwingUtilities.invokeLater(() -> {
+                    if(ticket!=generation[0] || !dialog.isDisplayable()) return;
+                    detected.putAll(result); list.repaint(); updateHelp.run();
+                });
+            });
+        };
         var buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         var save = new JButton("Save");
         var close = new JButton("Cancel");
@@ -106,9 +141,9 @@ final class ServerManager {
                     run(root,command);
                     SwingUtilities.invokeLater(() -> {
                         pack.setEnabled(true); install.setEnabled(true);
-                        catalog.forEach((id, cmd) -> detected.put(id, ch.framedev.config.LanguagePacks.installed(cmd)));
-                        list.repaint();
-                        help.setText("Installed. Save to restart language servers.");
+                        refreshDetected.run();
+                        if(editor.isDisplayable()) editor.refreshLanguageSupport();
+                        help.setText("Installed. Enabled servers refreshed.");
                     });
                 } catch (Exception ex) {
                     SwingUtilities.invokeLater(() -> {
@@ -122,7 +157,8 @@ final class ServerManager {
                 event -> {
                     String selectedLanguage = language.getText().strip().toLowerCase(java.util.Locale.ROOT);
                     if(!editor.languageExtensionEnabled(selectedLanguage)){
-                        help.setText("Install and enable the language extension JAR first.");
+                        dialog.dispose();
+                        editor.openExtensions();
                         return;
                     }
                     String executable = args.getText().lines().findFirst().orElse("").strip();
@@ -165,11 +201,9 @@ final class ServerManager {
                                     SwingUtilities.invokeLater(
                                             () -> {
                                                 install.setEnabled(true);
-                                                catalog.forEach((id, cmd) -> detected.put(id, ch.framedev.config.LanguagePacks.installed(cmd)));
-                                                list.repaint();
-                                                help.setText(
-                                                        "Installed. Save to restart language"
-                                                                + " servers.");
+                                                refreshDetected.run();
+                                                if(editor.isDisplayable()) editor.refreshLanguageSupport();
+                                                help.setText("Installed. Enabled servers refreshed.");
                                             });
                                 } catch (Exception ex) {
                                     SwingUtilities.invokeLater(
@@ -182,18 +216,7 @@ final class ServerManager {
                                 }
                             });
                 });
-        list.addListSelectionListener(
-                event -> {
-                    try {
-                        String executable = catalog.get(list.getSelectedValue()).getFirst();
-                        var found = executable.equals("jdtls") ? ch.framedev.editor.LanguageServers.findJdtHome() : java.util.Optional.<Path>empty();
-                        var path = found.isPresent() ? found.get() : Runners.executable(executable);
-                        help.setText("Available · " + path.getFileName());
-                        help.setToolTipText(path.toString());
-                    } catch (Exception ignored) {
-                        help.setText("Executable unavailable");
-                    }
-                });
+        list.addListSelectionListener(event -> { if (!event.getValueIsAdjusting()) updateHelp.run(); });
         buttons.add(close);
         buttons.add(save);
         var south = new JPanel(new BorderLayout());
@@ -230,17 +253,34 @@ final class ServerManager {
         dialog.setContentPane(panel);
         dialog.pack();
         dialog.setLocationRelativeTo(editor);
+        refreshDetected.run();
         dialog.setVisible(true);
     }
 
+    static boolean installed(String language, List<String> declared) {
+        return LanguagePacks.installed(ManagedLanguageServers.command(language,declared));
+    }
+
     private static void run(Path root, List<String> cmd) throws Exception {
-        var proc = Platform.process(cmd).directory(root.toFile()).redirectErrorStream(true).start();
-        String log =
-                new String(
-                        proc.getInputStream().readAllBytes(),
-                        java.nio.charset.StandardCharsets.UTF_8);
-        if (proc.waitFor() != 0)
-            throw new IOException(log.substring(0, Math.min(log.length(), 500)));
+        Path log=Files.createTempFile(root,"server-install-",".log");
+        Process process=null;
+        try {
+            process=Platform.process(cmd).directory(root.toFile()).redirectErrorStream(true).redirectOutput(log.toFile()).start();
+            if(!process.waitFor(180,java.util.concurrent.TimeUnit.SECONDS))
+                throw new IOException(cmd.getFirst()+" installation timed out");
+            if(process.exitValue()!=0) {
+                try(var input=Files.newInputStream(log)){
+                    throw new IOException(new String(input.readNBytes(500),java.nio.charset.StandardCharsets.UTF_8));
+                }
+            }
+        } finally {
+            if(process!=null&&process.isAlive()){
+                process.descendants().forEach(ProcessHandle::destroyForcibly);
+                process.destroyForcibly();
+                process.waitFor(2,java.util.concurrent.TimeUnit.SECONDS);
+            }
+            Files.deleteIfExists(log);
+        }
     }
 
     private static void installJava(Path root) throws Exception {

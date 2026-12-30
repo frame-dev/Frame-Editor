@@ -24,9 +24,25 @@ public final class CodeCompletion extends AutoCompletion {
     private long requestGeneration;
     private final java.awt.event.KeyAdapter inputGuard = new java.awt.event.KeyAdapter() {
         @Override public void keyPressed(java.awt.event.KeyEvent e) {
-            if (e.getKeyCode() == java.awt.event.KeyEvent.VK_ESCAPE) requestGeneration++;
+            if (e.getKeyCode() == java.awt.event.KeyEvent.VK_ESCAPE) invalidateRequest();
         }
     };
+    private final javax.swing.event.DocumentListener inputChanges = new javax.swing.event.DocumentListener() {
+        public void insertUpdate(javax.swing.event.DocumentEvent event) { invalidateRequest(); }
+        public void removeUpdate(javax.swing.event.DocumentEvent event) { invalidateRequest(); }
+        public void changedUpdate(javax.swing.event.DocumentEvent event) {}
+    };
+    private final javax.swing.event.CaretListener caretGuard = event -> invalidateRequest();
+    private final java.awt.event.FocusAdapter focusGuard = new java.awt.event.FocusAdapter() {
+        @Override public void focusLost(java.awt.event.FocusEvent event) { invalidateRequest(); }
+    };
+
+    private void invalidateRequest() {
+        requestGeneration++;
+        if (server != null) server.cancelCompletion();
+        ((Provider) getCompletionProvider()).serverItems = List.of();
+    }
+
     public java.util.function.Consumer<CompletionItem> accepted;
     public java.util.function.Consumer<String> status = ignored -> {};
 
@@ -74,6 +90,9 @@ public final class CodeCompletion extends AutoCompletion {
     public void install(JTextComponent component) {
         super.install(component);
         component.addKeyListener(inputGuard);
+        component.getDocument().addDocumentListener(inputChanges);
+        component.addCaretListener(caretGuard);
+        component.addFocusListener(focusGuard);
         if (component instanceof RSyntaxTextArea area) {
             inline = new InlineCompletionPopup(area, getListCellRenderer(),
                     () -> getCompletionProvider().getCompletions(area), this::insertCompletion, this::documentation);
@@ -87,7 +106,10 @@ public final class CodeCompletion extends AutoCompletion {
             return java.util.concurrent.CompletableFuture.completedFuture(summary);
         }
         String existing = documentationText(proposal.item);
-        if (existing != null || server == null) return java.util.concurrent.CompletableFuture.completedFuture(existing == null ? proposal.getShortDescription() : existing);
+        if (existing != null || server == null || proposal.epoch != server.connectionGeneration()
+                || getTextComponent() == null || !proposal.snapshot.equals(getTextComponent().getText())
+                || proposal.caret != getTextComponent().getCaretPosition())
+            return java.util.concurrent.CompletableFuture.completedFuture(existing == null ? proposal.getShortDescription() : existing);
         var doc = server;
         return doc.query(proposal.snapshot, (service, id) -> service.resolveCompletionItem(proposal.item))
                 .handle((resolved, error) -> {
@@ -108,13 +130,14 @@ public final class CodeCompletion extends AutoCompletion {
             boolean automatic,
             LanguageServers.Document server) {
         if (snippet != null) { snippet.close(); snippet = null; }
-        if (this.server != null) this.server.close();
-        requestGeneration++;
+        if (this.server != null && this.server != server) this.server.close();
+        invalidateRequest();
         this.server = server;
         Provider provider = (Provider) getCompletionProvider();
         provider.vocabulary = vocabulary;
         provider.keywords = keywords;
         provider.hasServer = server != null;
+        provider.currentEpoch = () -> this.server == null ? -1 : this.server.connectionGeneration();
         provider.serverItems = List.of();
         setAutoActivationEnabled(automatic);
         hideChildWindows();
@@ -165,16 +188,18 @@ public final class CodeCompletion extends AutoCompletion {
                 new Position(
                         area.getCaretLineNumber(), caret - area.getLineStartOffsetOfCurrentLine());
         long ticket = ++requestGeneration;
+        var requestedServer = server;
         status.accept("Language server: requesting suggestions...");
-        server.request(
+        requestedServer.request(
                 snapshot,
                 position,
                 items -> {
-                    if (ticket != requestGeneration || !area.isFocusOwner()
+                    if (ticket != requestGeneration || requestedServer != server || requestedServer.connectionGeneration() < 0 || !area.isFocusOwner()
                             || caret != area.getCaretPosition()
                             || !snapshot.equals(area.getText())) return;
                     if (items.isEmpty()) { status.accept("Language server: no matching suggestions"); return; }
                     provider.serverItems = items;
+                    provider.serverEpoch = requestedServer.connectionGeneration();
                     provider.snapshot = snapshot;
                     provider.serverCaret = caret;
                     status.accept("Language server: " + items.size() + " suggestions");
@@ -239,7 +264,12 @@ public final class CodeCompletion extends AutoCompletion {
         server = null;
         requestGeneration++;
         if (inline != null) { inline.dispose(); inline = null; }
-        if (getTextComponent() != null) getTextComponent().removeKeyListener(inputGuard);
+        if (getTextComponent() != null) {
+            getTextComponent().removeKeyListener(inputGuard);
+            getTextComponent().getDocument().removeDocumentListener(inputChanges);
+            getTextComponent().removeCaretListener(caretGuard);
+            getTextComponent().removeFocusListener(focusGuard);
+        }
         super.uninstall();
     }
 
@@ -252,7 +282,8 @@ public final class CodeCompletion extends AutoCompletion {
         var serverItem = proposal == null ? null : proposal.item;
         if (serverItem != null) {
             String snapshot = area.getText();
-            if (!snapshot.equals(proposal.snapshot) || area.getCaretPosition() != proposal.caret) {
+            if (server == null || proposal.epoch != server.connectionGeneration()
+                    || !snapshot.equals(proposal.snapshot) || area.getCaretPosition() != proposal.caret) {
                 hidePopupWindow();
                 status.accept("Completion expired; invoke Ctrl+Space again");
                 return;
@@ -309,9 +340,10 @@ public final class CodeCompletion extends AutoCompletion {
         final CompletionItem item;
         final String snapshot;
         final int start, caret;
-        ServerProposal(CompletionProvider provider, String label, String detail, CompletionItem item, String snapshot, int start, int caret) {
+        final long epoch;
+        ServerProposal(CompletionProvider provider, String label, String detail, CompletionItem item, String snapshot, int start, int caret, long epoch) {
             super(provider,label,label,detail);
-            this.item=item;this.snapshot=snapshot;this.start=start;this.caret=caret;
+            this.item=item;this.snapshot=snapshot;this.start=start;this.caret=caret;this.epoch=epoch;
         }
     }
 
@@ -322,6 +354,8 @@ public final class CodeCompletion extends AutoCompletion {
         private List<CompletionItem> serverItems = List.of();
         private int serverStart;
         private int serverCaret;
+        private long serverEpoch = -1;
+        private java.util.function.LongSupplier currentEpoch = () -> -1;
         private String snapshot = "";
         private Position serverPosition;
         private Vocabulary vocabulary;
@@ -345,7 +379,8 @@ public final class CodeCompletion extends AutoCompletion {
             Map<String, Completion> results = new LinkedHashMap<>();
             try {
                 String before = area.getText(Math.max(0, start - 128), Math.min(start, 128));
-                if (!serverItems.isEmpty() && (!area.getText().equals(snapshot) || caret != serverCaret))
+                if (!serverItems.isEmpty() && (currentEpoch.getAsLong() != serverEpoch
+                        || !area.getText().equals(snapshot) || caret != serverCaret))
                     serverItems = List.of();
                 addServerItems(results, prefix, start, before);
                 var receiver = RECEIVER.matcher(before);
@@ -399,20 +434,28 @@ public final class CodeCompletion extends AutoCompletion {
                 Map<String, Completion> results, String prefix, int start, String before) {
             sources.clear();
             if (start != serverStart) serverItems = List.of();
-            var ordered = new ArrayList<>(serverItems);
-            ordered.sort(Comparator.comparing(item -> item.getSortText() == null ? item.getLabel() : item.getSortText(),
-                    Comparator.nullsLast(Comparator.naturalOrder())));
-            for (var item : ordered) {
+            // Preserve matches anywhere in a large server response, but sort only a bounded
+            // number of eligible suggestions on the event thread.
+            var ordered = new ArrayList<CompletionItem>();
+            for (var item : serverItems) {
+                if (item == null) continue;
                 String label = item.getLabel();
                 if (label == null || label.isBlank()) continue;
                 String filter = item.getFilterText() == null ? label : item.getFilterText();
                 if (!prefix.isEmpty() && !filter.regionMatches(true,0,prefix,0,prefix.length())
                         && !label.regionMatches(true,0,prefix,0,prefix.length())) continue;
+                ordered.add(item);
+                if (ordered.size() >= 1500) break;
+            }
+            ordered.sort(Comparator.comparing(item -> item.getSortText() == null ? item.getLabel() : item.getSortText(),
+                    Comparator.nullsLast(Comparator.naturalOrder())));
+            for (var item : ordered) {
+                String label = item.getLabel();
                 String kind = item.getKind() == null ? "language server" : item.getKind().toString();
                 if (item.getDetail() != null && !item.getDetail().isBlank()) kind += " | " + item.getDetail();
                 String key = label + " | " + Objects.toString(item.getDetail(), "");
                 if (results.containsKey(key)) continue;
-                var proposal = new ServerProposal(this, label, kind, item, snapshot, serverStart, serverCaret);
+                var proposal = new ServerProposal(this, label, kind, item, snapshot, serverStart, serverCaret, serverEpoch);
                 proposal.setRelevance(2000-results.size());
                 results.put(key, proposal);
                 sources.put(proposal, item);

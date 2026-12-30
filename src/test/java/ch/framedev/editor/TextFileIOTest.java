@@ -33,4 +33,18 @@ class TextFileIOTest {
             } catch (java.io.IOException ex) { throw new java.io.UncheckedIOException(ex); }
         });
     }
+    @Test void staleApprovalCannotOverwriteExternallyEditedOrNewlyCreatedFile(@TempDir Path root) throws Exception {
+        Path file = Files.writeString(root.resolve("text.txt"), "before");
+        var approved = TextFileIO.version(file);
+        Files.writeString(file, "change");
+        Files.setLastModifiedTime(file, approved.modified());
+        assertThrows(java.io.IOException.class, () -> TextFileIO.write(file, "draft", approved));
+        assertEquals("change", Files.readString(file));
+        Path newFile = root.resolve("new.txt");
+        var absent = TextFileIO.version(newFile);
+        Files.writeString(newFile, "external creation");
+        assertThrows(java.io.IOException.class, () -> TextFileIO.write(newFile, "draft", absent));
+        assertEquals("external creation", Files.readString(newFile));
+        try (var paths = Files.list(root)) { assertEquals(2, paths.count()); }
+    }
 }

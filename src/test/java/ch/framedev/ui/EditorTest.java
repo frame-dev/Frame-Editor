@@ -43,6 +43,7 @@ class EditorTest {
 
     @BeforeEach
     void resetFixturePreferences() throws Exception {
+        Files.deleteIfExists(Yaml.HOME.resolve("window-state.json"));
         // Each test owns its configuration. Never let a shortcut/palette edit leak
         // into the next Editor instance (especially the native keyboard test).
         for (String name : java.util.List.of("settings", "layout", "keybindings")) {
@@ -1443,12 +1444,12 @@ class EditorTest {
                 editor.actions.get("references").actionPerformed(null);
                 return null;
             });
-            await(() -> findComponent(editor.terminals, JTree.class, "referencesTree") != null,75,"Reference results did not open");
+            await(() -> findComponent(editor, JTree.class, "referencesTree") != null,75,"Reference results did not open");
             onEdt(() -> {
-                var tree=findComponent(editor.terminals,JTree.class,"referencesTree");
+                var tree=findComponent(editor,JTree.class,"referencesTree");
                 var root=(javax.swing.tree.DefaultMutableTreeNode)tree.getModel().getRoot();
                 assertEquals(2, root.getChildCount(), "Reference entries grouped by both source files");
-                var filter=findComponent(editor.terminals,JTextField.class,"referenceFilter");
+                var filter=findComponent(editor,JTextField.class,"referenceFilter");
                 filter.setText("Use.java");
                 root=(javax.swing.tree.DefaultMutableTreeNode)tree.getModel().getRoot();
                 assertEquals(1,root.getChildCount(), "Reference file filter");

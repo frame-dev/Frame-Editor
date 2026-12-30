@@ -151,7 +151,16 @@ public record Theme(Yaml yaml) {
         UIManager.put("TabbedPane.closeHoverBackground", alpha(color("accent"), 22));
         UIManager.put("TabbedPane.closeHoverForeground", color("foreground"));
         UIManager.put("SplitPane.dividerSize", 3);
-        UIManager.put("ScrollBar.width", 10);
+        UIManager.put("ScrollBar.width", 12);
+        UIManager.put("ScrollBar.showButtons", false);
+        UIManager.put("ScrollBar.track", new javax.swing.plaf.ColorUIResource(color("sidebar")));
+        UIManager.put("ScrollBar.thumb", new javax.swing.plaf.ColorUIResource(blend(blend(color("sidebar"), color("foreground"), .42), color("accent"), .22)));
+        UIManager.put("ScrollBar.hoverThumbColor", new javax.swing.plaf.ColorUIResource(blend(color("sidebar"), color("foreground"), .58)));
+        UIManager.put("ScrollBar.pressedThumbColor", new javax.swing.plaf.ColorUIResource(color("accent")));
+        UIManager.put("ScrollBar.hoverTrackColor", new javax.swing.plaf.ColorUIResource(color("sidebar")));
+        UIManager.put("ScrollBar.pressedTrackColor", new javax.swing.plaf.ColorUIResource(color("sidebar")));
+        UIManager.put("ScrollBar.thumbInsets", new javax.swing.plaf.InsetsUIResource(2, 2, 2, 2));
+        UIManager.put("ScrollBar.trackInsets", new javax.swing.plaf.InsetsUIResource(0, 0, 0, 0));
         UIManager.put("ScrollBar.thumbArc", 10);
         UIManager.put(
                 "defaultFont",
@@ -175,8 +184,18 @@ public record Theme(Yaml yaml) {
         if(component instanceof javax.swing.text.JTextComponent text && !(component instanceof RSyntaxTextArea)){
             text.setCaretColor(color("caret"));text.setSelectionColor(selected);text.setSelectedTextColor(foreground);
         }
+        if (component instanceof JScrollBar bar) {
+            bar.putClientProperty("JScrollBar.showButtons", false);
+            if (!(bar.getUI() instanceof com.formdev.flatlaf.ui.FlatScrollBarUI)) bar.updateUI();
+        }
         if(component instanceof Container container)for(Component child:container.getComponents())paintToolPanel(child);
         component.repaint();
+    }
+
+    private static Color blend(Color from, Color to, double weight) {
+        return new Color((int)Math.round(from.getRed()*(1-weight)+to.getRed()*weight),
+                (int)Math.round(from.getGreen()*(1-weight)+to.getGreen()*weight),
+                (int)Math.round(from.getBlue()*(1-weight)+to.getBlue()*weight));
     }
 
     private static Color alpha(Color color, int alpha) {
