@@ -148,6 +148,11 @@ public final class SourceFormatter {
 
     /** Formatter extension entry point; use an existing Ruff or prepare a Frame-local pinned wheel. */
     public static String pythonFormat(String source, boolean installIfMissing) throws Exception {
+        Path tool=pythonFormatter(installIfMissing);
+        return run(List.of(tool.toString(), "format", "--isolated", "--stdin-filename", "file.py", "-"), source);
+    }
+    public static Path preparePythonFormatter() throws Exception { return pythonFormatter(true); }
+    private static Path pythonFormatter(boolean installIfMissing) throws Exception {
         Path tool;
         try { tool = Runners.executable("ruff"); }
         catch (IOException missing) {
@@ -170,7 +175,7 @@ public final class SourceFormatter {
             }
             if (tool == null) throw new IOException("Ruff is missing; install or enable the Python Formatting extension.");
         }
-        return run(List.of(tool.toString(), "format", "--isolated", "--stdin-filename", "file.py", "-"), source);
+        return tool;
     }
 
     private static Path ruffExecutable(Path dir) throws IOException {

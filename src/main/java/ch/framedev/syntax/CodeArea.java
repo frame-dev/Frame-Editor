@@ -17,8 +17,14 @@ import javax.swing.text.BadLocationException;
 /** Add context-sensitive colors without changing the tokens used by folding and navigation. */
 public final class CodeArea extends RSyntaxTextArea {
     private final ArrayList<Integer> extras = new ArrayList<>();
-    private final java.util.Map<Integer, Integer> depths = new java.util.HashMap<>();
+    // A byte per source offset avoids boxed HashMap entries and gives constant-time
+    // color lookup during painting. Zero means the offset is not a bracket.
+    private static final byte[] NO_DEPTHS = new byte[0];
+    private byte[] depths = NO_DEPTHS;
+    private byte[] scanning;
+    private int scanLine, scanLevel;
     private final Timer rebuild = new Timer(120, a -> rebuildDepths());
+    private final Timer slice = new Timer(1, a -> scanDepths());
     private boolean rainbow;
 
     public CodeArea() {
@@ -38,37 +44,67 @@ public final class CodeArea extends RSyntaxTextArea {
 
                             void changed() {
                                 clearCarets();
-                                if (rainbow) rebuild.restart();
+                                if (rainbow) invalidateDepths();
                             }
                         });
     }
 
     public void rainbow(boolean enabled) {
         rainbow = enabled;
-        depths.clear();
-        if (enabled) rebuild.restart();
+        invalidateDepths();
+    }
+
+    private void invalidateDepths() {
+        // Text offsets from the previous revision must never color the new one.
+        depths = NO_DEPTHS;
+        scanning = null;
+        slice.stop();
+        rebuild.stop();
+        if (rainbow && getDocument().getLength() <= 1_000_000) rebuild.restart();
         repaint();
     }
 
     private void rebuildDepths() {
-        depths.clear();
-        if (!rainbow || getDocument().getLength() > 1000000) return;
-        int level = 0;
-        for (int i = 0; i < getLineCount(); i++)
-            for (Token t = getTokenListForLine(i);
-                    t != null && t.isPaintable();
-                    t = t.getNextToken()) {
-                if (t.length() != 1 || t.isComment() || t.getType() == LITERAL_STRING_DOUBLE_QUOTE)
-                    continue;
+        slice.stop();
+        if (!rainbow || getDocument().getLength() > 1_000_000) return;
+        scanning = new byte[getDocument().getLength()];
+        scanLine = 0;
+        scanLevel = 0;
+        scanDepths();
+    }
+
+    private void scanDepths() {
+        if (scanning == null || !rainbow) { slice.stop(); return; }
+        // Token lists belong to RSyntaxTextArea and must be accessed on the EDT.
+        // Bound each chunk by both elapsed time and line count so typing, caret
+        // movement and repaint events can run between chunks.
+        long deadline = System.nanoTime() + 5_000_000L;
+        int limit = Math.min(getLineCount(), scanLine + 4096);
+        while (scanLine < limit) {
+            for (Token t = getTokenListForLine(scanLine); t != null && t.isPaintable(); t = t.getNextToken()) {
+                if (t.length() != 1 || t.isComment() || t.getType() == LITERAL_STRING_DOUBLE_QUOTE) continue;
+                int offset = t.getOffset();
+                if (offset < 0 || offset >= scanning.length) continue;
                 char c = t.charAt(0);
-                if ("([{".indexOf(c) >= 0) depths.put(t.getOffset(), level++ % 3);
+                if ("([{".indexOf(c) >= 0) scanning[offset] = (byte) (scanLevel++ % 3 + 1);
                 if (")]}".indexOf(c) >= 0) {
-                    level = Math.max(0, level - 1);
-                    depths.put(t.getOffset(), level % 3);
+                    scanLevel = Math.max(0, scanLevel - 1);
+                    scanning[offset] = (byte) (scanLevel % 3 + 1);
                 }
             }
-        repaint();
+            scanLine++;
+            if (System.nanoTime() >= deadline) break;
+        }
+        if (scanLine == getLineCount()) {
+            depths = scanning;
+            scanning = null;
+            slice.stop();
+            repaint();
+        } else if (!slice.isRunning()) slice.start();
     }
+
+    // Package-private for the rendering regression; zero indicates no color.
+    int rainbowDepthAt(int offset) { return offset >= 0 && offset < depths.length ? depths[offset] : 0; }
 
     public void clearCarets() {
         if (!extras.isEmpty()) {
@@ -212,12 +248,12 @@ public final class CodeArea extends RSyntaxTextArea {
         if (token.isHyperlink() || !token.isPaintable() || token.length() == 0)
             return super.getForegroundForToken(token);
         if (rainbow && token.length() == 1) {
-            var depth = depths.get(token.getOffset());
-            if (depth != null)
+            int depth = rainbowDepthAt(token.getOffset());
+            if (depth != 0)
                 return getForegroundForTokenType(
                         switch (depth) {
-                            case 0 -> LITERAL_NUMBER_DECIMAL_INT;
-                            case 1 -> RESERVED_WORD;
+                            case 1 -> LITERAL_NUMBER_DECIMAL_INT;
+                            case 2 -> RESERVED_WORD;
                             default -> LITERAL_STRING_DOUBLE_QUOTE;
                         });
         }

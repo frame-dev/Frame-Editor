@@ -28,6 +28,8 @@ public class Editor extends JFrame {
     final Explorer explorer;
     final JLabel status = new JLabel();
     final JLabel lspStatus = new JLabel();
+    final JLabel toolSetupStatus = new JLabel();
+    private final Map<Object,String> pendingTools = new LinkedHashMap<>();
     final JLabel projectUpdateStatus = new JLabel();
     private final MemoryIndicator memory = new MemoryIndicator(this);
     private final javax.swing.Timer projectStatusTimer = new javax.swing.Timer(6000, e -> projectUpdateStatus.setVisible(false));
@@ -35,6 +37,7 @@ public class Editor extends JFrame {
     private final Map<String,Boolean> detectedLanguages=new HashMap<>();
     private final Set<String> checkingLanguages=new HashSet<>();
     private final Set<String> languagePrompts = new HashSet<>();
+    private final Set<String> pythonInterpreterWarnings = new HashSet<>();
     final JLabel location = new JLabel();
     final JPanel center = new JPanel(new BorderLayout());
     final Zoom zoom = new Zoom();
@@ -380,6 +383,7 @@ public class Editor extends JFrame {
         }
         servers.close();
         extensions.applyLanguages();
+        queueEnabledLanguageServers();
         detectedLanguages.clear(); checkingLanguages.clear(); languagePrompts.clear();
         if (previous == null || previous.layout.flag("explorer") != config.layout.flag("explorer")) {
             visible = config.layout.flag("explorer");
@@ -443,9 +447,10 @@ public class Editor extends JFrame {
             location.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 12));
             status.setFont(location.getFont());
             strip.add(location);
-            var right=Box.createHorizontalBox(); languageSupport.setFocusable(false);right.add(languageSupport);lspStatus.setFont(location.getFont());projectUpdateStatus.setFont(location.getFont());right.add(projectUpdateStatus);right.add(lspStatus);right.add(memory);right.add(status);right.add(notifications.button());strip.add(right,BorderLayout.EAST);
+            var right=Box.createHorizontalBox(); languageSupport.setFocusable(false);right.add(languageSupport);lspStatus.setFont(location.getFont());projectUpdateStatus.setFont(location.getFont());right.add(projectUpdateStatus);toolSetupStatus.setFont(location.getFont());right.add(toolSetupStatus);right.add(lspStatus);right.add(memory);right.add(status);right.add(notifications.button());strip.add(right,BorderLayout.EAST);
             root.add(strip, BorderLayout.SOUTH);
         }
+        refreshToolSetupStatus();
         setContentPane(root);
         revalidate();
         repaint();
@@ -587,8 +592,20 @@ public class Editor extends JFrame {
         d.syntax(config.languages);
         var commands = new java.util.HashMap<>(config.servers);
         String id = LanguagePacks.id(d.language);
-        if (commands.containsKey(id)) commands.put(id, ManagedLanguageServers.command(id, commands.get(id)));
-        d.server = !d.readOnly() && !cleaningWorkspace && languageExtensionEnabled(d.language) ? servers.connect(d.path, projectDirectory(), d.language, commands) : null;
+        boolean supported = d.path != null && !d.readOnly() && !cleaningWorkspace && languageExtensionEnabled(d.language);
+        boolean awaitingTools = false;
+        if (commands.containsKey(id)) {
+            var declared = commands.get(id);
+            if (supported) queueLanguageServer(id);
+            var resolved = ManagedLanguageServers.command(id, declared);
+            commands.put(id, resolved);
+            // A newly enabled extension may not yet have an executable. Do not
+            // start a missing process while provisioning is in flight. A working
+            // managed server remains usable while checking for an update.
+            var request = provisionRequest(id);
+            awaitingTools = supported && request != null && provisioning.contains(request) && resolved.equals(declared);
+        }
+        d.server = supported && !awaitingTools ? servers.connect(d.path, projectDirectory(), d.language, commands) : null;
         d.completion.status = status::setText;
         d.completion.configure(
                 config.completions.get(d.language),
@@ -596,7 +613,11 @@ public class Editor extends JFrame {
                 !d.readOnly() && config.settings.flag("autoComplete"),
                 d.server);
         code.attach(d);
-        if (d.server != null) d.server.listenProgress(progress -> { if (current() == d) showLspStatus(progress); });
+        if (d.server != null) d.server.listenProgress(progress -> {
+            if (current() == d) showLspStatus(d.server == null ? "" : d.server.serverName() + ": " + progress);
+            if (progress.startsWith("Interpreter needs attention:") && pythonInterpreterWarnings.add(progress))
+                notifyUser("Python interpreter", progress, true, "Select interpreter", () -> ServerManager.show(this,"python"));
+        });
         views.style(d);
         d.area.setLineWrap(wrap);
         boolean javaFile = "text/java".equals(d.area.getSyntaxEditingStyle());
@@ -636,6 +657,24 @@ public class Editor extends JFrame {
         if (d == null || d.readOnly() || ((d.path == null || d.dirty) && !save(d, false))) return;
         var runner = config.runners.forFile(d.path);
         if (runner.equals(java.util.List.of("java")) && project.runManagedJava(d)) return;
+        if (d.path.getFileName().toString().toLowerCase(java.util.Locale.ROOT).endsWith(".py")
+                && !runner.isEmpty() && java.util.List.of("python", "python3", "py").contains(runner.getFirst())) {
+            var source = d.path; var root = projectDirectory(); var arguments = java.util.List.copyOf(runner);
+            Thread.startVirtualThread(() -> {
+                var interpreter = PythonInterpreters.resolve(root, source);
+                SwingUtilities.invokeLater(() -> {
+                    if (!isDisplayable() || !documents.containsValue(d) || !source.equals(d.path) || d.dirty || !Objects.equals(root, projectDirectory())) return;
+                    if (!interpreter.usable()) {
+                        notifyUser("Python interpreter", interpreter.problem(), true, "Select interpreter", () -> ServerManager.show(this,"python"));
+                        return;
+                    }
+                    var resolved = new java.util.ArrayList<>(arguments);
+                    resolved.set(0, interpreter.executable().toString());
+                    terminals.run(source, resolved);
+                });
+            });
+            return;
+        }
         if (runner.isEmpty()) {
             showMessageDialog(
                     this,
@@ -677,7 +716,7 @@ public class Editor extends JFrame {
         if (d != null) for (String action : java.util.List.of("save","saveAs","undo","redo","cut","paste","format","formatWith","duplicate","complete","quickFix","renameSymbol","replace"))
             if (actions.containsKey(action)) actions.get(action).setEnabled(!d.readOnly());
         suggestLanguage(d);
-        showLspStatus(d == null || d.server == null ? "" : d.server.progress());
+        showLspStatus(d == null || d.server == null ? "" : d.server.serverName() + ": " + d.server.progress());
         if (d == null) return;
         String name = d.readOnly() ? d.title() : d.path == null ? "Untitled" : d.path.getFileName().toString();
         if (!name.equals(location.getText())) {
@@ -715,6 +754,23 @@ public class Editor extends JFrame {
         lspStatus.setText("  LSP: " + text + "  |");
     }
 
+    void toolSetupStarted(Object key, String title) {
+        pendingTools.put(key, title);
+        refreshToolSetupStatus();
+    }
+    void toolSetupFinished(Object key) {
+        pendingTools.remove(key);
+        refreshToolSetupStatus();
+    }
+    private void refreshToolSetupStatus() {
+        toolSetupStatus.setName("extensionSetupStatus");
+        toolSetupStatus.setVisible(!pendingTools.isEmpty());
+        String first = pendingTools.values().stream().findFirst().orElse("");
+        if (first.length() > 35) first = first.substring(0, 32) + "...";
+        toolSetupStatus.setText(pendingTools.isEmpty() ? "" : "  Preparing: " + first
+                + (pendingTools.size() > 1 ? " +" + (pendingTools.size() - 1) : "") + "  |");
+        toolSetupStatus.setToolTipText(pendingTools.isEmpty() ? null : String.join(", ", pendingTools.values()));
+    }
     void projectStatus(String value, boolean finished) {
         projectStatusTimer.stop();
         projectUpdateStatus.setName("projectUpdateStatus");
@@ -728,13 +784,63 @@ public class Editor extends JFrame {
     boolean languageExtensionEnabled(String language) { return extensions.languageEnabled(language); }
     void openExtensions() { extensions.show(); }
     java.util.List<String> languageServerPackages(String language) { return extensions.languageServerPackages(language); }
+    java.util.List<ch.framedev.extensions.ExtensionContext.ManagedArtifact> languageServerArtifacts(String language) { return extensions.languageServerArtifacts(language); }
     void refreshLanguageSupport() {
         detectedLanguages.clear(); checkingLanguages.clear(); languagePrompts.clear();
         if(config==null)return;
         servers.close();
         documents.values().forEach(this::configure);
+        queueEnabledLanguageServers();
         status();
     }
+    private record ProvisionRequest(String id, java.util.List<String> command,
+                                    java.util.List<String> packages,
+                                    java.util.List<ch.framedev.extensions.ExtensionContext.ManagedArtifact> artifacts) {}
+    private final Set<ProvisionRequest> provisioning = new HashSet<>();
+
+    private ProvisionRequest provisionRequest(String id) {
+        if(config==null||!config.settings.flag("languageServers")||!config.settings.flag("autoUpdateLanguageServers")
+                ||!languageExtensionEnabled(id)||!config.servers.containsKey(id))return null;
+        return new ProvisionRequest(id,java.util.List.copyOf(config.servers.get(id)),languageServerPackages(id),extensions.languageServerArtifacts(id));
+    }
+
+    private void queueEnabledLanguageServers() {
+        extensions.provisionEnabled();
+        for(String id:extensions.registeredLanguageIds())queueLanguageServer(id);
+    }
+
+    private void queueLanguageServer(String id) {
+        var request=provisionRequest(id);
+        if(request==null||provisioning.contains(request)
+                ||!ManagedLanguageServers.due(id,request.command(),request.packages(),request.artifacts()))return;
+        provisioning.add(request);
+        toolSetupStarted(request, id + " (" + request.command().getFirst() + ")");
+        Thread.startVirtualThread(()->{
+            boolean changed=false;Exception failure=null;
+            try {
+                changed=ManagedLanguageServers.update(id,request.command(),request.packages(),request.artifacts());
+                if(!LanguagePacks.installed(ManagedLanguageServers.command(id,request.command())))
+                    throw new IOException("No compatible language server executable found for " + id);
+            }
+            catch(Exception ex){failure=ex;}
+            boolean updated=changed;Exception problem=failure;
+            SwingUtilities.invokeLater(()->{
+                provisioning.remove(request);
+                toolSetupFinished(request);
+                if(!isDisplayable()||!request.equals(provisionRequest(id)))return;
+                if(problem!=null) {
+                    notifyUser("Language server update failed: "+id,Objects.toString(problem.getMessage(),problem.toString()),true,"Manage servers",()->ServerManager.show(this,id));
+                } else {
+                    detectedLanguages.clear();checkingLanguages.clear();languagePrompts.clear();
+                    documents.values().stream().filter(doc->LanguagePacks.id(doc.language).equals(id) && (updated || doc.server==null)).forEach(this::configure);
+                    status();
+                    status.setText("Language server ready: "+id);
+                    if(updated)notifyUser("Language server ready: "+id,"The enabled extension's server is installed.",false);
+                }
+            });
+        });
+    }
+
     private void suggestLanguage(DocumentTab d) {
         languageSupport.setVisible(false);
         if(d==null||d.path==null||config==null||!config.settings.flag("languageServers"))return;
@@ -750,30 +856,10 @@ public class Editor extends JFrame {
             return;
         }
         var cmd=config.servers.getOrDefault(pack.id(),pack.command());
-        if (config.settings.flag("autoUpdateLanguageServers") && config.servers.containsKey(pack.id())) {
-            var packages = languageServerPackages(pack.id());
-            if (ManagedLanguageServers.due(pack.id(), cmd, packages)) {
-                String id = pack.id();
-                Thread.startVirtualThread(() -> {
-                    try {
-                        if (ManagedLanguageServers.update(id, cmd, packages))
-                            SwingUtilities.invokeLater(() -> {
-                                if (isDisplayable()) {
-                                    detectedLanguages.clear(); checkingLanguages.clear(); languagePrompts.clear();
-                                    documents.values().stream().filter(doc -> LanguagePacks.id(doc.language).equals(id)).forEach(this::configure);
-                                    status();
-                                    status.setText("Language server ready: " + id);
-                                }
-                            });
-                    } catch (Exception ex) {
-                        SwingUtilities.invokeLater(() -> {
-                            if (isDisplayable()) notifyUser("Language server update failed: " + id, Objects.toString(ex.getMessage(), ex.toString()), true, "Manage servers", () -> ServerManager.show(this, id));
-                        });
-                    }
-                });
-            }
-        }
+        queueLanguageServer(pack.id());
         var resolved = ManagedLanguageServers.command(pack.id(), cmd);
+        var request = provisionRequest(pack.id());
+        if(request != null && provisioning.contains(request) && resolved.equals(cmd))return;
         String key=pack.id()+resolved;
         Boolean installed=detectedLanguages.get(key);
         if(installed==null){
@@ -855,7 +941,7 @@ public class Editor extends JFrame {
                                 if (config.settings.flag("zoomWithCtrl")
                                         && zoom.adjust(event, config.theme.fontSize()))
                                     refreshZoom();
-                            });
+                            }, config.languages);
             installDocument(d);
         } catch (IOException e) {
             error(e);

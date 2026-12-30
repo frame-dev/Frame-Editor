@@ -1,6 +1,7 @@
 package ch.framedev.config;
 
 import com.google.gson.JsonParser;
+import ch.framedev.extensions.ExtensionContext.ManagedArtifact;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
@@ -12,6 +13,7 @@ public final class ManagedLanguageServers {
     private ManagedLanguageServers() {}
     private static Path root() { return Yaml.HOME.resolveSibling("tools").resolve("managed-lsp"); }
     private static final Map<String, Long> CHECKS = new HashMap<>();
+    private static final Map<String, Object> INSTALL_LOCKS = new java.util.concurrent.ConcurrentHashMap<>();
     private static final long DAY = TimeUnit.DAYS.toMillis(1);
 
     static String[] spec(String value) {
@@ -48,13 +50,59 @@ public final class ManagedLanguageServers {
         return null;
     }
 
+    private static Path nativeExecutable(String id, String declared) {
+        try {
+            Path base = directory(id);
+            var record = Files.readAllLines(base.resolve("native-active"));
+            if (record.size() != 2 || !record.getFirst().equals(declared)) return null;
+            Path path = ManagedToolDownloads.safe(base, record.get(1));
+            if (Files.isRegularFile(path) && Files.isExecutable(path)
+                    && path.toRealPath().startsWith(base.toRealPath())) return path;
+        } catch (IOException | RuntimeException ignored) {}
+        return null;
+    }
+
+    private static boolean override(List<String> command) {
+        try { return Yaml.read(Yaml.HOME.resolve("executables.yml")).data().containsKey(command.getFirst()); }
+        catch (Exception ignored) { return false; }
+    }
+
+    private static List<ManagedArtifact> artifacts(String id, List<ManagedArtifact> contributed) {
+        return contributed.isEmpty() ? NativeServerCatalog.artifacts(id) : contributed;
+    }
+
+    private static boolean updateNative(String id, List<String> declared, List<ManagedArtifact> contributed) throws Exception {
+        if (override(declared)) return false;
+        String program = declared.getFirst();
+        Path previous = nativeExecutable(id, program);
+        if (previous == null) {
+            try { Runners.executable(program); return false; }
+            catch (IOException missing) { /* local install */ }
+        }
+        var selected = ManagedToolDownloads.select(artifacts(id, contributed));
+        if (selected.isEmpty()) {
+            if (!contributed.isEmpty()) throw new IOException("No managed server package for " + ManagedToolDownloads.os() + "/" + ManagedToolDownloads.arch());
+            if (ManagedToolchainServers.supports(id)) return ManagedToolchainServers.ensure(id, program);
+            return false;
+        }
+        Path base = directory(id);
+        Path exe = ManagedToolDownloads.install(selected.get(), base);
+        if (exe.equals(previous)) return false;
+        Path pointer = Files.createTempFile(base, "native-active-", ".tmp");
+        Files.writeString(pointer, program + "\n" + base.relativize(exe) + "\n", StandardCharsets.UTF_8);
+        try { Files.move(pointer, base.resolve("native-active"), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING); }
+        catch (AtomicMoveNotSupportedException ex) { Files.move(pointer, base.resolve("native-active"), StandardCopyOption.REPLACE_EXISTING); }
+        return true;
+    }
     public static List<String> command(String id, List<String> declared) {
         if (declared == null || declared.isEmpty()) return declared;
         try {
             var explicit = Yaml.read(Yaml.HOME.resolve("executables.yml"));
             if (explicit.data().containsKey(declared.getFirst())) return declared;
         } catch (Exception ignored) {}
-        Path exe = executable(active(id), declared.getFirst());
+        Path exe = nativeExecutable(id, declared.getFirst());
+        if (exe == null) exe = ManagedToolchainServers.executable(id, declared.getFirst());
+        if (exe == null) exe = executable(active(id), declared.getFirst());
         if (exe == null) return declared;
         var command = new ArrayList<>(declared);
         command.set(0, exe.toString());
@@ -64,15 +112,43 @@ public final class ManagedLanguageServers {
     // Prefer user-defined/global installations. Only install missing managed servers, or update
     // servers whose executable is inside Frame's own tools directory.
     public static synchronized boolean due(String id, List<String> declared, List<String> packages) {
-        if (declared == null || declared.isEmpty() || packages.isEmpty() || !declared.getFirst().matches("[a-zA-Z0-9_.-]+")) return false;
-        try { packages.forEach(ManagedLanguageServers::spec); }
-        catch (IllegalArgumentException ex) { return false; }
-        if (System.currentTimeMillis() - CHECKS.getOrDefault(id, 0L) < DAY) return false;
-        CHECKS.put(id, System.currentTimeMillis());
-        return true;
+        return due(id, declared, packages, List.of());
     }
 
+    public static synchronized boolean due(String id, List<String> declared, List<String> packages,
+                                            List<ManagedArtifact> contributed) {
+        if (declared == null || declared.isEmpty() || !declared.getFirst().matches("[a-zA-Z0-9_.-]+")) return false;
+        if (packages.isEmpty() && artifacts(id, contributed).isEmpty() && !ManagedToolchainServers.supports(id)) return false;
+        try { packages.forEach(ManagedLanguageServers::spec); }
+        catch (IllegalArgumentException ex) { return false; }
+        String key = directory(id) + "|" + declared + "|" + packages + "|" + contributed;
+        long now = System.currentTimeMillis();
+        CHECKS.entrySet().removeIf(entry -> now - entry.getValue() >= DAY);
+        if (now - CHECKS.getOrDefault(key, 0L) < DAY) return false;
+        CHECKS.put(key, now);
+        return true;
+    }
     public static boolean update(String id, List<String> declared, List<String> packages) throws Exception {
+        return update(id, declared, packages, List.of());
+    }
+
+    public static boolean update(String id, List<String> declared, List<String> packages, List<ManagedArtifact> contributed) throws Exception {
+        Object lock = INSTALL_LOCKS.computeIfAbsent(directory(id).toString(), ignored -> new Object());
+        synchronized (lock) {
+            try { return updateInstalled(id, declared, packages, contributed); }
+            catch (Exception failure) {
+                String key = directory(id) + "|" + declared + "|" + packages + "|" + contributed;
+                synchronized (ManagedLanguageServers.class) {
+                    CHECKS.put(key, System.currentTimeMillis() - DAY + TimeUnit.MINUTES.toMillis(1));
+                }
+                throw failure;
+            }
+        }
+    }
+
+    private static boolean updateInstalled(String id, List<String> declared, List<String> packages, List<ManagedArtifact> contributed) throws Exception {
+        if (declared == null || declared.isEmpty()) return false;
+        if (packages.isEmpty()) return updateNative(id, declared, contributed);
         try {
             if (Yaml.read(Yaml.HOME.resolve("executables.yml")).data().containsKey(declared.getFirst())) return false;
         } catch (Exception ignored) {}
@@ -96,6 +172,7 @@ public final class ManagedLanguageServers {
             // Only automatically update within the tested minor release. A new extension may
             // intentionally change the pin, including a new major version.
             try {
+                if (current == null) throw new IOException("Install the pinned version first");
                 String output = npm(root, List.of("view", parts[0] + "@" + "~" + target, "version", "--json"));
                 var json = JsonParser.parseString(output);
                 String latest = json.isJsonArray() && !json.getAsJsonArray().isEmpty()
@@ -103,16 +180,24 @@ public final class ManagedLanguageServers {
                         : json.getAsString();
                 if (latest.matches("[0-9]+\\.[0-9]+\\.[0-9]+")) target = latest;
             } catch (Exception unavailable) {
-                if (current != null) target = current;
+                // Preserve a newer compatible patch when metadata is unavailable, never ignore a new extension pin.
+                if (compatiblePatch(current, target)) target = current;
             }
             desired.add(parts[0] + "@" + target);
             changed |= !Objects.equals(target, current);
         }
-        if (!changed && executable(previous, declared.getFirst()) != null) return false;
+        if (!changed && executable(previous, declared.getFirst()) != null) {
+            try {
+                npm(root, List.of("ls", "--prefix", previous.toString(), "--all", "--omit=dev", "--json"));
+                return false;
+            } catch (Exception incomplete) { /* repair missing transitive packages in a new stage */ }
+        }
         Path stage = Files.createTempDirectory(root, "server-");
         var args = new ArrayList<>(List.of("install", "--prefix", stage.toString(), "--ignore-scripts",
                 "--no-audit", "--no-fund", "--save-exact"));
         args.addAll(desired);
+        boolean activated = false;
+        try {
         npm(root, args);
         if (executable(stage, declared.getFirst()) == null) throw new IOException("Updated server executable missing");
         for (String expected : desired) {
@@ -123,9 +208,21 @@ public final class ManagedLanguageServers {
         Files.writeString(pointer, stage.getFileName().toString(), StandardCharsets.UTF_8);
         try { Files.move(pointer, root.resolve("active"), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING); }
         catch (AtomicMoveNotSupportedException ex) { Files.move(pointer, root.resolve("active"), StandardCopyOption.REPLACE_EXISTING); }
+        activated = true;
         return true;
+        } finally {
+            if (!activated) try (var paths = Files.walk(stage)) {
+                for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
+            } catch (IOException cleanup) { /* keep the original install failure */ }
+        }
     }
 
+    static boolean compatiblePatch(String current, String pin) {
+        if (current == null || !current.matches("[0-9]+\\.[0-9]+\\.[0-9]+")) return false;
+        String[] a = current.split("\\."), b = pin.split("\\.");
+        return b.length == 3 && a[0].equals(b[0]) && a[1].equals(b[1])
+                && new java.math.BigInteger(a[2]).compareTo(new java.math.BigInteger(b[2])) >= 0;
+    }
     private static String version(Path root, String name) {
         if (root == null) return null;
         try {
@@ -136,18 +233,27 @@ public final class ManagedLanguageServers {
 
     private static String npm(Path root, List<String> args) throws Exception {
         Path log = Files.createTempFile(root, "npm-", ".log");
+        Process process = null;
         try {
-            var command = new ArrayList<>(List.of("npm"));
+            var command = new ArrayList<>(ManagedToolDownloads.npmCommand());
             command.addAll(args);
-            Process process = Platform.process(command).directory(root.toFile())
+            process = Platform.process(command).directory(root.toFile())
                     .redirectErrorStream(true).redirectOutput(log.toFile()).start();
             if (!process.waitFor(90, TimeUnit.SECONDS)) {
+                process.descendants().forEach(ProcessHandle::destroyForcibly);
                 process.destroyForcibly();
                 throw new IOException("npm timed out");
             }
+            if (Files.size(log) > 16 * 1024 * 1024) throw new IOException("npm output exceeds safety limit");
             String output = Files.readString(log);
             if (process.exitValue() != 0) throw new IOException(output.substring(0, Math.min(500, output.length())));
             return output.strip();
-        } finally { Files.deleteIfExists(log); }
+        } finally {
+            if (process != null && process.isAlive()) {
+                process.descendants().forEach(ProcessHandle::destroyForcibly);
+                process.destroyForcibly();
+            }
+            Files.deleteIfExists(log);
+        }
     }
 }

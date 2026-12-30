@@ -56,6 +56,22 @@ class ExtensionActivationSmokeTest {
             jar.putNextEntry(new JarEntry("META-INF/services/ch.framedev.extensions.FrameExtension"));
             jar.write("ch.framedev.extensions.python.LanguageExtension".getBytes(StandardCharsets.UTF_8));jar.closeEntry();
         }
+        Path phpClasses=Files.createDirectory(home.resolve("php-classes"));
+        Path phpSource=Path.of("extensions/php/src/main/java/ch/framedev/extensions/php/LanguageExtension.java");
+        assertEquals(0,compiler.run(null,null,null,"--release","25","-cp",System.getProperty("java.class.path"),
+                "-d",phpClasses.toString(),phpSource.toString()));
+        try(var jar=new JarOutputStream(Files.newOutputStream(dir.resolve("php.jar")));var files=Files.walk(phpClasses)){
+            for(Path f:files.filter(Files::isRegularFile).toList()){
+                jar.putNextEntry(new JarEntry(phpClasses.relativize(f).toString().replace('\\','/')));
+                Files.copy(f,jar);jar.closeEntry();
+            }
+            jar.putNextEntry(new JarEntry("META-INF/services/ch.framedev.extensions.FrameExtension"));
+            jar.write("ch.framedev.extensions.php.LanguageExtension".getBytes(StandardCharsets.UTF_8));jar.closeEntry();
+        }
+        var phpCommand=List.of("intelephense","--stdio");
+        boolean phpWasInstalled=LanguagePacks.installed(phpCommand);
+        String phpText="<?php\nfunction frameEagerPhpFunction(): string { return 'ok'; }\nframeEagerPhpF";
+        Path phpFile=Files.writeString(project.resolve("main.php"),phpText);
         var command=List.of("pyright-langserver","--stdio");
         boolean wasInstalled=LanguagePacks.installed(command);
         String text="from helper import Helper\nHelper().extension_activation_";
@@ -64,7 +80,7 @@ class ExtensionActivationSmokeTest {
         Editor editor=edt(()->{
             var frame=new Editor(new String[]{project.toString()});
             frame.setVisible(true);
-            frame.openPath(file);
+
             return frame;
         });
         try {
@@ -72,35 +88,39 @@ class ExtensionActivationSmokeTest {
             var hostField=Editor.class.getDeclaredField("extensions");hostField.setAccessible(true);
             var host=(ExtensionHost)hostField.get(editor);
             assertFalse(edt(()->editor.languageExtensionEnabled("python")));
-            assertNull(edt(()->editor.current().server));
-            assertTrue(edt(()->editor.notifications.history().stream().anyMatch(n->n.title().equals("Python language support") && "Extensions".equals(n.actionLabel()))), "Missing actionable extension prompt");
+            assertNull(edt(()->editor.current()));
             long start=System.nanoTime();
-            edt(()->{host.enableExtension("python.jar");return null;});
+            // PHP is prepared before opening any document. Python is deliberately
+            // opened immediately after enable to exercise the cold-start race.
+            edt(()->{editor.config.settings.data().put("autoUpdateLanguageServers",true);host.enableExtension("php.jar");return null;});
+            long phpDeadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(125);
+            while(System.nanoTime()<phpDeadline && !LanguagePacks.installed(ManagedLanguageServers.command("php",phpCommand)))Thread.sleep(200);
+            assertTrue(LanguagePacks.installed(ManagedLanguageServers.command("php",phpCommand)),"PHP was not prepared on enable");
+            assertNull(edt(()->editor.current()),"PHP provisioning required opening a file");
+            edt(()->{
+                host.enableExtension("python.jar");
+                editor.openPath(file);
+                if(!wasInstalled && ManagedLanguageServers.command("python",command).equals(command)) {
+                    assertNull(editor.current().server,"Editor must wait for missing Pyright executable");
+                    assertTrue(editor.toolSetupStatus.isVisible());
+                }
+                return null;
+            });
             assertTrue(edt(()->editor.languageExtensionEnabled("python")));
             assertEquals(List.of("pyright@1.1.414"),edt(()->editor.languageServerPackages("python")));
-            if(!wasInstalled){
-                long promptDeadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(10);
-                boolean shown=false;
-                while(System.nanoTime()<promptDeadline){
-                    shown=edt(()->editor.notifications.history().stream().anyMatch(n->n.title().equals("Python language server") && "Install".equals(n.actionLabel())));
-                    if(shown)break;
-                    Thread.sleep(100);
-                }
-                assertTrue(shown,"Missing actionable language-server installation prompt");
-            }
-            edt(()->{editor.config.settings.data().put("autoUpdateLanguageServers",true);editor.status();return null;});
             long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(125);
             boolean ready=false;
             while(System.nanoTime()<deadline){
-                ready=LanguagePacks.installed(ManagedLanguageServers.command("python",command))
-                        && edt(()->editor.current().server!=null);
+                ready=LanguagePacks.installed(ManagedLanguageServers.command("python",command))&&LanguagePacks.installed(ManagedLanguageServers.command("php",phpCommand));
                 if(ready)break;
                 Thread.sleep(400);
             }
-            assertTrue(ready,"Missing server was not installed/activated");
+            assertTrue(ready,"Missing Python/PHP servers were not installed/activated");
+            if(!phpWasInstalled)assertNotEquals(phpCommand,ManagedLanguageServers.command("php",phpCommand));
             assertTrue(ServerManager.installed("python",command),"Manager does not detect resolved managed server");
             if(!wasInstalled)assertNotEquals(command,ManagedLanguageServers.command("python",command),
                     "Expected isolated managed install rather than changing global tools");
+            assertNotNull(edt(()->editor.current()),"Python document must remain open through setup");
             boolean found=false;
             Throwable last=null;
             deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(75);
@@ -117,8 +137,29 @@ class ExtensionActivationSmokeTest {
                 if(!found)Thread.sleep(600);
             }
             assertTrue(found,"Completion did not include project method: "+last);
+            assertFalse(edt(()->editor.notifications.history().stream().anyMatch(n->n.title().startsWith("Language server:")&&n.message().contains("Executable missing"))),"Cold setup must not report a premature server crash");
             System.out.printf("REAL PROFILE PYTHON ACTIVATION AND COMPLETION VERIFIED (%.1f s, server previously installed=%s)%n",
                     (System.nanoTime()-start)/1e9,wasInstalled);
+            edt(()->{editor.openPath(phpFile);return null;});
+            boolean phpFound=false;
+            deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(75);
+            while(System.nanoTime()<deadline&&!phpFound){
+                var doc=edt(()->editor.current().server);
+                if(doc!=null)try {
+                    var result=doc.query(phpText,(svc,id)->svc.completion(new CompletionParams(id,
+                            new Position(2,"frameEagerPhpF".length())))).get(20,TimeUnit.SECONDS);
+                    if(result!=null){
+                        var items=result.isLeft()?result.getLeft():result.getRight().getItems();
+                        phpFound=items!=null&&items.stream().anyMatch(item->item.getLabel().contains("frameEagerPhpFunction"));
+                    }
+                }catch(ExecutionException|TimeoutException error){last=error;}
+                if(!phpFound)Thread.sleep(600);
+            }
+            assertTrue(phpFound,"Real PHP completion not available: "+last);
+            System.out.println("EAGER PHP ACTIVATION AND COMPLETION VERIFIED");
+            edt(()->{host.disableExtension("php.jar");return null;});
+            assertNull(edt(()->editor.current().server));
+            edt(()->{editor.openPath(file);return null;});
             edt(()->{host.disableExtension("python.jar");return null;});
             assertNull(edt(()->editor.current().server));
             assertTrue(edt(()->editor.notifications.history().stream().anyMatch(n->n.title().equals("Python language support") && "Extensions".equals(n.actionLabel()))), "Missing actionable extension prompt");

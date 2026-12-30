@@ -52,4 +52,22 @@ class ProjectRunTest {
         assertTrue(symbols.getFirst().children().stream().anyMatch(s->s.name().equals("run")));
         assertTrue(symbols.getFirst().children().stream().anyMatch(s->s.name().equals("value")));
     }
+    @Test void windowsPickerResolvesRealShellPaths(@TempDir Path root) throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(java.io.File.separatorChar == '\\');
+        String program;
+        try (var stream=ch.framedev.config.Yaml.openResource("native/windows-picker.ps1")) {
+            program=new String(stream.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+        }
+        program=program.replace("param([switch]$ValidateOnly)","$ValidateOnly = $true");
+        String encoded=java.util.Base64.getEncoder().encodeToString(program.getBytes(java.nio.charset.StandardCharsets.UTF_16LE));
+        Path output=root.resolve("picker-validation.log");
+        var process=new ProcessBuilder("powershell.exe","-NoProfile","-STA","-EncodedCommand",encoded)
+                .redirectErrorStream(true).redirectOutput(output.toFile()).start();
+        try {
+            assertTrue(process.waitFor(45,java.util.concurrent.TimeUnit.SECONDS),"Native Shell validation timed out");
+            String log=Files.readString(output,java.nio.charset.StandardCharsets.ISO_8859_1);
+            assertEquals(0,process.exitValue(),log);
+            assertTrue(log.contains("real Shell folder/file paths verified"),log);
+        } finally {if(process.isAlive())process.destroyForcibly();}
+    }
 }

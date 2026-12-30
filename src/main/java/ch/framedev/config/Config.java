@@ -84,7 +84,8 @@ public class Config {
         layout.number("explorerWidth", 80, 2000);
         if (!List.of("left", "right").contains(layout.str("explorerSide")))
             throw new IllegalArgumentException("explorerSide must be left or right");
-        layout.data().putIfAbsent("activityBar", read("layout", true).list("activityBar"));
+        if (layout.data().get("activityBar") == null)
+            layout.data().put("activityBar", read("layout", true).list("activityBar"));
         var ids = new ArrayList<>(layout.list("toolbar"));
         ids.addAll(layout.list("activityBar"));
         var menus = layout.group("menus");
@@ -120,9 +121,7 @@ public class Config {
 
     // Upgrade the original defaults in memory, preserving custom menus and key assignments on disk.
     private void includeNewEditorActions() throws IOException {
-        var defaults = read("settings", true);
-        for (String id :
-                List.of(
+        var migratedSettings = List.of(
                         "javaTabSize",
                         "javaSpaces",
                         "spaces",
@@ -138,8 +137,11 @@ public class Config {
                         "zoomWithCtrl",
                         "terminalUseFileDirectory",
                         "shell",
-                        "terminalFontSize"))
-            settings.data().putIfAbsent(id, defaults.data().get(id));
+                        "terminalFontSize");
+        if (migratedSettings.stream().anyMatch(id -> settings.data().get(id) == null)) {
+            var defaults = read("settings", true);
+            for (String id : migratedSettings) settings.data().putIfAbsent(id, defaults.data().get(id));
+        }
         if (Boolean.TRUE.equals(layout.data().get("workbenchCustomized"))) return;
         var menus = layout.group("menus");
         var bundled = read("layout", true);

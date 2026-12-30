@@ -89,7 +89,9 @@ final class NativeFolders {
                 if(windows){
                     Result choice=windowsResult(code,result);
                     if(choice.unavailable())SwingUtilities.invokeLater(fallback);
-                    else if(choice.error()!=null)SwingUtilities.invokeLater(()->editor.status.setText(choice.error()));
+                    else if(choice.error()!=null)SwingUtilities.invokeLater(()->{
+                        if(editor.isDisplayable())editor.notifyUser("Windows picker failed",choice.error(),true,"Use alternate picker",fallback);
+                    });
                     else if(choice.path()!=null)SwingUtilities.invokeLater(()->{
                         Path path=choice.path();
                         if(!editor.isDisplayable())return;

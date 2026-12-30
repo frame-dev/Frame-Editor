@@ -17,7 +17,7 @@ This separation is deliberate: adding a language does not require shipping every
 
 1. The user opens a source file. Frame determines its language ID from the file extension / syntax mode.
 2. The core checks whether the language is built in or an enabled extension has registered it.
-3. If an optional extension is missing, Frame offers to open the Extensions manager. If the extension exists but the tool is missing, it offers the Language Extensions installer.
+3. If an optional extension is missing, Frame offers to open the Extensions manager. If the extension is enabled and trusted, automatic provisioning is queued when configured; missing or failed tools are reported with a retry/configuration action.
 4. Once allowed, the core starts the configured command in the project root, connects using LSP JSON-RPC over standard input/output, sends initialize/didOpen/didChange and the cursor position.
 5. Ctrl+Space requests completion; the server returns candidate labels and edits. Frame applies matching text edits, imports and numbered placeholders against the current document snapshot. Local snippets are available as fallback.
 6. Disabling an extension stops its optional language integration on reload; the locally installed runtime remains available for future activation.
@@ -35,9 +35,16 @@ mvn -f extensions/pom.xml package
 
 Each module creates a separate JAR, for example a language-server adapter or a formatting extension such as `frame-python-formatting-1.0-SNAPSHOT.jar`. For example, Python is `extensions/python/target/frame-python-lsp-1.0-SNAPSHOT.jar`.
 
-In Frame, choose **View > Extensions > Install JAR**, select the JAR, and click **Enable** after reviewing trust. Next choose **Language Extensions**, select the language and click **Install** if its executable is missing. Confirm the runtime installation and click **Save**. Open a source file and press Ctrl+Space at a relevant expression.
+In Frame, choose **View > Extensions > Install JAR**, select the JAR, and click **Enable** after reviewing trust. When automatic updates are enabled, Frame queues the runtime installation immediately. You can also choose **Language Extensions**, select the language and click **Install** to retry a missing executable or configure a custom path. Open a source file and press Ctrl+Space at a relevant expression.
 
-The npm installers require Node.js and npm. Frame installs to its per-user tools directory (not globally) and detects standard Windows Node installation paths even when a desktop launcher's PATH is stale. On machines without Node, install Node.js first. Other servers may require external compilers or runtimes; follow their upstream instructions, then enter the full executable path in Language Extensions.
+With automatic language-server updates enabled, enabling a trusted extension provisions its declared dependencies immediately, even before opening a source file. The Language Extensions manager also provides a manual install/retry path. Frame installs into its per-user `tools` directory, never the global npm installation or operating-system PATH. The bundled Java server is separate.
+
+- npm-backed servers (Python, JS/TS, HTML/CSS, PHP, Shell and other declared npm packages) use a working existing Node/npm or a checksum-pinned Frame-local Node distribution.
+- Native Marksman, LuaLS, rust-analyzer, clangd, Taplo, Kotlin and Zig servers use verified, platform-specific downloads where upstream publishes a compatible artifact.
+- Go and Dart can provision a portable SDK; C# can use an installed compatible SDK or a verified portable .NET SDK. Ruby LSP requires a working Ruby/RubyGems toolchain (including native build prerequisites where needed); its gems install in Frame's tools directory. Swift needs an installed Swift toolchain or Xcode developer tools containing SourceKit-LSP.
+- On platforms where upstream has no compatible binary or a prerequisite is missing, Frame reports the problem and accepts an explicit executable path. It does not silently install system SDKs or pretend an incompatible architecture is supported.
+
+Custom extensions can describe their own native distributions with `registerManagedLanguageServer` or register pinned npm packages. See [the extension API](../docs/EXTENSION-API.md#managed-native-language-servers).
 
 ## Write your own extension
 
@@ -163,3 +170,7 @@ Windows ZIP includes an EXE and Java runtime; macOS ZIP includes an app bundle; 
 
 
 For custom formatters and examples for Rustfmt, StyLua and Ruff, see [Formatter contributions](../docs/EXTENSION-API.md#7-formatter-contributions).
+
+### Automatic extension updates
+
+Frame checks the official repository's stable releases on startup and provides a **Check updates** command in Extensions. An installed official adapter must have its exact published artifact filename and a SHA-256 matching a known earlier stable release. The new JAR must match the latest release asset SHA-256 before it can replace the old one. Existing trusted hashes are advanced only in profiles that trusted those same old bytes; disabled and independently changed profiles are not enabled or trusted automatically. Failed activation rolls back to the prior JAR and trust manifest. Unrecognized, renamed, custom and locally built JARs are left alone. The `autoUpdateExtensions` setting controls automatic checks independently of managed language-server updates; manual checks remain available.

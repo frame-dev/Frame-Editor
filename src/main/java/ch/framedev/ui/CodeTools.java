@@ -704,14 +704,22 @@ final class CodeTools {
     }
 
     void fix(DocumentTab d, List<Diagnostic> diagnostics, Range range) {
+        Path root = ch.framedev.config.PythonInterpreters.workspace(e.projectDirectory(), d.path);
+        var packages = new LinkedHashMap<String,ch.framedev.config.PythonPackageFixes.Fix>();
         request(
                 d,
-                (s, id) ->
-                        s.codeAction(
-                                new CodeActionParams(
-                                        id, range, new CodeActionContext(diagnostics))),
+                (s, id) -> {
+                    var response=s.codeAction(new CodeActionParams(id, range, new CodeActionContext(diagnostics)));
+                    return "python".equalsIgnoreCase(d.language)
+                        ? response.handle((result,failure)->result==null?List.of():result)
+                        : response;
+                },
                 values -> {
                     var actions = new LinkedHashMap<String, WorkspaceEdit>();
+                    if ("python".equalsIgnoreCase(d.language)) {
+                        try { for (var fix : ch.framedev.config.PythonPackageFixes.fixes(root, diagnostics)) packages.put(fix.title(), fix); }
+                        catch (IOException failure) { e.notifyUser("Python requirements", failure.getMessage(), true); }
+                    }
                     for (var entry : values) {
                         var action = entry.getRight();
                         var command = entry.isLeft() ? entry.getLeft() : action.getCommand();
@@ -728,6 +736,7 @@ final class CodeTools {
                                             WorkspaceEdit.class));
                         }
                     }
+                    for (String title : packages.keySet()) actions.putIfAbsent(title,null);
                     if (actions.isEmpty()) {
                         e.status.setText("No applicable text fixes");
                         return;
@@ -746,11 +755,48 @@ final class CodeTools {
                                     actions.keySet().iterator().next());
                     if (pick != null && server != null && d.server == server && epoch >= 0
                             && epoch == server.connectionGeneration() && revision == d.revision)
-                        workspace(d, actions.get(pick));
+                        { if (actions.get(pick)==null && packages.containsKey(pick)) installPythonPackage(d,root,packages.get(pick)); else workspace(d, actions.get(pick)); }
                     else if (pick != null) e.status.setText("Document or language server changed; retry Quick Fix");
                 });
     }
 
+    private boolean installingPython;
+    private void installPythonPackage(DocumentTab d, Path root, ch.framedev.config.PythonPackageFixes.Fix fix) {
+        if (installingPython) { e.status.setText("Python installation already running"); return; }
+        if ("".equals(fix.packagePin())) {
+            String input=JOptionPane.showInputDialog(e,"Enter the exact trusted Python distribution name (or name==version). Import and distribution names can differ.");
+            if(input==null)return;
+            try { installPythonPackage(d,root,ch.framedev.config.PythonPackageFixes.distribution(fix,input)); }
+            catch(IOException failure) { e.notifyUser("Python package",failure.getMessage(),true); }
+            return;
+        }
+        installingPython=true;
+        e.status.setText("Checking Python interpreter...");
+        Thread.startVirtualThread(() -> {
+            var selected = ch.framedev.config.PythonInterpreters.resolve(root,d.path);
+            SwingUtilities.invokeLater(() -> {
+                if (!e.isDisplayable()) { installingPython=false; return; }
+                if (!selected.usable()) { installingPython=false; e.notifyUser("Python interpreter",selected.problem(),true,"Select interpreter",()->ServerManager.show(e,"python")); return; }
+                if (JOptionPane.showConfirmDialog(e,"Run pip install " + String.join(" ",fix.arguments())+"?\nInterpreter: "+selected.executable()+"\nProject: "+root+"\nA newly installed distribution may be recorded in requirements.txt. Only proceed if you trust these packages and requirements.","Install Python dependencies",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION) { installingPython=false; return; }
+                e.projectStatus("Installing Python dependencies...",false);
+                Thread.startVirtualThread(() -> {
+                    Exception error=null;
+                    try {
+                        var current=ch.framedev.config.PythonInterpreters.resolve(root,d.path);
+                        if (!current.usable() || !selected.executable().equals(current.executable())) throw new IOException("Interpreter changed. Retry Quick Fix.");
+                        ch.framedev.config.PythonPackageFixes.install(current,fix);
+                    } catch(Exception failure) { error=failure; }
+                    var result=error;
+                    SwingUtilities.invokeLater(()->{
+                        installingPython=false;
+                        if(!e.isDisplayable())return;
+                        if(result==null) { e.refreshLanguageSupport(); e.projectStatus("Python dependencies installed; reindexing...",true); e.notifyUser("Python dependencies","Installation complete.",false); }
+                        else { e.projectStatus("Python dependency installation failed",true); e.notifyUser("Python dependency installation failed",result.getMessage(),true); }
+                    });
+                });
+            });
+        });
+    }
     static String uniqueActionTitle(Map<String, WorkspaceEdit> actions, String title) {
         String result = title;
         for (int index = 2; actions.containsKey(result); index++) result = title + " (" + index + ")";

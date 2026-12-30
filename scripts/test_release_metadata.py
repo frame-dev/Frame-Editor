@@ -1,6 +1,7 @@
 """Regression tests for the private release gate."""
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 from pathlib import Path
 
@@ -24,6 +25,17 @@ class ReleaseGateTest(unittest.TestCase):
         native, _, required = release.validate_assets(self.assets())
         self.assertEqual(4, len(native))
         self.assertEqual(len(release.extension_names()) + 5, len(required))
+
+    def test_notes_use_public_tag_instead_of_draft_asset_links(self):
+        assets = self.assets()
+        for asset in assets:
+            asset["url"] = "https://github.com/frame-dev/Frame-Editor/releases/download/untagged-draft/" + asset["name"]
+        with patch.object(release.subprocess, "run") as git:
+            git.return_value.stdout = ""
+            body, sums = release.notes(assets, "1.0.0", "16", "a" * 40, "frame-dev/Frame-Editor", "https://github.com/frame-dev/Frame-Editor/actions/runs/1")
+        self.assertNotIn("untagged-draft", body)
+        self.assertIn("/releases/download/v1.0.0-build.16/FrameEditor-Windows-x64.zip", body)
+        self.assertIn("/releases/download/v1.0.0-build.16/FrameEditor-Language-Extensions.zip", body)
 
     def test_missing_extension(self):
         missing = next(iter(release.extension_names()))

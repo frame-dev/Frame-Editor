@@ -139,6 +139,18 @@ final class ExtensionProfiles {
         commit(active, next);
     }
 
+    Set<String> replaceVerifiedDigest(String jar,String oldHash,String newHash,Set<String> only) throws IOException{
+        if(!safeJar(jar)||!validHash(oldHash)||!validHash(newHash))throw new IllegalArgumentException("Invalid extension digest");
+        var next=copy();var changed=new LinkedHashSet<String>();
+        next.forEach((profile,enabled)->{
+            if((only==null||only.contains(profile))&&oldHash.equals(enabled.get(jar))){
+                enabled.put(jar,newHash);changed.add(profile);
+            }
+        });
+        if(!changed.isEmpty())commit(active,next);
+        return Set.copyOf(changed);
+    }
+
     private void commit(String newActive, Map<String, Map<String, String>> next) throws IOException {
         var root = new JsonObject();
         root.addProperty("schema", 1);

@@ -7,6 +7,7 @@ import tarfile
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
+from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parent.parent
 NS = {"m": "http://maven.apache.org/POM/4.0.0"}
@@ -103,6 +104,9 @@ def current_changelog(text):
 
 def notes(assets, version, build, sha, repo, run_url):
     native, by_name, required = validate_assets(assets)
+    # Draft assets may carry a temporary untagged URL that stops working on publication.
+    def download_url(name):
+        return f"https://github.com/{repo}/releases/download/v{version}-build.{build}/{quote(name)}"
     lines = [
         f"# Frame Editor {version} · Build {build}",
         "",
@@ -122,10 +126,10 @@ def notes(assets, version, build, sha, repo, run_url):
         native, ("Extract and launch FrameEditor.exe", "Extract and open Frame Editor.app",
                  "Extract and run FrameEditor/bin/FrameEditor", "Extract and run FrameEditor/bin/FrameEditor")
     ):
-        lines.append(f"| {label} | [{name}]({by_name[name]['url']}) | {instruction} |")
+        lines.append(f"| {label} | [{name}]({download_url(name)}) | {instruction} |")
     ext = "FrameEditor-Language-Extensions.zip"
     lines += [
-        f"| Extensions | [{ext}]({by_name[ext]['url']}) | Install optional JARs in Extension Manager |",
+        f"| Extensions | [{ext}]({download_url(ext)}) | Install optional JARs in Extension Manager |",
         "",
         f"All {len(extension_names())} extensions are also available as individual JARs.",
         "The bundled desktop Java runtime includes the compiler and debugger. Additional language servers may need their own runtime.",

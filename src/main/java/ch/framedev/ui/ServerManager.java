@@ -1,6 +1,8 @@
 package ch.framedev.ui;
 
 import ch.framedev.config.Platform;
+import ch.framedev.config.PythonInterpreters;
+import ch.framedev.config.ManagedPython;
 import ch.framedev.config.ManagedLanguageServers;
 import ch.framedev.config.LanguagePacks;
 import ch.framedev.config.Runners;
@@ -77,6 +79,15 @@ final class ServerManager {
         var center = new JPanel(new BorderLayout(6, 6));
         center.add(language, BorderLayout.NORTH);
         center.add(form);
+        var pythonPanel = pythonInterpreterPanel(editor, dialog);
+        center.add(pythonPanel, BorderLayout.SOUTH);
+        pythonPanel.setVisible("python".equals(list.getSelectedValue()));
+        list.addListSelectionListener(event -> {
+            if (!event.getValueIsAdjusting()) {
+                pythonPanel.setVisible("python".equals(list.getSelectedValue()));
+                dialog.pack();
+            }
+        });
         panel.add(center);
         var help =
                 new JLabel("Clear the command to remove this language. Changes apply after Save.");
@@ -120,102 +131,61 @@ final class ServerManager {
         buttons.add(install);
         var pack = new JButton("Install enabled servers");
         buttons.add(pack);
-        pack.addActionListener(event -> {
-            var requestedPackages = new java.util.LinkedHashSet<String>();
-            for (var id : catalog.keySet()) if (editor.languageExtensionEnabled(id))
-                requestedPackages.addAll(editor.languageServerPackages(id));
-            if (requestedPackages.isEmpty()) { help.setText("No enabled npm language servers."); return; }
-            if (JOptionPane.showConfirmDialog(dialog,
-                "Install servers for enabled extensions and core languages: "+String.join(", ",requestedPackages)+"?",
-                "Language server pack", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) return;
-            pack.setEnabled(false);
-            install.setEnabled(false);
-            help.setText("Installing language server pack...");
-            Thread.startVirtualThread(() -> {
-                try {
-                    Path root = Yaml.HOME.resolveSibling("tools");
-                    Files.createDirectories(root);
-                    var command = new ArrayList<>(List.of("npm", "install", "--prefix", root.toString(), "--ignore-scripts",
-                        "--no-audit", "--no-fund", "--save-exact"));
-                    command.addAll(requestedPackages);
-                    run(root,command);
-                    SwingUtilities.invokeLater(() -> {
-                        pack.setEnabled(true); install.setEnabled(true);
-                        refreshDetected.run();
-                        if(editor.isDisplayable()) editor.refreshLanguageSupport();
-                        help.setText("Installed. Enabled servers refreshed.");
-                    });
-                } catch (Exception ex) {
-                    SwingUtilities.invokeLater(() -> {
-                        pack.setEnabled(true); install.setEnabled(true);
-                        help.setText("Installation failed: " + ex.getMessage());
-                    });
+        java.util.function.Function<String,InstallRequest> request=id->new InstallRequest(id,
+                List.copyOf(catalog.getOrDefault(id,List.of())),editor.languageServerPackages(id),editor.languageServerArtifacts(id));
+        java.util.function.Consumer<List<InstallRequest>> installRequests=requests->{
+            if(requests.isEmpty()){help.setText("No trusted enabled servers.");return;}
+            if(JOptionPane.showConfirmDialog(dialog,
+                    "Provision Frame-local language servers?\n"+String.join(", ",requests.stream().map(InstallRequest::id).toList())
+                    +"\nExisting explicit or system executables are preserved.",
+                    "Install language servers",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;
+            pack.setEnabled(false);install.setEnabled(false);
+            help.setText("Provisioning "+requests.size()+" language server(s)...");
+            Thread.startVirtualThread(()->{
+                var results=new ArrayList<String>();
+                int failures=0;
+                for(var item:requests){
+                    try {
+                        var allowed=new java.util.concurrent.atomic.AtomicBoolean();
+                        SwingUtilities.invokeAndWait(()->allowed.set(editor.isDisplayable()&&editor.languageExtensionEnabled(item.id())
+                                &&editor.languageServerPackages(item.id()).equals(item.packages())
+                                &&editor.languageServerArtifacts(item.id()).equals(item.artifacts())));
+                        if(!allowed.get()){results.add(item.id()+": skipped (extension disabled or changed)");continue;}
+                        if(item.command().isEmpty())throw new IOException("No configured command");
+                        String status=provision(item);
+                        results.add(item.id()+": "+status);
+                    } catch(Exception error) {
+                        failures++;
+                        results.add(item.id()+": "+java.util.Objects.toString(error.getMessage(),error.toString()));
+                    }
                 }
-            });
-        });
-        install.addActionListener(
-                event -> {
-                    String selectedLanguage = language.getText().strip().toLowerCase(java.util.Locale.ROOT);
-                    if(!editor.languageExtensionEnabled(selectedLanguage)){
-                        dialog.dispose();
-                        editor.openExtensions();
-                        return;
+                int failed=failures;
+                SwingUtilities.invokeLater(()->{
+                    pack.setEnabled(true);install.setEnabled(true);
+                    refreshDetected.run();
+                    if(editor.isDisplayable()){
+                        editor.refreshLanguageSupport();
+                        editor.notifyUser("Language server provisioning",String.join("\n",results),failed>0);
                     }
-                    String executable = args.getText().lines().findFirst().orElse("").strip();
-                    var packages = executable.equals("jdtls") ? List.of("Eclipse JDT LS 1.64")
-                            : editor.languageServerPackages(selectedLanguage);
-                    if (packages.isEmpty()) {
-                        help.setText(
-                                "Use your system package manager, then enter the executable path.");
-                        return;
-                    }
-                    var root = Yaml.HOME.resolveSibling("tools");
-                    if (JOptionPane.showConfirmDialog(
-                                    dialog,
-                                    "Install " + String.join(", ", packages) + " in " + root + "?",
-                                    "Install server",
-                                    JOptionPane.OK_CANCEL_OPTION)
-                            != 0) return;
-                    install.setEnabled(false);
-                    help.setText("Installing…");
-                    Thread.startVirtualThread(
-                            () -> {
-                                try {
-                                    Files.createDirectories(root);
-                                    if (executable.equals("jdtls")) { if(ch.framedev.editor.BundledJdt.available()) ch.framedev.editor.BundledJdt.ensure(); else installJava(root); }
-                                    else {
-                                        var cmd =
-                                                new ArrayList<>(
-                                                        List.of(
-                                                                "npm",
-                                                                "install",
-                                                                "--prefix",
-                                                                root.toString(),
-                                                                "--ignore-scripts",
-                                                                "--no-audit",
-                                                                "--no-fund",
-                                                                "--save-exact"));
-                                        cmd.addAll(packages);
-                                        run(root, cmd);
-                                    }
-                                    SwingUtilities.invokeLater(
-                                            () -> {
-                                                install.setEnabled(true);
-                                                refreshDetected.run();
-                                                if(editor.isDisplayable()) editor.refreshLanguageSupport();
-                                                help.setText("Installed. Enabled servers refreshed.");
-                                            });
-                                } catch (Exception ex) {
-                                    SwingUtilities.invokeLater(
-                                            () -> {
-                                                install.setEnabled(true);
-                                                help.setText("Installation failed");
-                                                JOptionPane.showMessageDialog(
-                                                        dialog, ex.getMessage());
-                                            });
-                                }
-                            });
+                    help.setText(failed==0?"Provisioning finished. Enabled servers refreshed.":failed+" server(s) need attention; see Notifications.");
+                    help.setToolTipText(String.join(" | ",results));
                 });
+            });
+        };
+        pack.addActionListener(event->installRequests.accept(catalog.keySet().stream()
+                .filter(editor::languageExtensionEnabled).map(request).toList()));
+        install.addActionListener(event->{
+            String id=language.getText().strip().toLowerCase(java.util.Locale.ROOT);
+            if(!editor.languageExtensionEnabled(id)){
+                dialog.dispose();editor.openExtensions();return;
+            }
+            var item=request.apply(id);
+            var edited=args.getText().lines().map(String::strip).filter(v->!v.isBlank()).toList();
+            if(!edited.equals(item.command())){
+                help.setText("Save the edited command before provisioning this server.");return;
+            }
+            installRequests.accept(List.of(item));
+        });
         list.addListSelectionListener(event -> { if (!event.getValueIsAdjusting()) updateHelp.run(); });
         buttons.add(close);
         buttons.add(save);
@@ -255,6 +225,160 @@ final class ServerManager {
         dialog.setLocationRelativeTo(editor);
         refreshDetected.run();
         dialog.setVisible(true);
+    }
+
+    private static JPanel pythonInterpreterPanel(Editor editor, JDialog dialog) {
+        var panel = new JPanel(new BorderLayout(5,5));
+        panel.setBorder(BorderFactory.createTitledBorder("Python interpreter for this project"));
+        var current = editor.current();
+        var project = PythonInterpreters.workspace(editor.projectDirectory(), current == null ? null : current.path);
+        var detail = new JTextArea(3, 38);
+        detail.setEditable(false);
+        detail.setLineWrap(true); detail.setWrapStyleWord(true);
+        detail.setName("pythonInterpreterStatus");
+        panel.add(new JScrollPane(detail));
+        var controls = new JPanel(new FlowLayout(FlowLayout.LEFT));
+        var choose = new JButton("Select interpreter…");
+        var auto = new JButton("Detect automatically");
+        var installPython = new JButton("Install Python");
+        var createEnvironment = new JButton("Create Virtual Environment");
+        controls.add(choose); controls.add(auto); controls.add(installPython); controls.add(createEnvironment);
+        panel.add(controls, BorderLayout.SOUTH);
+        java.util.function.Consumer<Boolean> enable = value -> {
+            choose.setEnabled(value); auto.setEnabled(value); installPython.setEnabled(value); createEnvironment.setEnabled(value);
+        };
+        var generation = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.function.Consumer<Path> change = path -> {
+            int id = generation.incrementAndGet();
+            enable.accept(false);
+            detail.setText("Validating Python interpreter for " + project + "…");
+            Thread.startVirtualThread(() -> {
+                try {
+                    if (project == null) throw new IOException("Open a Python project first.");
+                    if (path != null) {
+                        var probe = PythonInterpreters.validate(project,path,"Selected");
+                        if (!probe.usable()) throw new IOException(probe.problem());
+                    }
+                    PythonInterpreters.select(project,path);
+                    var selected = PythonInterpreters.resolve(project,null);
+                    SwingUtilities.invokeLater(() -> {
+                        if (generation.get()!=id || !dialog.isDisplayable()) return;
+                        detail.setText(selected.usable() ? selected.source() + ": " + selected.executable() : selected.problem());
+                        enable.accept(true);
+                        editor.reload();
+                        if (!selected.usable()) editor.notifyUser("Python interpreter",selected.problem(),true);
+                    });
+                } catch (Exception error) {
+                    SwingUtilities.invokeLater(() -> {
+                        if (generation.get()!=id || !dialog.isDisplayable()) return;
+                        detail.setText(error.getMessage());
+                        enable.accept(true);
+                    });
+                }
+            });
+        };
+        choose.addActionListener(e -> {
+            var chooser = new JFileChooser();
+            chooser.setFileSelectionMode(JFileChooser.FILES_ONLY);
+            if (project != null) chooser.setCurrentDirectory(project.toFile());
+            if (chooser.showOpenDialog(dialog) == JFileChooser.APPROVE_OPTION)
+                change.accept(chooser.getSelectedFile().toPath());
+        });
+        auto.addActionListener(e -> change.accept(null));
+        installPython.addActionListener(e -> {
+            if (project == null) { detail.setText("Open a project folder first."); return; }
+            if (JOptionPane.showConfirmDialog(dialog, "Install pinned CPython " + ManagedPython.VERSION
+                    + " from Astral python-build-standalone in Frame Tools and select it for this project?\n"
+                    + "No global PATH, existing Python environments or packages will be changed.",
+                    "Install Python", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) return;
+            int id=generation.incrementAndGet(); enable.accept(false);
+            detail.setText("Downloading and verifying managed Python " + ManagedPython.VERSION + "…");
+            Thread.startVirtualThread(() -> {
+                try {
+                    Path interpreter=ManagedPython.install();
+                    SwingUtilities.invokeLater(() -> {
+                        if(generation.get()!=id || !dialog.isDisplayable())return;
+                        detail.setText("Python installed. Selecting interpreter…");
+                        change.accept(interpreter);
+                    });
+                } catch(Exception failure) {
+                    SwingUtilities.invokeLater(() -> {
+                        if(generation.get()!=id || !dialog.isDisplayable())return;
+                        detail.setText("Python installation failed: " + failure.getMessage()); enable.accept(true);
+                    });
+                }
+            });
+        });
+        createEnvironment.addActionListener(e -> {
+            if(project==null){detail.setText("Open a project folder first.");return;}
+            String suggested=".venv";
+            if(Files.exists(project.resolve(suggested),java.nio.file.LinkOption.NOFOLLOW_LINKS))suggested=".venv-frame";
+            String name=JOptionPane.showInputDialog(dialog,"New environment folder in "+project+"\nExisting environments and packages are never replaced.",suggested);
+            if(name==null)return;
+            int id=generation.incrementAndGet();enable.accept(false);
+            detail.setText("Validating base interpreter and creating a new virtual environment…");
+            Thread.startVirtualThread(()->{
+                try {
+                    var selected=PythonInterpreters.resolve(project,null);
+                    Path base=selected.usable()?selected.executable():ManagedPython.available();
+                    if(base==null)throw new IOException("Select or install a working Python interpreter first. "+selected.problem());
+                    Path created=ManagedPython.createEnvironment(project,name.strip(),base);
+                    var requirements=ch.framedev.config.PythonPackageFixes.requirements(project);
+                    if(requirements!=null) {
+                        var approved=new java.util.concurrent.FutureTask<Boolean>(()->dialog.isDisplayable() &&
+                            JOptionPane.showConfirmDialog(dialog,"Install the project requirements.txt in the newly created environment?\n"+created+"\nOnly proceed if you trust this project's requirements.","Install Python requirements",JOptionPane.OK_CANCEL_OPTION)==JOptionPane.OK_OPTION);
+                        SwingUtilities.invokeLater(approved);
+                        if(approved.get()) {
+                            SwingUtilities.invokeLater(()->detail.setText("Installing project requirements into "+created));
+                            try { ch.framedev.config.PythonPackageFixes.install(PythonInterpreters.validate(project,created,"New environment"),requirements); }
+                            catch(Exception failure) { SwingUtilities.invokeLater(()->editor.notifyUser("Environment created; package installation failed",failure.getMessage(),true)); }
+                        }
+                    }
+                    SwingUtilities.invokeLater(()->{
+                        if(generation.get()!=id || !dialog.isDisplayable())return;
+                        detail.setText("Virtual environment created. Selecting project interpreter…");
+                        change.accept(created);
+                    });
+                }catch(Exception failure){
+                    SwingUtilities.invokeLater(()->{
+                        if(generation.get()!=id || !dialog.isDisplayable())return;
+                        detail.setText("Could not create environment: "+failure.getMessage());enable.accept(true);
+                    });
+                }
+            });
+        });
+        detail.setText("Checking Python interpreter…");
+        Thread.startVirtualThread(() -> {
+            var selection = PythonInterpreters.resolve(project,null);
+            SwingUtilities.invokeLater(() -> {
+                if (!dialog.isDisplayable() || generation.get()!=0) return;
+                detail.setText(selection.usable() ? selection.source() + ": " + selection.executable() : selection.problem());
+            });
+        });
+        return panel;
+    }
+    private record InstallRequest(String id,List<String> command,List<String> packages,
+                                  List<ch.framedev.extensions.ExtensionContext.ManagedArtifact> artifacts) {}
+
+    private static String provision(InstallRequest request) throws Exception {
+        var declared=request.command();
+        if(Yaml.read(Yaml.HOME.resolve("executables.yml")).data().containsKey(declared.getFirst())) {
+            Runners.executable(declared.getFirst());
+            return "using configured executable";
+        }
+        if(declared.getFirst().equals("jdtls")) {
+            // The bundled Java server remains the canonical Java installation.
+            if(ch.framedev.editor.BundledJdt.available())ch.framedev.editor.BundledJdt.ensure();
+            else if(!installed(request.id(),declared)){
+                Path root=Yaml.HOME.resolveSibling("tools");Files.createDirectories(root);installJava(root);
+            }
+        } else {
+            // Explicit user retry intentionally bypasses due()'s automatic update throttle.
+            ManagedLanguageServers.update(request.id(),declared,request.packages(),request.artifacts());
+        }
+        if(!installed(request.id(),declared))
+            throw new IOException("No compatible managed server could be installed. Configure an existing executable for your platform.");
+        return "ready";
     }
 
     static boolean installed(String language, List<String> declared) {

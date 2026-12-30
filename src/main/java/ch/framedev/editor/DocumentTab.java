@@ -32,11 +32,15 @@ public class DocumentTab {
     private String newline = "\n";
     private boolean bom;
     private byte[] savedDigest;
+    private Language activeCustom;
 
     private static byte[] digest(String text) {
+        return digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    private static byte[] digest(byte[] bytes) {
         try {
-            return java.security.MessageDigest.getInstance("SHA-256")
-                    .digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return java.security.MessageDigest.getInstance("SHA-256").digest(bytes);
         } catch (java.security.NoSuchAlgorithmException impossible) {
             throw new AssertionError(impossible);
         }
@@ -47,6 +51,10 @@ public class DocumentTab {
     }
 
     public DocumentTab(Path file, MouseWheelListener zoom) throws IOException {
+        this(file, zoom, Map.of());
+    }
+
+    public DocumentTab(Path file, MouseWheelListener zoom, Map<String, Language> custom) throws IOException {
         pane =
                 new RTextScrollPane(area) {
                     @Override
@@ -59,12 +67,23 @@ public class DocumentTab {
         if (file != null) {
             file = path;
             if (!Files.isRegularFile(file)) throw new IOException("Not a regular file: " + file);
-            String text = Files.readString(file);
+            // Hash the original bytes instead of re-encoding a potentially huge
+            // document. The fast String constructor keeps ASCII files compact.
+            byte[] bytes = Files.readAllBytes(file);
+            String text = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+            if (text.indexOf('\uFFFD') >= 0) {
+                // Match Files.readString's strict malformed-input handling; a
+                // genuine UTF-8 replacement character is valid.
+                java.nio.charset.StandardCharsets.UTF_8.newDecoder()
+                        .decode(java.nio.ByteBuffer.wrap(bytes));
+            }
             if (text.indexOf(0) >= 0) throw new IOException("Binary file cannot be opened as text: " + file);
             stamp = Files.getLastModifiedTime(file).toMillis();
-            savedDigest = digest(text);
+            savedDigest = digest(bytes);
             bom = text.startsWith("\uFEFF");
             newline = text.contains("\r\n") ? "\r\n" : text.contains("\r") ? "\r" : "\n";
+            // Resolve syntax before bulk insertion, not after the document is populated.
+            syntax(custom);
             area.setText(text.substring(bom ? 1 : 0).replace("\r\n", "\n").replace('\r', '\n'));
             area.setCaretPosition(0);
             area.discardAllEdits();
@@ -115,12 +134,19 @@ public class DocumentTab {
         if (lang == null && style == null) lang = custom.get("*");
         keywords = lang == null ? Set.of() : lang.keywords();
         if (lang != null) {
-            area.setSyntaxEditingStyle(SYNTAX_STYLE_NONE);
-            ((RSyntaxDocument) area.getDocument()).setSyntaxStyle(lang.maker());
+            if (activeCustom != lang || !SYNTAX_STYLE_NONE.equals(area.getSyntaxEditingStyle())) {
+                area.setSyntaxEditingStyle(SYNTAX_STYLE_NONE);
+                ((RSyntaxDocument) area.getDocument()).setSyntaxStyle(lang.maker());
+                activeCustom = lang;
+            }
             language = lang.name();
         } else {
-            area.setSyntaxEditingStyle(style == null ? SYNTAX_STYLE_NONE : style);
-            language = switch (style == null ? SYNTAX_STYLE_NONE : style) {
+            String target = style == null ? SYNTAX_STYLE_NONE : style;
+            if (activeCustom != null && target.equals(area.getSyntaxEditingStyle()))
+                ((RSyntaxDocument) area.getDocument()).setSyntaxStyle(target);
+            else area.setSyntaxEditingStyle(target);
+            activeCustom = null;
+            language = switch (target) {
                 case "text/gradle" -> "GROOVY";
                 case "text/gradle-kts" -> "KOTLIN";
                 case SYNTAX_STYLE_NONE -> "Plain text";

@@ -13,7 +13,7 @@ import javax.swing.Timer;
 
 final class Navigation {
     private final Editor e;
-    private final OutlineView structure;
+    private OutlineView structure;
     private boolean structureVisible;
     private int structureHeight=230;
     private JSplitPane split;
@@ -30,6 +30,10 @@ final class Navigation {
     Navigation(Editor e) {
         this.e = e;
         timer.setRepeats(false);
+    }
+    // Outline is closed at startup; build its Swing tree only when first opened.
+    private OutlineView structure(){
+        if(structure!=null)return structure;
         structure=new OutlineView(this::toggleStructure,(doc,symbol)->{
             if(!e.documents.containsKey(doc.pane))return;
             mark(); e.select(doc);
@@ -41,17 +45,20 @@ final class Navigation {
                 doc.area.requestFocusInWindow();
             }catch(javax.swing.text.BadLocationException ignored){}
         },this::structureDockMenu);
+        if(e.config!=null)structure.applyTheme(e.config.theme);
+        return structure;
     }
     boolean structureVisible(){return structureVisible;}
-    JPanel structurePanel(){return structure;}
-    void applyTheme(ch.framedev.theme.Theme theme){structure.applyTheme(theme);}
+    JPanel structurePanel(){return structure();}
+    boolean structureInitialized(){return structure!=null;}
+    void applyTheme(ch.framedev.theme.Theme theme){if(structure!=null)structure.applyTheme(theme);}
     private void rememberSize(){
         if(split!=null&&split.getHeight()>100)structureHeight=Math.max(70,split.getHeight()-split.getDividerLocation());
     }
     JComponent sidebar(JComponent explorerPanel){
         rememberSize();
         if(!structureVisible||e.terminals.docks.hasPreference("Structure")){split=null;return explorerPanel;}
-        split=new JSplitPane(JSplitPane.VERTICAL_SPLIT,explorerPanel,structure);
+        split=new JSplitPane(JSplitPane.VERTICAL_SPLIT,explorerPanel,structure());
         split.setResizeWeight(1);
         split.setContinuousLayout(true);
         split.setDividerSize(5);
@@ -161,7 +168,7 @@ final class Navigation {
     }
 
     void edited() {
-        if (structure.isShowing()) timer.restart();
+        if (structure!=null && structure.isShowing()) timer.restart();
     }
 
     private void jump(Deque<Place> from, Deque<Place> to) {
@@ -216,7 +223,7 @@ final class Navigation {
         }
     }
 
-    void populate() { structure.populate(e.current()); }
+    void populate() { structure().populate(e.current()); }
 
     JComponent rail() {
         var box = Box.createVerticalBox();

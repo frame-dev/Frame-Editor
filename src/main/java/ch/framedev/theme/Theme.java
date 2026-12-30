@@ -166,6 +166,8 @@ public record Theme(Yaml yaml) {
                 "defaultFont",
                 new javax.swing.plaf.FontUIResource(Font.SANS_SERIF, Font.PLAIN, 13));
         FlatLaf.updateUI();
+        scrollbarGeneration++;
+        for (Window window : Window.getWindows()) if (window.isDisplayable()) refreshScrollbars(window);
     }
 
     /** Apply the current palette to detached or reattached workbench tool components. */
@@ -184,14 +186,30 @@ public record Theme(Yaml yaml) {
         if(component instanceof javax.swing.text.JTextComponent text && !(component instanceof RSyntaxTextArea)){
             text.setCaretColor(color("caret"));text.setSelectionColor(selected);text.setSelectedTextColor(foreground);
         }
-        if (component instanceof JScrollBar bar) {
-            bar.putClientProperty("JScrollBar.showButtons", false);
-            if (!(bar.getUI() instanceof com.formdev.flatlaf.ui.FlatScrollBarUI)) bar.updateUI();
-        }
+        if (component instanceof JScrollBar bar) styleScrollbar(bar);
         if(component instanceof Container container)for(Component child:container.getComponents())paintToolPanel(child);
         component.repaint();
     }
 
+    private static long scrollbarGeneration;
+
+    /** Refresh delegates on each palette change, including detached tool panes. Never replace the model. */
+    public void refreshScrollbars(Component component) {
+        if (component instanceof JScrollBar bar) styleScrollbar(bar);
+        else if (component instanceof Container container)
+            for (Component child : container.getComponents()) refreshScrollbars(child);
+    }
+
+    private static void styleScrollbar(JScrollBar bar) {
+        bar.putClientProperty("JScrollBar.showButtons", false);
+        if (!(bar.getUI() instanceof com.formdev.flatlaf.ui.FlatScrollBarUI)
+                || !java.util.Objects.equals(bar.getClientProperty("frame.scrollbarGeneration"), scrollbarGeneration)) {
+            bar.updateUI();
+            bar.putClientProperty("frame.scrollbarGeneration", scrollbarGeneration);
+            bar.revalidate();
+            bar.repaint();
+        }
+    }
     private static Color blend(Color from, Color to, double weight) {
         return new Color((int)Math.round(from.getRed()*(1-weight)+to.getRed()*weight),
                 (int)Math.round(from.getGreen()*(1-weight)+to.getGreen()*weight),
@@ -207,6 +225,7 @@ public record Theme(Yaml yaml) {
     }
 
     public void paint(DocumentTab tab, int size) {
+        refreshScrollbars(tab.pane);
         tab.pane.setBorder(BorderFactory.createEmptyBorder());
         var a = tab.area;
         var font = yaml.group("font");

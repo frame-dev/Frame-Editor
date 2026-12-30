@@ -51,6 +51,7 @@ class LspRecoveryGuiTest {
         try {
             var tab=onEdt(editor::current);
             assertNotNull(tab.server);
+            assertTrue(onEdt(()->editor.lspStatus.getToolTipText()!=null && editor.lspStatus.getToolTipText().contains(tab.server.serverName())));
             await(()->tab.area.isFocusOwner(),"editor did not gain focus");
             onEdt(()-> {tab.area.setCaretPosition(tab.area.getDocument().getLength());editor.actions.get("complete").actionPerformed(null);return null;});
             await(()->tab.completion.getCompletionProvider().getCompletions(tab.area).stream()

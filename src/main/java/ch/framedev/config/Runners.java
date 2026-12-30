@@ -64,6 +64,10 @@ public final class Runners {
                     if (dir.isAbsolute()) directories.add(dir);
                 } catch(InvalidPathException ignored) {}
             }
+            if (Set.of("node", "npm", "npx").contains(program)) {
+                Path managed = ManagedToolDownloads.nodeBin();
+                if (managed != null) directories.add(managed);
+            }
             List<String> homes = switch (program) {
                 case "mvn" -> List.of("MAVEN_HOME", "M2_HOME");
                 case "gradle" -> List.of("GRADLE_HOME");

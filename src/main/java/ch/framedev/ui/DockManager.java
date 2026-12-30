@@ -128,6 +128,7 @@ final class DockManager {
             Position current=position(component);
             if(current==null){add(component,title,preference(title));return;}
             var pane=group(current);
+            editor.config.theme.refreshScrollbars(component);
             pane.setSelectedComponent(component);
             if(pane==bottom)editor.showTerminal(true); else reveal(current);
         }
@@ -135,6 +136,7 @@ final class DockManager {
 
     private void add(Component component,String title,Position position) {
         var pane=group(position);
+        editor.config.theme.refreshScrollbars(component);
         pane.addTab(title,component);
         pane.setSelectedComponent(component);
         if(position==Position.BOTTOM)editor.showTerminal(true); else reveal(position);

@@ -2,6 +2,30 @@
 
 ## Current development build
 
+### Language tooling and extension activation
+- Add Python import diagnostic actions for confirmed installation of matching pinned project dependencies, the complete requirements.txt, or an explicitly selected distribution. Install only into the selected virtual environment, refresh Pyright, and record newly installed dependencies without overwriting existing requirements.
+- Expand the public extension API with dockable tool panels, revision-checked document snapshots and edits, extension-specific settings, actionable notifications, explicit provisioning and checksum-pinned managed tool installation; preserve existing extension API compatibility.
+- Add explicit Install Python and Create Virtual Environment actions: verified portable CPython in Frame-managed tools, new project-local environments with pip, and no overwriting of existing environments or global PATH changes.
+- Detect project-local Python environments and allow a project-specific interpreter in Language Extensions. Share the validated interpreter with Pyright and Python Run; show an actionable warning for broken environments.
+- Automatically update already-installed official extensions from verified stable release assets, preserving profiles, settings and managed tools; never install optional extensions or overwrite custom JARs automatically. Restore the prior JAR if activation fails.
+- Provision trusted enabled extensions automatically in Frame-managed tool directories, including pinned npm dependencies and verified native downloads.
+- Provide a documented custom managed language-server API; retain direct custom executables, and use platform-specific runtime prerequisites where necessary.
+- Refresh theme-native scrollbars across visible, hidden and reattached dock panels without losing their models.
+- Generate canonical release download links for the final tag rather than the temporary draft tag; mark only the successful release as latest, remove failed build drafts, and link the workflow badge and latest release from the README.
+- Cache downloaded npm tarballs per runner OS/architecture and avoid redundant Linux package-manager setup when required native tools already exist. All real language-server installations, completion tests and native packaging checks still run.
+- Prepare formatter dependencies such as Ruff through the general trusted extension provisioning API; failed preparation is reported with a retry action.
+- Show the enabled extension name, pending tool preparations in the status bar, and the actual active language-server executable next to its startup/indexing state.
+- When a file opens during its first language-server installation, wait for the executable before connecting and reconnect automatically once provisioning completes; avoid premature missing-executable recovery failures.
+
+### Stability and performance
+- Correct the Windows native Shell item interface identifier so Open Folder/Open File return actual filesystem paths; provide copyable picker errors and a manual alternative instead of a non-selectable status message.
+- Retire the shared language server on the last attached tab's close and wait for prior workspace shutdown before reopening. In a repeated four-workspace lifecycle test, retained server processes fell from four to zero across eight starts; real GUI project closes retired all three test children.
+- Coalesce filesystem notification bursts, discover existing files in imported directories, remove stale watches and recover from native event overflow. In a 300-write Maven manifest burst, listener notifications fell from 583–597 to 17–18 (about 97% fewer); initial delivery was delayed to about 66–68 ms by batching.
+- Keep rainbow-bracket scanning in bounded UI-thread chunks with a compact byte-per-offset cache; on an 851k-character file, median first UI scan slice fell from 8.38 ms to 5.14 ms. Custom tokenization of 40,000 lines measured 85.81 ms versus 45.68 ms with the same token checksum; select the custom syntax before reading the file.
+- Defer the hidden Structure panel until first use and avoid repeated bundled-default configuration parsing. Six paired cold-start measurements yielded medians of 1086 ms before versus 1080 ms after; the difference is small and variable.
+
+## Frame Editor 1.0.0 (Build 15)
+
 ### IDE workbench
 - Command Palette with category and shortcut labels, acronym and multi-word matching, recent commands, keyboard navigation and live extension commands.
 - Java JDI debugger with cross-class breakpoints, local/argument and object/array inspection, navigable Call Stack, Step Out and breakpoint management.

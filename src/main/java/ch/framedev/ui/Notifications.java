@@ -58,11 +58,15 @@ final class Notifications {
         });
         var run = new JButton("Open action");
         run.setEnabled(false);
+        var copy = new JButton("Copy message");
+        copy.setEnabled(false);
+        copy.addActionListener(e -> copyNotice(list.getSelectedValue(), copy));
         list.addListSelectionListener(e -> {
             var n = list.getSelectedValue();
             text.setText(n == null ? "" : n.text());
             text.setCaretPosition(0);
             run.setEnabled(n != null && n.action != null);
+            copy.setEnabled(n != null); copy.setText("Copy message");
             run.setText(n != null && n.actionLabel != null ? n.actionLabel : "Open action");
         });
         run.addActionListener(e -> perform(list.getSelectedValue()));
@@ -73,6 +77,7 @@ final class Notifications {
         split.setResizeWeight(.45);
         center.add(split);
         var controls = new JPanel(new FlowLayout(FlowLayout.RIGHT, 5, 2));
+        controls.add(copy);
         controls.add(run);
         var clear = new JButton("Clear all");
         clear.addActionListener(e -> { history.clear(); model.clear(); unread = 0; updateBell(); dismiss(); });
@@ -138,11 +143,18 @@ final class Notifications {
         var scroll = new JScrollPane(body);
         scroll.setBorder(null); scroll.setOpaque(false); scroll.getViewport().setOpaque(false);
         card.add(scroll);
-        if (n.action != null) {
-            var button = new JButton(Objects.requireNonNullElse(n.actionLabel, "Open"));
-            button.setFocusable(false); button.addActionListener(e -> { dismiss(); perform(n); });
-            var bottom = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0)); bottom.setOpaque(false);
-            bottom.add(button); card.add(bottom, BorderLayout.SOUTH);
+        if (n.error || n.action != null) {
+            var bottom = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0)); bottom.setOpaque(false);
+            if (n.error) {
+                var copy = new JButton("Copy error"); copy.setFocusable(false);
+                copy.addActionListener(e -> copyNotice(n, copy)); bottom.add(copy);
+            }
+            if (n.action != null) {
+                var button = new JButton(Objects.requireNonNullElse(n.actionLabel, "Open"));
+                button.setFocusable(false); button.addActionListener(e -> { dismiss(); perform(n); });
+                bottom.add(button);
+            }
+            card.add(bottom, BorderLayout.SOUTH);
         }
         if (card.getParent() == null) {
             editor.getLayeredPane().add(card, JLayeredPane.POPUP_LAYER);
@@ -151,6 +163,14 @@ final class Notifications {
         position();
         card.setVisible(true); card.revalidate(); card.repaint();
         timeout.setInitialDelay(n.error ? 16000 : 11000); timeout.restart();
+    }
+
+    private static void copyNotice(Notice n, JButton button) {
+        if (n == null) return;
+        try {
+            Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new java.awt.datatransfer.StringSelection(n.text()), null);
+            button.setText("Copied");
+        } catch (IllegalStateException | SecurityException unavailable) { button.setText("Copy unavailable"); }
     }
 
     private void perform(Notice n) {

@@ -9,3 +9,8 @@ Eclipse and each dependency's notices are contained in the original JDT LS archi
 Java runtime: OpenJDK; see runtime/legal and the vendor's included notices.
 Libraries in the shaded JAR include their META-INF license notices.
 Optional npm language servers retain their published licenses in their packages.
+XZ for Java 1.10 is distributed under the BSD Zero Clause License (0BSD).
+Official source: https://github.com/tukaani-project/xz-java
+Optional native language servers and SDKs downloaded into the local tools directory retain their upstream licenses. They are not relicensed under the Frame Editor License.
+Optional CPython 3.13.18 builds from Astral python-build-standalone, release 20261215: https://github.com/astral-sh/python-build-standalone/releases/tag/20261215
+Python Software Foundation License and original dependency notices are retained in the downloaded runtime. Not bundled in Frame Editor or installed globally.

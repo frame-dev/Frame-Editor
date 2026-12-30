@@ -116,7 +116,7 @@ The ID is the editor's detected language name normalized to lowercase. Examples:
 
 If the executable is not found, Frame reports it and allows the user to configure the full path. The user's local `executables.yml` can override program discovery. Core Java uses the bundled Eclipse JDT LS distribution, extracted with checksum verification. YAML and JSON are core language integrations; Python, JS/TS, HTML/CSS, PHP and the other modules are optional.
 
-Known verified servers in this repository: Eclipse JDT LS, Pyright, TypeScript language server (JavaScript completion), VS Code HTML/CSS language servers and Intelephense PHP. Test other integrations against the actual upstream executable before claiming runtime support.
+Known verified servers in this repository: Eclipse JDT LS, Pyright, TypeScript language server (JavaScript completion), VS Code HTML/CSS language servers, Intelephense PHP, Go gopls, Dart analysis server, Roslyn C# and Ruby LSP. Availability depends on OS/CPU and runtime prerequisites; test other integrations against the actual upstream executable before claiming runtime support.
 
 ## 5. Theme extension API
 
@@ -298,3 +298,58 @@ The official Frame example is in [extensions/python-formatting](../extensions/py
 - Frame core provides Java, XML, YAML and JSON formatting. XML formatting uses secure parsing and leaves mixed-content documents unchanged to avoid changing their semantics. YAML formatting retains parsed comments.
 - The extension's JAR may contain your own Java formatter, delegate to a trusted native executable, or use another library permitted by its license. A formatter extension is not limited to npm or Python.
 - Do not claim compatibility with the VS Code extension API. The public Frame extension context is the supported API. Review third-party JARs before enabling them; they run with normal user permissions.
+
+### Managed native language servers
+
+An enabled, trusted extension can register an HTTPS distribution for each supported OS and CPU architecture,
+using a pinned SHA-256 checksum and an executable path relative to the unpacked package (or the filename of a raw binary).
+
+```java
+context.registerManagedLanguageServer("example", List.of("example-lsp", "--stdio"),
+    List.of(new ExtensionContext.ManagedArtifact(
+        "linux", "x64", "https://example.invalid/example-lsp.tar.gz",
+        "<replace-with-real-64-character-SHA-256>", "bin/example-lsp")));
+```
+
+Use a real verified distribution and checksum; the example URL is intentionally not downloadable. Supported OS names are `windows`, `linux`, `macos`; architecture names are `x64`, `arm64`, or `any` for architecture-neutral packages. Supported archive forms are ZIP, tar.gz, tar.xz, gzip and raw executable.
+With automatic language server updates enabled, activating a trusted extension queues its registered
+servers immediately, even with no document open. Frame keeps managed tools in its own installation directory.
+Disabled extensions do not contribute artifacts or queue installations. Existing explicit executable configuration
+takes precedence. Only enable extension JARs and artifacts you trust.
+### General extension dependency preparation
+
+During activation, a trusted extension may register an idempotent background provisioner:
+
+```java
+context.registerProvisioner("formatter", "Example formatter", () -> {
+    // Verify or install your dependency in a Frame-local directory; do not change global PATH/packages.
+});
+```
+
+Provisioners run outside the Swing event thread after successful extension activation when automatic language-server updates are enabled. They must not access editor UI, be safe to repeat, and throw on failure. Frame reports a failed preparation with a Retry action. Disabling the extension prevents new preparations and stale result notifications; an already-running trusted callback may finish. The Python Formatting extension uses this API to prepare Ruff immediately, even without an open file.
+
+### General workbench and tool APIs
+
+These are additive default methods on `ExtensionContext`, so existing API v1 extensions keep working. A new extension can register a command which opens its own dockable Swing panel and can use the exact same trusted background installer lifecycle as a bundled extension:
+
+```java
+context.registerProvisioner("my-tool", "My tool", () -> {
+    context.installManagedTool("binary", List.of(new ExtensionContext.ManagedArtifact(
+        "linux", "x64", "https://example.invalid/tool.zip",
+        "<real-64-character-SHA-256>", "bin/tool")));
+});
+context.registerCommand("install", "Install my tool", () -> context.requestProvisioning("my-tool"));
+context.registerCommand("panel", "My panel", () -> {
+    var panel = new javax.swing.JPanel();
+    panel.add(new javax.swing.JLabel("My extension"));
+    context.showToolPanel("main", "My panel", panel);
+    context.activeDocument().ifPresent(doc ->
+        context.editDocument(doc.id(), doc.revision(), 0, 0, "// comment\\n"));
+});
+```
+
+The example URL/checksum are placeholders: use verified HTTPS release artifacts with real SHA-256 values. Platform identifiers are `windows`, `linux`, `macos`; architectures are `x64`, `arm64` (or `any` for platform-independent artifacts). `installManagedTool` and `availableManagedTool` are worker-only and install inside Frame's extension-specific tool directory. They never change system PATH or package state. `requestProvisioning` is an explicit user command retry, independent of the automatic setting. `registerProvisioner` must be invoked during activation; the provisioner itself must not touch Swing. Use `runOnUiThread` for short callbacks and `notifyUser` for status/errors with an optional action. The UI callbacks and panels are tied to the active extension lifetime, and owned tool panels disappear on disable.
+
+`activeDocument` and `openDocuments` return immutable snapshots, including an opaque per-lifetime document ID, revision, language, text and optional path. Document edits are EDT-only and revision-checked; closed, changed or read-only documents reject edits rather than silently overwriting work. UTF-16 offsets correspond to Java string offsets. `dataDirectory`, `readSetting` and `writeSetting` provide persistent extension-specific storage outside project files (shared between profiles; null removes a setting). Background work must use its own synchronization and not block the EDT.
+
+Frame deliberately does not expose unstable internal Editor classes or unrestricted Swing internals as a supported API. Extensions are trusted JVM code running with the user's permissions, not a security sandbox. Only install extensions and download declarations you trust. Extensions should remain responsive, make provisioning idempotent, and release owned resources in `close()`.

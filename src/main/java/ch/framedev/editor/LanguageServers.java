@@ -1,6 +1,7 @@
 package ch.framedev.editor;
 
 import ch.framedev.config.Platform;
+import ch.framedev.config.PythonInterpreters;
 import ch.framedev.config.Runners;
 import ch.framedev.config.Yaml;
 
@@ -23,7 +24,7 @@ import javax.swing.SwingUtilities;
 
 /** Shares one stdio server per workspace and command. All protocol calls run off the EDT. */
 public final class LanguageServers implements AutoCloseable {
-    private record Key(Path root, List<String> command) {}
+    private record Key(Path root, List<String> command, String language) {}
 
     public record Failure(String server, Path workspace, String detail, boolean retrying, int attempt) {}
     private volatile Consumer<Failure> failureListener = ignored -> {};
@@ -33,7 +34,7 @@ public final class LanguageServers implements AutoCloseable {
     private final Map<Path, CompletableFuture<Void>> closing = new HashMap<>();
     private static final Set<CompletableFuture<Void>> SHUTDOWNS = ConcurrentHashMap.newKeySet();
 
-    public Document connect(
+    public synchronized Document connect(
             Path file, Path root, String language, Map<String, List<String>> commands) {
         String id =
                 switch (language.toLowerCase(Locale.ROOT)) {
@@ -43,11 +44,12 @@ public final class LanguageServers implements AutoCloseable {
                     default -> language.toLowerCase(Locale.ROOT);
                 };
         var command = commands.get(id);
-        if (file == null || command == null) return null;
-        Path workspace = file.startsWith(root) ? root : file.getParent();
+        if (file == null || command == null || command.isEmpty()) return null;
+        Path workspace = root != null && file.startsWith(root) ? root : file.getParent();
         if (id.equals("java")) workspace = javaWorkspace(file, workspace);
-        var key = new Key(workspace, command);
-        return new Document(
+        if (id.equals("python")) workspace = PythonInterpreters.workspace(workspace, file);
+        var key = new Key(workspace, List.copyOf(command), id.equals("python") ? id : "");
+        return new Document(this,
                 sessions.computeIfAbsent(key, k -> new Session(k, event -> failureListener.accept(event),
                         closing.get(k.root()))),
                 file.toUri().toString(), id);
@@ -148,24 +150,38 @@ public final class LanguageServers implements AutoCloseable {
             "settings.gradle", "settings.gradle.kts", "gradle.properties", "libs.versions.toml");
 
     /** Notify all active language servers of on-disk changes, including dependency manifests. */
-    public void fileSaved(Path file) {
+    public synchronized void fileSaved(Path file) {
         if (file == null) return;
         Path normalized = file.toAbsolutePath().normalize();
         sessions.values().stream().filter(s -> normalized.startsWith(s.key.root()))
                 .forEach(s -> s.refresh(List.of(normalized)));
     }
 
-    public void refreshProject(Path root) {
+    public synchronized void refreshProject(Path root) {
         Path normalized = root.toAbsolutePath().normalize();
         sessions.values().stream().filter(s -> normalized.startsWith(s.key.root()) || s.key.root().startsWith(normalized))
                 .forEach(s -> s.refresh(BUILD_FILES.stream().map(normalized::resolve).filter(Files::isRegularFile).toList()));
     }
 
     @Override
-    public void close() {
-        sessions.forEach((key,session) -> closing.merge(key.root(),session.close(),CompletableFuture::allOf));
+    public synchronized void close() {
+        var old = List.copyOf(sessions.values());
         sessions.clear();
-        closing.entrySet().removeIf(entry -> entry.getValue().isDone() && !entry.getValue().isCompletedExceptionally());
+        old.forEach(this::retireSession);
+    }
+
+    /** Stop unused language servers, rather than retain every process until the project closes. */
+    private synchronized void release(Session session) {
+        if (!session.attached.isEmpty() || !sessions.remove(session.key, session)) return;
+        retireSession(session);
+    }
+
+    private void retireSession(Session session) {
+        Path root = session.key.root();
+        var barrier = closing.merge(root, session.close(), CompletableFuture::allOf);
+        barrier.whenComplete((value,error) -> {
+            if (error == null) synchronized (LanguageServers.this) { closing.remove(root, barrier); }
+        });
     }
 
     static Path indexCache(Path cacheRoot, Path workspace) {
@@ -185,7 +201,7 @@ public final class LanguageServers implements AutoCloseable {
     }
 
     /** Close all connections; remove only Frame-owned indexes related to the selected root. */
-    public CompletableFuture<Void> cleanWorkspace(Path root) {
+    public synchronized CompletableFuture<Void> cleanWorkspace(Path root) {
         Path selected = root.toAbsolutePath().normalize();
         var workspaces = new LinkedHashSet<Path>();
         workspaces.add(selected);
@@ -209,6 +225,7 @@ public final class LanguageServers implements AutoCloseable {
     }
 
     public static final class Document implements AutoCloseable {
+        private final LanguageServers owner;
         private final Session session;
         private final String uri, language;
         private final Path path;
@@ -224,7 +241,8 @@ public final class LanguageServers implements AutoCloseable {
         private final java.util.concurrent.atomic.AtomicBoolean syncQueued = new java.util.concurrent.atomic.AtomicBoolean();
         private CompletableFuture<?> completion;
 
-        private Document(Session session, String uri, String language) {
+        private Document(LanguageServers owner, Session session, String uri, String language) {
+            this.owner = owner;
             this.session = session;
             this.uri = uri;
             this.language = language;
@@ -239,6 +257,11 @@ public final class LanguageServers implements AutoCloseable {
         }
         public boolean available() { return !closed && !session.stopped; }
         public String progress() { return session.progressState; }
+        public String serverName() {
+            String command = session.key.command().getFirst();
+            try { return Path.of(command).getFileName().toString(); }
+            catch (RuntimeException invalid) { return command; }
+        }
         public void listenProgress(Consumer<String> listener) { progressListener = listener; listener.accept(progress()); }
 
         public void saved(String text) {
@@ -398,19 +421,31 @@ public final class LanguageServers implements AutoCloseable {
             }, SwingUtilities::invokeLater);
         }
 
-        @Override
-        public void close() {
-            if (closed) return;
+        private synchronized boolean dispose() {
+            if (closed) return false;
             closed = true;
-            session.attached.remove(this);
+            diagnostics = null;
+            progressListener = null;
+            latestText = null;
             cancelCompletion();
             pending.forEach(result -> result.cancel(false));
+            pending.clear();
+            return true;
+        }
+
+        @Override
+        public void close() {
+            if (!dispose()) return;
+            session.attached.remove(this);
             session.execute(() -> {
                 var connection = session.connection;
                 if (session.open.remove(path, this) && connection != null && connection.ready
                         && transportGeneration == connection.generation)
                     connection.server.getTextDocumentService().didClose(new DidCloseTextDocumentParams(new TextDocumentIdentifier(uri)));
+                snapshot = null;
+                end = null;
             });
+            owner.release(session);
         }
     }
 
@@ -483,6 +518,7 @@ public final class LanguageServers implements AutoCloseable {
     }
 
     private static final class Session implements Client {
+        private volatile PythonInterpreters.Selection python;
         final ExecutorService queue =
                 Executors.newSingleThreadExecutor(Thread.ofVirtual().factory());
         final Map<Path, Document> open = new ConcurrentHashMap<>();
@@ -498,6 +534,7 @@ public final class LanguageServers implements AutoCloseable {
         private long restartAfter;
         private ScheduledFuture<?> restart;
         private volatile CompletableFuture<Void> retired = CompletableFuture.completedFuture(null);
+        private CompletableFuture<Void> closeCompletion;
         private final Consumer<Failure> failureListener;
         private final Set<CompletableFuture<?>> pending = ConcurrentHashMap.newKeySet();
         private volatile WorkspaceWatcher watcher;
@@ -635,6 +672,7 @@ public final class LanguageServers implements AutoCloseable {
                 retired.get(12, TimeUnit.SECONDS);
                 if (stopped) return null;
                 state("Starting language server");
+                if (key.language().equals("python")) python = PythonInterpreters.resolve(key.root(), null);
                 var command = new ArrayList<>(key.command());
                 boolean jdt = key.command().getFirst().toLowerCase(Locale.ROOT).matches(".*jdtls(\\.(bat|cmd|exe))?");
                 Path installed = null;
@@ -737,6 +775,7 @@ public final class LanguageServers implements AutoCloseable {
                 // unsupported create/delete, so a server cannot silently change the filesystem.
                 workspaceEdit.setResourceOperations(jdt ? List.of("create", "rename", "delete") : List.of("rename"));
                 workspace.setWorkspaceEdit(workspaceEdit);
+                if (key.language().equals("python")) workspace.setConfiguration(true);
                 caps.setWorkspace(workspace);
                 text.setFormatting(new FormattingCapabilities());
                 caps.setTextDocument(text);
@@ -759,12 +798,15 @@ public final class LanguageServers implements AutoCloseable {
                 if (sync != null)
                     child.incremental = (sync.isLeft() ? sync.getLeft() : sync.getRight().getChange()) == TextDocumentSyncKind.Incremental;
                 child.server.initialized(new InitializedParams());
+                if (key.language().equals("python")) child.server.getWorkspaceService().didChangeConfiguration(
+                        new DidChangeConfigurationParams(Map.of("python", PythonInterpreters.pythonSettings(python))));
                 // Reconstruct all open documents, including unsaved text, before serving requests.
                 for (var document : attached) document.sendText(child, document.latestText);
                 if (!isCurrent(child)) return null;
                 child.ready = true;
                 started.descendants().forEach(child.knownChildren::add);
                 if (progressState.equals("Starting language server")) state("Connected");
+                if (python != null && !python.usable()) state("Interpreter needs attention: " + python.problem());
                 if (watcher == null && !stopped) try {
                     watcher = new WorkspaceWatcher(key.root(), this::changed);
                     if (stopped) watcher.close();
@@ -865,6 +907,13 @@ public final class LanguageServers implements AutoCloseable {
                     if (child.isAlive()) child.destroyForcibly();
                     if (!child.waitFor(3, TimeUnit.SECONDS))
                         throw new IllegalStateException("Language server process did not terminate: " + child.pid());
+                    if (old.listening != null) old.listening.cancel(true);
+                    old.rpc.shutdownNow();
+                    try { child.getInputStream().close(); } catch (java.io.IOException ignored) {}
+                    try { child.getOutputStream().close(); } catch (java.io.IOException ignored) {}
+                    try { child.getErrorStream().close(); } catch (java.io.IOException ignored) {}
+                    if (!old.rpc.awaitTermination(2, TimeUnit.SECONDS))
+                        throw new TimeoutException("Language server protocol worker did not stop");
                     finished.complete(null);
                 } catch (Exception error) { finished.completeExceptionally(error); }
                 finally {
@@ -879,23 +928,32 @@ public final class LanguageServers implements AutoCloseable {
         CompletableFuture<Void> close() {
             final Connection child;
             final List<CompletableFuture<?>> waiting;
+            final List<Document> documents;
+            final CompletableFuture<Void> completion;
             synchronized (this) {
-                if (explicitlyClosed) return retired;
+                if (explicitlyClosed) return closeCompletion;
+                completion = closeCompletion = new CompletableFuture<>();
                 explicitlyClosed = true;
                 stopped = true;
                 child = connection;
                 connection = null;
                 if (child != null) child.dead.completeExceptionally(unavailable());
                 waiting = List.copyOf(pending);
+                pending.clear();
+                documents = List.copyOf(attached);
+                attached.clear();
+                jobs.clear();
+                open.clear();
+                pendingChanges.clear();
                 if (restart != null) restart.cancel(false);
                 changes.shutdownNow();
                 if (watcher != null) watcher.close();
                 queue.shutdownNow();
             }
             waiting.forEach(result -> result.completeExceptionally(unavailable()));
+            documents.forEach(Document::dispose);
             if (child != null) retired = retire(child,true);
             // Wait for an interrupted startup too, so cache cleanup cannot race a late child.
-            var completion = new CompletableFuture<Void>();
             SHUTDOWNS.add(completion);
             Runnable shutdown = () -> {
                 try {
@@ -945,8 +1003,15 @@ public final class LanguageServers implements AutoCloseable {
 
         @Override
         public CompletableFuture<List<Object>> configuration(ConfigurationParams params) {
-            return CompletableFuture.completedFuture(
-                    Collections.nCopies(params.getItems().size(), null));
+            if (key.language().equals("python")) {
+                List<Object> result = new ArrayList<>();
+                for (ConfigurationItem item : params.getItems()) {
+                    String section = item.getSection();
+                    result.add("python".equals(section) ? PythonInterpreters.pythonSettings(python) : Map.of());
+                }
+                return CompletableFuture.completedFuture(result);
+            }
+            return CompletableFuture.completedFuture(Collections.nCopies(params.getItems().size(), null));
         }
     }
 }

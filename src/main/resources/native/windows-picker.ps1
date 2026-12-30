@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
-[ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37FE9"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+[ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 interface IShellItem {
     void BindToHandler(IntPtr pbc, ref Guid bhid, ref Guid riid, out IntPtr ppv);
     void GetParent(out IShellItem parent);
@@ -24,13 +24,13 @@ interface IFileDialog {
     void SetDefaultFolder(IShellItem folder);
     void SetFolder(IShellItem folder);
     void GetFolder(out IShellItem folder);
-    void GetCurrentSelection(out IShellItem item);
+    void GetCurrentSelection([MarshalAs(UnmanagedType.Interface)] out IShellItem item);
     void SetFileName([MarshalAs(UnmanagedType.LPWStr)] string name);
     void GetFileName(out IntPtr name);
     void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string title);
     void SetOkButtonLabel([MarshalAs(UnmanagedType.LPWStr)] string text);
     void SetFileNameLabel([MarshalAs(UnmanagedType.LPWStr)] string label);
-    void GetResult(out IShellItem item);
+    void GetResult([MarshalAs(UnmanagedType.Interface)] out IShellItem item);
 }
 public static class FrameNativePicker {
     [DllImport("shell32.dll", CharSet=CharSet.Unicode, PreserveSig=true)]
@@ -40,6 +40,20 @@ public static class FrameNativePicker {
     static void SafeRelease(object value) {
         if (value != null && Marshal.IsComObject(value)) {
             try { Marshal.ReleaseComObject(value); } catch (Exception) {}
+        }
+    }
+    // Exercise the real Shell interface, not just C# compilation.
+    public static string ValidatePath(string path) {
+        var iid = typeof(IShellItem).GUID;
+        IShellItem item = null;
+        IntPtr name = IntPtr.Zero;
+        try {
+            Marshal.ThrowExceptionForHR(SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out item));
+            item.GetDisplayName(0x80058000u, out name);
+            return Marshal.PtrToStringUni(name);
+        } finally {
+            if (name != IntPtr.Zero) Marshal.FreeCoTaskMem(name);
+            SafeRelease(item);
         }
     }
     public static string Pick(string start, bool folder) {
@@ -75,7 +89,15 @@ public static class FrameNativePicker {
     }
 }
 '@
-if ($ValidateOnly) { 'Native picker interop compiled successfully'; exit 0 }
+if ($ValidateOnly) {
+    $folder = [IO.Path]::GetFullPath($env:TEMP)
+    $file = [IO.Path]::GetFullPath((Get-Process -Id $PID).Path)
+    foreach ($path in @($folder,$file)) {
+        $actual = [FrameNativePicker]::ValidatePath($path)
+        if (![string]::Equals($path,$actual,[StringComparison]::OrdinalIgnoreCase)) { throw "Shell path mismatch: $actual" }
+    }
+    'Native picker interop and real Shell folder/file paths verified'; exit 0
+}
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 try {
     $result = [FrameNativePicker]::Pick($env:FRAME_PICKER_START, ($env:FRAME_PICKER_MODE -ne 'file'))

@@ -83,6 +83,8 @@ class ExtensionProfilesTest {
                         context.registerFormatter("profile-test","Test formatter",(text,width)->text.strip());
                         context.registerNpmLanguageServer("profile-test", java.util.List.of("test-server"),
                             java.util.List.of("test-server@1.0.0"));
+                        context.registerManagedLanguageServer("native-test",java.util.List.of("native-server"),
+                            java.util.List.of(new ExtensionContext.ManagedArtifact("linux","x86_64","https://example.invalid/server.zip","a".repeat(64),"bin/server")));
                     }
                 }
                 """);
@@ -107,6 +109,8 @@ class ExtensionProfilesTest {
                 assertTrue(host.languageEnabled("profile-test"));
                 assertEquals(List.of("test-server@1.0.0"), host.languageServerPackages("profile-test"));
                 assertEquals(List.of("test-server"), editor.config.servers.get("profile-test"));
+                assertEquals(1,host.languageServerArtifacts("native-test").size());
+                assertTrue(host.registeredLanguageIds().containsAll(List.of("profile-test","native-test")));
                 assertEquals(1, host.formatters("profile-test").size());
                 var firstAction = editor.actions.get("extension.profiletest.hello");
                 assertNotNull(firstAction);
@@ -116,6 +120,8 @@ class ExtensionProfilesTest {
                 host.createProfile("Same", true);
                 assertSame(firstAction, editor.actions.get("extension.profiletest.hello"));
                 host.createProfile("No extensions", false);
+                assertTrue(host.languageServerArtifacts("native-test").isEmpty());
+                assertFalse(host.registeredLanguageIds().contains("native-test"));
                 assertFalse(host.languageEnabled("profile-test"));
                 assertTrue(host.formatters("profile-test").isEmpty());
                 assertFalse(editor.config.servers.containsKey("profile-test"));
@@ -171,5 +177,104 @@ class ExtensionProfilesTest {
             }
         }
         return null;
+    }
+    @Test void verifiedOfficialReplacementActivatesAndRollsBackFailedJar(@TempDir Path root)throws Exception{
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        var compiler=ToolProvider.getSystemJavaCompiler();Assumptions.assumeTrue(compiler!=null);
+        Path dir=Files.createDirectory(root.resolve("extensions"));
+        String name="frame-python-lsp-1.0-SNAPSHOT.jar";
+        Path old=buildUpdateFixture(root,dir.resolve(name),"old",false);
+        Path next=buildUpdateFixture(root,root.resolve("new.tmp"),"new",false);
+        Path bad=buildUpdateFixture(root,root.resolve("bad.tmp"),"broken",true);
+        String oldHash=ExtensionHost.digest(old),nextHash=ExtensionHost.digest(next),badHash=ExtensionHost.digest(bad);
+        FutureTask<Void> check=new FutureTask<>(()->{
+            var editor=new Editor(new String[0]);
+            editor.config.settings.data().put("autoUpdateExtensions",false);
+            try(var host=new ExtensionHost(editor,dir)){
+                host.start();host.enableExtension(name);
+                host.createProfile("Copy",true);host.createProfile("Disabled",false);host.selectProfile("Default");
+                host.applyOfficialUpdate(new OfficialExtensionUpdates.Staged(new OfficialExtensionUpdates.Update(name,oldHash,
+                        new OfficialExtensionUpdates.Asset(name,nextHash,java.net.URI.create("https://example.invalid/new"))),next));
+                assertEquals(nextHash,ExtensionHost.digest(old));
+                var profiles=ExtensionProfiles.open(dir);
+                assertEquals(nextHash,profiles.enabled("Default").get(name));
+                assertEquals(nextHash,profiles.enabled("Copy").get(name));assertTrue(profiles.enabled("Disabled").isEmpty());
+                editor.open(null);editor.actions.get("extension.updatefixture.hello").actionPerformed(null);
+                assertEquals("new",editor.current().area.getText());
+                assertThrows(java.io.IOException.class,()->host.applyOfficialUpdate(new OfficialExtensionUpdates.Staged(
+                        new OfficialExtensionUpdates.Update(name,nextHash,new OfficialExtensionUpdates.Asset(name,badHash,java.net.URI.create("https://example.invalid/bad"))),bad)));
+                assertEquals(nextHash,ExtensionHost.digest(old));
+                assertEquals(nextHash,ExtensionProfiles.open(dir).enabled("Copy").get(name));
+                assertNotNull(editor.actions.get("extension.updatefixture.hello"));
+            }finally{editor.dispose();}
+            return null;
+        });
+        SwingUtilities.invokeAndWait(check);check.get();
+    }
+    private static Path buildUpdateFixture(Path root,Path output,String marker,boolean fail)throws Exception{
+        Path source=Files.writeString(root.resolve("UpdateFixture.java"),"package sample; import ch.framedev.extensions.*; public class UpdateFixture implements FrameExtension {public String id(){return \"updatefixture\";} public String name(){return \"Update fixture\";} public void activate(ExtensionContext c){"+(fail?"throw new IllegalStateException(\"bad update\");":"c.registerCommand(\"hello\",\"Hello\",()->c.replaceSelection(\""+marker+"\"));")+"}}");
+        Path classes=Files.createDirectory(root.resolve("classes-"+marker));
+        assertEquals(0,ToolProvider.getSystemJavaCompiler().run(null,null,null,"--release","25","-cp",System.getProperty("java.class.path"),"-d",classes.toString(),source.toString()));
+        try(var jar=new JarOutputStream(Files.newOutputStream(output))){
+            jar.putNextEntry(new JarEntry("sample/UpdateFixture.class"));Files.copy(classes.resolve("sample/UpdateFixture.class"),jar);jar.closeEntry();
+            jar.putNextEntry(new JarEntry("META-INF/services/ch.framedev.extensions.FrameExtension"));jar.write("sample.UpdateFixture".getBytes(StandardCharsets.UTF_8));jar.closeEntry();
+        }
+        return output;
+    }
+    @Test void customWorkbenchApiEditsDocumentStoresSettingsAndRemovesOwnedPanel(@TempDir Path root)throws Exception{
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        var compiler=ToolProvider.getSystemJavaCompiler();Assumptions.assumeTrue(compiler!=null);
+        Path source=Files.writeString(root.resolve("WorkbenchApi.java"),"""
+            package sample;
+            import ch.framedev.extensions.*;
+            import javax.swing.*;
+            public class WorkbenchApi implements FrameExtension {
+                public String id(){return "workbench-fixture";}
+                public String name(){return "Workbench fixture";}
+                public void activate(ExtensionContext c){
+                    c.registerProvisioner("setup","Fixture installer",()->{
+                        if(SwingUtilities.isEventDispatchThread())throw new AssertionError("EDT");
+                        c.writeSetting("installed","yes");
+                    });
+                    c.registerCommand("install","Install",()->c.requestProvisioning("setup"));
+                    c.registerCommand("edit","Edit",()->{
+                        var d=c.activeDocument().orElseThrow();
+                        if(c.openDocuments().isEmpty())throw new AssertionError("Missing open documents");
+                        if(!c.editDocument(d.id(),d.revision(),0,0,"hello"))throw new AssertionError("Edit rejected");
+                        if(c.editDocument(d.id(),d.revision(),0,0,"unexpected"))throw new AssertionError("Stale revision accepted");
+                        try {
+                            c.writeSetting("test","saved");
+                            if(!"saved".equals(c.readSetting("test").orElseThrow()))throw new AssertionError("Settings");
+                        }catch(java.io.IOException error){throw new IllegalStateException(error);}
+                        c.showToolPanel("work","Workbench tab",new JPanel());
+                        c.notifyUser("Done","Works",false,null,null);
+                    });
+                }
+            }
+            """);
+        Path directory=Files.createDirectory(root.resolve("extensions")),classes=Files.createDirectory(root.resolve("classes"));
+        assertEquals(0,compiler.run(null,null,null,"--release","25","-cp",System.getProperty("java.class.path"),"-d",classes.toString(),source.toString()));
+        Path jarPath=directory.resolve("workbench.jar");
+        try(var jar=new JarOutputStream(Files.newOutputStream(jarPath))){
+            jar.putNextEntry(new JarEntry("sample/WorkbenchApi.class"));Files.copy(classes.resolve("sample/WorkbenchApi.class"),jar);jar.closeEntry();
+            jar.putNextEntry(new JarEntry("META-INF/services/ch.framedev.extensions.FrameExtension"));jar.write("sample.WorkbenchApi".getBytes(StandardCharsets.UTF_8));jar.closeEntry();
+        }
+        FutureTask<Void> task=new FutureTask<>(()->{
+            var editor=new Editor(new String[0]);
+            editor.setVisible(true);
+            try(var host=new ExtensionHost(editor,directory)){
+                host.start();host.enableExtension("workbench.jar");editor.open(null);
+                editor.actions.get("extension.workbench-fixture.edit").actionPerformed(null);
+                assertEquals("hello",editor.current().area.getText());
+                assertTrue(editor.terminals.hasToolTabs());
+                Path data=Yaml.HOME.resolve("extension-data").resolve(java.util.UUID.nameUUIDFromBytes("workbench-fixture".getBytes(StandardCharsets.UTF_8)).toString());
+                assertEquals("saved",Files.readString(data.resolve("test.txt")));
+                host.disableExtension("workbench.jar");
+                assertFalse(editor.actions.containsKey("extension.workbench-fixture.edit"));
+                assertFalse(editor.terminals.hasToolTabs());
+            }finally{editor.dispose();}
+            return null;
+        });
+        SwingUtilities.invokeAndWait(task);task.get();
     }
 }

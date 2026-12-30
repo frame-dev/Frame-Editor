@@ -61,48 +61,57 @@ public record Language(
 
     public TokenMaker maker() {
         return new TokenMakerBase() {
+            // The token maker is already document-local and stateful; reuse its
+            // regex matchers instead of allocating a matcher collection per line.
+            private final Matcher[] matchers = rules.keySet().stream()
+                    .map(p -> p.matcher("").useAnchoringBounds(false).useTransparentBounds(true))
+                    .toArray(Matcher[]::new);
+            private final int[] types = rules.values().stream().mapToInt(Integer::intValue).toArray();
+
             @Override
             public Token getTokenList(Segment segment, int initial, int offset) {
                 resetTokenList();
-                String line = segment.toString();
-                var matchers =
-                        rules.keySet().stream()
-                                .map(
-                                        p ->
-                                                p.matcher(line)
-                                                        .useAnchoringBounds(false)
-                                                        .useTransparentBounds(true))
-                                .toList();
-                for (int i = 0; i < line.length(); ) {
-                    int end = i + 1, type = OPERATOR;
-                    for (Matcher m : matchers)
-                        if (m.region(i, line.length()).lookingAt() && m.end() > i) {
-                            end = m.end();
-                            type = rules.get(m.pattern());
-                            if (type == MARKUP_TAG_ATTRIBUTE
-                                    && end < line.length()
-                                    && line.charAt(end) == '(') type = FUNCTION;
-                            if (type == IDENTIFIER) {
-                                String word = m.group();
-                                if (CONSTANTS.contains(word)) type = LITERAL_BOOLEAN;
-                                else if (keywords.contains(word)) type = RESERVED_WORD;
-                                else if (end < line.length() && line.charAt(end) == '(')
-                                    type = FUNCTION;
+                // Segment implements CharSequence and honors its offset/count.
+                // Avoid copying each line to a String merely to apply regexes.
+                CharSequence line = segment;
+                for (Matcher matcher : matchers) matcher.reset(line);
+                try {
+                    for (int i = 0; i < line.length(); ) {
+                        int end = i + 1, type = OPERATOR;
+                        for (int rule = 0; rule < matchers.length; rule++) {
+                            Matcher m = matchers[rule];
+                            if (m.region(i, line.length()).lookingAt() && m.end() > i) {
+                                end = m.end();
+                                type = types[rule];
+                                if (type == MARKUP_TAG_ATTRIBUTE
+                                        && end < line.length()
+                                        && line.charAt(end) == '(') type = FUNCTION;
+                                if (type == IDENTIFIER) {
+                                    String word = m.group();
+                                    if (CONSTANTS.contains(word)) type = LITERAL_BOOLEAN;
+                                    else if (keywords.contains(word)) type = RESERVED_WORD;
+                                    else if (end < line.length() && line.charAt(end) == '(')
+                                        type = FUNCTION;
+                                }
+                                break;
                             }
-                            break;
                         }
-                    if (type == OPERATOR && "(){}[],.;".indexOf(line.charAt(i)) >= 0)
-                        type = SEPARATOR;
-                    addToken(
-                            segment.array,
-                            segment.offset + i,
-                            segment.offset + end - 1,
-                            type,
-                            offset + i);
-                    i = end;
+                        if (type == OPERATOR && "(){}[],.;".indexOf(line.charAt(i)) >= 0)
+                            type = SEPARATOR;
+                        addToken(
+                                segment.array,
+                                segment.offset + i,
+                                segment.offset + end - 1,
+                                type,
+                                offset + i);
+                        i = end;
+                    }
+                    addNullToken();
+                    return firstToken;
+                } finally {
+                    // Do not retain the backing array of a previous document revision.
+                    for (Matcher matcher : matchers) matcher.reset("");
                 }
-                addNullToken();
-                return firstToken;
             }
         };
     }

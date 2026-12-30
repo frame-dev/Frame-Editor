@@ -1,5 +1,10 @@
 # Frame Editor
 
+[![Desktop packages](https://github.com/frame-dev/Frame-Editor/actions/workflows/desktop.yml/badge.svg?branch=main)](https://github.com/frame-dev/Frame-Editor/actions/workflows/desktop.yml)
+[![Latest release](https://img.shields.io/github/v/release/frame-dev/Frame-Editor?display_name=tag)](https://github.com/frame-dev/Frame-Editor/releases/latest)
+
+**[Download the latest stable release](https://github.com/frame-dev/Frame-Editor/releases/latest)** · [All releases](https://github.com/frame-dev/Frame-Editor/releases) · [Build status](https://github.com/frame-dev/Frame-Editor/actions/workflows/desktop.yml)
+
 Build with JDK 25 and Maven, then open the app or pass one or more file paths.
 
 ```sh
@@ -30,7 +35,7 @@ Use **Project → Maven / Gradle tasks** to run goals from the editor. **Project
 
 Run `scripts/frame README.md` from a checkout with JDK 25 and Maven. It builds the editor if the JAR is missing. On macOS use Command for common shortcuts, Command+Shift+Z for redo and Command+click for definitions. Completion uses Control+Space. Control+wheel zooms the editor or explorer. Command+wheel also works on macOS.
 
-Build on the target platform with `scripts/package-desktop`. The output in `target/desktop/` includes a Java runtime in a Linux tarball or a macOS app ZIP. Add `--installer` for a Debian package (requires fakeroot and Debian packaging tools) or unsigned macOS DMG. The manual **Desktop packages** GitHub Actions workflow builds both platforms. External tools such as Maven and language servers require separate installation.
+Build on the target platform with `scripts/package-desktop`. The output in `target/desktop/` includes a Java runtime in a Linux tarball or a macOS app ZIP. Add `--installer` for a Debian package (requires fakeroot and Debian packaging tools) or unsigned macOS DMG. The manual **Desktop packages** GitHub Actions workflow builds Windows, macOS and Linux. Maven or other build tools may require an installed runtime; trusted enabled language extensions prepare supported language servers automatically.
 
 ## Workspace
 
@@ -191,6 +196,10 @@ Custom rules can use the syntax color names above. Use `key` or `attribute` for 
 
 Use **Project → Build & Run Project** (Ctrl+Shift+F5). Maven runs `package exec:java` with the chosen main class and stops on build failure; Gradle runs `build run` for applications. For libraries and custom tasks choose Maven / Gradle tasks. Project wrappers (.cmd/.bat on Windows, shell scripts on Linux/macOS) take priority; system tools are resolved through PATH, MAVEN_HOME, M2_HOME, GRADLE_HOME and SDKMAN. Java and other language completions work through the configured, separately installed language servers. Choose **Shades of Purple** via Themes. Saves stage a complete file before replacing the original; external changes prompt a confirmation.
 
+## Python environments
+
+Install and enable the optional Python language extension. In **Language Extensions**, select Python and choose a project interpreter, **Install Python** (a verified portable runtime in Frame tools), or **Create Virtual Environment** (a new project-local environment with pip). Existing environments are never overwritten. Pyright and Python Run use the selected interpreter; confirm installation of existing project requirements after creating the environment. Quick Fix on a missing import can install a matching pinned requirement or all requirements, or let you explicitly choose the package and record it in requirements.txt. **Check updates** in Extensions updates installed official extensions without reinstalling optional extensions or replacing custom JARs.
+
 ## Extensions (API v1)
 
 ### Extension profiles
@@ -204,7 +213,7 @@ Extensions can register validated themes through ExtensionContext.registerTheme(
 
 ## Workbench controls
 
-File > Close Project returns to the welcome screen after checking dirty buffers and active executions. Open File/Folder use native pickers on Windows and macOS, and Zenity/KDialog on Linux when installed; the themed Swing picker remains available as fallback. Stop selected Run reports confirmed exit or incomplete termination. Frame selects compatible installed JDKs for Gradle and the bundled formatter; optionally set FRAME_GRADLE_JAVA_HOME or FRAME_FORMAT_JAVA_HOME. Other language servers must be installed and configured separately.
+File > Close Project returns to the welcome screen after checking dirty buffers and active executions. Open File/Folder use native pickers on Windows and macOS, and Zenity/KDialog on Linux when installed; the themed Swing picker remains available as fallback. Stop selected Run reports confirmed exit or incomplete termination. Frame selects compatible installed JDKs for Gradle and the bundled formatter; optionally set FRAME_GRADLE_JAVA_HOME or FRAME_FORMAT_JAVA_HOME. Optional language extensions must be explicitly installed and enabled; then Frame prepares their supported dependencies automatically.
 
 ## Project-aware completions
 
@@ -264,7 +273,7 @@ Each extension module produces a separate JAR in its own `target/` directory. Th
 
 ### 4. Build all operating systems on GitHub Actions
 
-The manual **Desktop packages** workflow builds on native Windows, macOS and Linux runners in parallel. It defaults to a GitHub **release** rather than Actions artifacts, so successful packages can be downloaded from the repository's Releases page even if Actions artifact storage is exhausted. A draft is used during the build and published as a regular release only when all native tests, packaged-runtime self-tests, archive integrity checks and release asset checks succeed. The title is Frame Editor VERSION (Build NUMBER), based on the Maven frame.release.version property. Release notes include platform downloads, recent changes, validation results and SHA-256 checksums. On every native runner, pinned Python, JavaScript/TypeScript, HTML/CSS and PHP language-server dependencies are installed, and missing real-completion test tools fail the CI job instead of silently skipping those tests. GitHub never publishes an incomplete set; the workflow verifies that the repository is private.
+The manual **Desktop packages** workflow builds on native Windows, macOS and Linux runners in parallel. It defaults to a GitHub **release** rather than Actions artifacts, so successful packages can be downloaded from the repository's Releases page even if Actions artifact storage is exhausted. A draft is used during the build and published as a regular release only when all native tests, packaged-runtime self-tests, archive integrity checks and release asset checks succeed. The title is Frame Editor VERSION (Build NUMBER), with a semantic application version from Maven `frame.release.version` and the workflow run number for diagnostics. Published releases are marked Latest; failed builds remove only their draft, and a subsequent release run cleans abandoned failed/cancelled drafts. Start a new workflow rather than retrying only failed packaging jobs after draft cleanup. Release notes include platform downloads, recent changes, validation results and SHA-256 checksums. On every native runner, pinned Python, JavaScript/TypeScript, HTML/CSS and PHP language-server dependencies are installed, and missing real-completion test tools fail the CI job instead of silently skipping those tests. GitHub never publishes an incomplete set.
 
 From any operating system with an authenticated GitHub CLI:
 
@@ -273,7 +282,7 @@ gh workflow run desktop.yml --repo frame-dev/Frame-Editor -f distribution=releas
 gh run list --repo frame-dev/Frame-Editor --workflow desktop.yml
 ```
 
-After the workflow completes, open **Releases** in the private repository, or download the latest regular release directly:
+After the workflow completes, open **Releases** in the repository, or download the latest regular release directly:
 
 ```sh
 gh release download --repo frame-dev/Frame-Editor --pattern 'FrameEditor-*' --pattern 'SHA256SUMS.txt' --dir target/desktop

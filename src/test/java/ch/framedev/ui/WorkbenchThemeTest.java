@@ -39,11 +39,19 @@ class WorkbenchThemeTest {
                 }
                 e.open(null);
                 Color first = null;
+                var detached = new JScrollPane(new JTextArea("long text ".repeat(80)));
+                var detachedBar = detached.getHorizontalScrollBar();
+                var detachedModel = detachedBar.getModel();
+                Object previousDelegate = detachedBar.getUI();
                 for (String name : java.util.List.of("Shades of Purple", "Light")) {
                     var theme = e.config.themes.values().stream()
                             .filter(t -> t.name().replace(" ", "").equalsIgnoreCase(name.replace(" ", "")))
                             .findFirst().orElseThrow();
                     e.apply(theme);
+                    theme.refreshScrollbars(detached);
+                    assertNotSame(previousDelegate, detachedBar.getUI(), "detached scrollbar must refresh with the theme");
+                    assertSame(detachedModel, detachedBar.getModel());
+                    previousDelegate = detachedBar.getUI();
                     var scroll = e.current().pane.getVerticalScrollBar();
                     assertInstanceOf(FlatScrollBarUI.class, scroll.getUI());
                     assertInstanceOf(FlatScrollBarUI.class, e.current().pane.getHorizontalScrollBar().getUI());

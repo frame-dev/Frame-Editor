@@ -99,7 +99,8 @@ public final class Platform {
     }
     public static void applyEnvironment(Map<String,String> env) {
         if(WINDOWS)env.keySet().removeIf(k->k.equalsIgnoreCase("PATH")&&!k.equals("PATH"));
-        env.put("PATH",path());
+        Path managedNode = ManagedToolDownloads.nodeBin();
+        env.put("PATH", managedNode == null ? path() : managedNode + File.pathSeparator + path());
         for(String name:TOOL_ENV) {
             if(env.containsKey(name) || (WINDOWS && env.keySet().stream().anyMatch(k->k.equalsIgnoreCase(name))))continue;
             String value=environment(name);
