@@ -55,9 +55,29 @@ final class ProjectRunners {
             return start(mode,d,entry);
         }catch(IOException|RuntimeException ex){editor.error(ex);return true;}
     }
-    private record Pending(ProjectRunner.Mode mode,AtomicBoolean cancelled) {}
+    private record Pending(ProjectRunner.Mode mode,AtomicBoolean cancelled,ExtensionHost.RunnerEntry runner,RunnerEvents events) {}
+    private record Active(ExtensionHost.RunnerEntry runner,RunnerEvents events) {}
+    private Active active;
+    private final DefaultListModel<ProjectRunner.Diagnostic> diagnostics=new DefaultListModel<>();
+    private final JList<ProjectRunner.Diagnostic> diagnosticList=new JList<>(diagnostics);
+    private final JScrollPane diagnosticPanel=new JScrollPane(diagnosticList);
     private Pending pending;
-    ProjectRunners(Editor editor){this.editor=editor;}
+    ProjectRunners(Editor editor){this.editor=editor;
+        diagnosticList.setCellRenderer((list,value,index,selected,focus)->new DefaultListCellRenderer().getListCellRendererComponent(list,value.severity()+" · "+value.file().getFileName()+":"+value.line()+":"+value.column()+" · "+value.message(),index,selected,focus));
+        diagnosticList.addMouseListener(new java.awt.event.MouseAdapter(){public void mouseClicked(java.awt.event.MouseEvent event){if(event.getClickCount()==2)openDiagnostic(diagnosticList.getSelectedValue());}});
+    }
+    private void openDiagnostic(ProjectRunner.Diagnostic diagnostic){
+        if(diagnostic==null)return;try{editor.open(diagnostic.file());var d=editor.current();if(d!=null&&diagnostic.file().equals(d.path)){int line=Math.min(d.area.getLineCount()-1,diagnostic.line()-1);int offset=Math.min(d.area.getLineEndOffset(line),d.area.getLineStartOffset(line)+diagnostic.column()-1);d.area.setCaretPosition(Math.min(d.area.getDocument().getLength(),offset));}}catch(Exception ex){editor.error(ex);}
+    }
+    private void diagnostics(Path root,RunnerEvents events,List<ProjectRunner.Diagnostic> values){
+        SwingUtilities.invokeLater(()->{if(!sameProject(root)||!editor.isDisplayable()||active==null&&pending==null||active!=null&&active.events()!=events&& (pending==null||pending.events()!=events))return;
+            boolean first=diagnostics.isEmpty();for(var value:values){if(diagnostics.size()>=500)break;try{Path file=root.resolve(value.file()).toRealPath();if(!file.startsWith(root)||!Files.isRegularFile(file))continue;var safe=new ProjectRunner.Diagnostic(file,value.line(),value.column(),value.severity(),value.message());if(!diagnostics.contains(safe))diagnostics.addElement(safe);}catch(IOException|RuntimeException ignored){}}
+            if(first&&!diagnostics.isEmpty())editor.notifyUser("Runner diagnostics","Build/run diagnostics are available.",false,"View diagnostics",()->{editor.terminals.panel("Runner diagnostics",diagnosticPanel);});});
+    }
+    void reconcile(){
+        var all=editor.allExtensionRunners();if(pending!=null&&!all.contains(pending.runner())){pending.events().disable();stopPending();}
+        if(active!=null&&!all.contains(active.runner())){active.events().disable();editor.terminals.stopRunner(active.events());active=null;diagnostics.clear();editor.terminals.removeTool("Runner diagnostics");}
+    }
     private List<ExtensionHost.RunnerEntry> entries(DocumentTab d){
         return d==null||d.readOnly()||d.path==null||d.language==null?List.of():editor.extensionRunners(LanguagePacks.id(d.language));
     }
@@ -66,6 +86,7 @@ final class ProjectRunners {
     boolean stopPending(){
         if(pending==null)return false;
         pending.cancelled().set(true);
+        pending.events().cancel();
         pending=null;
         editor.actions.get("stopRun").setEnabled(false);
         editor.status.setText("Runner preparation cancelled");
@@ -78,6 +99,10 @@ final class ProjectRunners {
         if(editor.terminals.externalDebugActive()){editor.terminals.stopAutomatic();return true;}
         return false;
     }
+    static boolean matchesProject(Path root,ProjectRunner.ProjectType type){
+        for(String marker:type.markers())try(var matches=Files.newDirectoryStream(root,marker)){for(Path match:matches)if(Files.isRegularFile(match,LinkOption.NOFOLLOW_LINKS))return true;}catch(IOException|RuntimeException ignored){}return false;
+    }
+    private static boolean detects(Path root,ExtensionHost.RunnerEntry entry){return entry.runner().descriptor().projectTypes().stream().anyMatch(type->matchesProject(root,type));}
     private Path settings(Path root,String language){
         String key=UUID.nameUUIDFromBytes((root+"|"+language).getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
         return Yaml.HOME.resolve("runner-configs").resolve(key+".json");
@@ -101,15 +126,21 @@ final class ProjectRunners {
             var runner=new JComboBox<>(all.toArray(ExtensionHost.RunnerEntry[]::new));
             var active=entries(d);
             if(saved!=null)all.stream().filter(r->r.id().equals(saved.runnerId())).findFirst().ifPresent(runner::setSelectedItem);
-            else if(!active.isEmpty())runner.setSelectedItem(active.getFirst());
+            else if(!active.isEmpty())runner.setSelectedItem(active.stream().filter(r->detects(root,r)).findFirst().orElse(active.getFirst()));
+            else all.stream().filter(r->detects(root,r)).findFirst().ifPresent(runner::setSelectedItem);
             var source=new JTextField(saved==null?(d==null||d.path==null?"":d.path.toString()):saved.source(),28);
             var target=new JTextField(28);
             var directory=new JTextField(28);
             var args=new JTextArea(4,28);
             var env=new JTextArea(4,28);
+            var template=new JComboBox<ProjectRunner.ConfigTemplate>();
+            var templateButton=new JButton("Use template");
+            var projectType=new JLabel("");
+            templateButton.addActionListener(e->{var t=(ProjectRunner.ConfigTemplate)template.getSelectedItem();if(t==null)return;target.setText(t.target());directory.setText(t.directory());args.setText(String.join("\n",t.arguments()));env.setText(t.environment().entrySet().stream().map(v->v.getKey()+"="+v.getValue()).collect(java.util.stream.Collectors.joining("\n")));});
             Runnable load=()->{
                 try{
                     var selected=(ExtensionHost.RunnerEntry)runner.getSelectedItem();
+                    var descriptor=selected.runner().descriptor();template.setModel(new DefaultComboBoxModel<>(descriptor.templates().toArray(ProjectRunner.ConfigTemplate[]::new)));templateButton.setEnabled(template.getItemCount()>0);projectType.setText(descriptor.projectTypes().stream().filter(t->matchesProject(root,t)).map(ProjectRunner.ProjectType::title).findFirst().orElse("No project type detected"));
                     Config c=Files.isRegularFile(settings(root,selected.id()))?config(root,selected.id()):config(root,selected.language());
                     target.setText(c.target());directory.setText(c.directory());
                     args.setText(String.join("\n",c.arguments()));
@@ -122,6 +153,7 @@ final class ProjectRunners {
             var sourceRow=new JPanel(new BorderLayout(6,0));sourceRow.add(source);sourceRow.add(pick,BorderLayout.EAST);
             var content=new JPanel(new GridLayout(0,1,4,4));
             content.add(new JLabel("Installed extension runner"));content.add(runner);
+            content.add(projectType);var templateRow=new JPanel(new BorderLayout(6,0));templateRow.add(template);templateRow.add(templateButton,BorderLayout.EAST);content.add(templateRow);
             content.add(new JLabel("Source file in project (relative or absolute)"));content.add(sourceRow);
             content.add(new JLabel("Optional project target (e.g. CMake executable or .csproj)"));content.add(target);
             content.add(new JLabel("Optional run directory (relative to project or absolute)"));content.add(directory);
@@ -184,7 +216,10 @@ final class ProjectRunners {
             if(cwd!=null&&!Files.isDirectory(cwd))throw new IOException("Run directory does not exist: "+cwd);
         }catch(IOException|InvalidPathException ex){editor.error(new IOException(ex.getMessage(),ex));return true;}
         var request=new ProjectRunner.Request(mode,root,file,LanguagePacks.id(d.language),c.target(),c.arguments(),c.environment(),cwd);
-        var job=new Pending(mode,new AtomicBoolean());
+        var eventRef=new java.util.concurrent.atomic.AtomicReference<RunnerEvents>();
+        diagnostics.clear();
+        var events=new RunnerEvents(runner.runner(),request,values->diagnostics(root,eventRef.get(),values));eventRef.set(events);
+        var job=new Pending(mode,new AtomicBoolean(),runner,events);
         pending=job;
         editor.status.setText("Preparing "+runner.title()+"...");
         editor.actions.get("stopRun").setEnabled(true);
@@ -211,13 +246,13 @@ final class ProjectRunners {
                 editor.actions.get("stopRun").setEnabled(false);
                 editor.debugger.updateControls();
                 if(job.cancelled().get()||!editor.isDisplayable()||!entries(d).contains(selected)||!sameProject(root)||d.dirty||!Objects.equals(file,d.path)){
-                    discard(prepared);editor.status.setText("Runner preparation cancelled");return;
+                    events.cancel();discard(prepared);editor.status.setText("Runner preparation cancelled");return;
                 }
-                if(error!=null){editor.notifyUser(selected.title()+" failed",Objects.toString(error.getMessage(),error.toString()),true);return;}
-                if(prepared==null)return;
-                if(editor.terminals.automaticRunBusy()){discard(prepared);editor.notifyUser("Runner not started","Another command is running.",false);return;}
+                if(error!=null){events.fail(Objects.toString(error.getMessage(),error.toString()));editor.notifyUser(selected.title()+" failed",Objects.toString(error.getMessage(),error.toString()),true);return;}
+                if(prepared==null){events.cancel();return;}
+                if(editor.terminals.automaticRunBusy()){events.fail("Another command is running");discard(prepared);editor.notifyUser("Runner not started","Another command is running.",false);return;}
                 String title=mode==ProjectRunner.Mode.DEBUG?DEBUG_TITLE+selected.title():mode+" - "+selected.title();
-                editor.terminals.execute(root,title,RunnerProcess.command(prepared),Map.of());
+                active=new Active(selected,events);editor.terminals.executeRunner(root,title,RunnerProcess.command(prepared),Map.of(),events);
             });
         });
         return true;

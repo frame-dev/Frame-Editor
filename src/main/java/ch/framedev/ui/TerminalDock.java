@@ -35,6 +35,7 @@ final class TerminalDock extends JTabbedPane {
     private final Editor editor;
     final DockManager docks;
     private final java.util.Map<Component, Shell> runs = new java.util.IdentityHashMap<>();
+    private final java.util.Map<Component, RunnerEvents> runnerEvents = new java.util.IdentityHashMap<>();
     // One automatic Run/Test/Build console per editor. The + button still opens separate shells.
     private final java.util.Set<Component> automaticTabs =
             java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
@@ -95,6 +96,7 @@ final class TerminalDock extends JTabbedPane {
 
     boolean automaticRunBusy(){Component tab=automaticTab();return tab!=null&&(!(tab instanceof Session)||runs.containsKey(tab)||stopping.contains(tab));}
     boolean externalDebugActive(){Component tab=automaticTab();int i=tab==null?-1:indexOfComponent(tab);return i>=0&&automaticRunBusy()&&getTitleAt(i).startsWith(ProjectRunners.DEBUG_TITLE);}
+    void stopRunner(RunnerEvents observer){for(var entry:List.copyOf(runnerEvents.entrySet()))if(entry.getValue()==observer){setSelectedComponent(entry.getKey());stopSelected();return;}}
     void stopAutomatic(){Component tab=automaticTab();if(tab!=null){setSelectedComponent(tab);stopSelected();}}
 
     boolean hasActiveRuns() { return runs.values().stream().anyMatch(shell -> shell.process.isAlive()) || !stopping.isEmpty(); }
@@ -114,6 +116,7 @@ final class TerminalDock extends JTabbedPane {
         int index = indexOfComponent(tab);
         if (index < 0) return;
         String title = getTitleAt(index);
+        RunnerEvents observer=runnerEvents.get(tab);if(observer!=null)observer.stopRequested();
         setTitleAt(index, title + " | stopping");
         updateStop();
         Thread.startVirtualThread(() -> {
@@ -175,7 +178,7 @@ final class TerminalDock extends JTabbedPane {
 
     void execute(
             Path directory, String title, List<String> args, java.util.Map<String, String> env) {
-        execute(directory, title, args, env, null);
+        execute(directory, title, args, env, (Runnable)null);
     }
 
     void execute(Path directory, String title, List<String> args, java.util.Map<String, String> env,
@@ -183,6 +186,9 @@ final class TerminalDock extends JTabbedPane {
         start(directory, title, true, () -> Runners.launchCommand(args), env, onSuccess);
     }
 
+    void executeRunner(Path directory,String title,List<String> args,java.util.Map<String,String> env,RunnerEvents events){
+        start(directory,title,true,()->Runners.launchCommand(args),env,null,events);
+    }
     private interface Command {
         List<String> resolve() throws IOException;
     }
@@ -202,6 +208,9 @@ final class TerminalDock extends JTabbedPane {
 
     private void start(Path path, String title, boolean run, Command command,
                        java.util.Map<String, String> environment, Runnable onSuccess) {
+        start(path,title,run,command,environment,onSuccess,null);
+    }
+    private void start(Path path,String title,boolean run,Command command,java.util.Map<String,String> environment,Runnable onSuccess,RunnerEvents observer) {
         var pending =
                 new JLabel(run ? "Starting program…" : "Starting shell…", SwingConstants.CENTER);
         pending.setName("frameTerminalPending");
@@ -210,6 +219,7 @@ final class TerminalDock extends JTabbedPane {
                 || stopping.contains(previous))) {
             setSelectedComponent(previous);
             editor.showTerminal(true);
+            if(observer!=null)observer.fail("Another command is running");
             if (onSuccess != null) editor.projectStatus("Dependency refresh not started: another command is running", true);
             editor.notifyUser("A command is already running",
                     "Stop it or wait for it to finish before starting another Run, Test or Build.", false);
@@ -220,6 +230,7 @@ final class TerminalDock extends JTabbedPane {
         } else {
             int index = indexOfComponent(previous);
             automaticTabs.remove(previous);
+            runnerEvents.remove(previous);
             setComponentAt(index, pending);
             setTitleAt(index, title);
             setIconAt(index, new Glyph("run", 16));
@@ -227,6 +238,7 @@ final class TerminalDock extends JTabbedPane {
             ((Session) previous).close();
         }
         if (run) automaticTabs.add(pending);
+        if(observer!=null)runnerEvents.put(pending,observer);
         setSelectedComponent(pending);
         editor.showTerminal(true);
 
@@ -234,7 +246,7 @@ final class TerminalDock extends JTabbedPane {
         new SwingWorker<Shell, Void>() {
             @Override
             protected Shell doInBackground() throws IOException {
-                return Shell.start(path, command.resolve(), environment);
+                return Shell.start(path, command.resolve(), environment,observer);
             }
 
             @Override
@@ -245,9 +257,11 @@ final class TerminalDock extends JTabbedPane {
                     int index = indexOfComponent(pending);
                     if (index < 0) {
                         connector.close();
+                        if(observer!=null)observer.cancel();
                         return;
                     }
                     var session = new Session(editor);
+                    runnerEvents.remove(pending);if(observer!=null){runnerEvents.put(session,observer);observer.started();}
                     session.setTtyConnector(connector);
                     if (run) {
                         runs.put(session, connector);
@@ -257,6 +271,7 @@ final class TerminalDock extends JTabbedPane {
                                 .thenAcceptAsync(
                                         process -> {
                                             int tab = indexOfComponent(session);
+                                            runnerEvents.remove(session);if(observer!=null)observer.exited(process.exitValue());
                                             if (!stopping.contains(session)) {
                                                 runs.remove(session);
                                                 updateStop();
@@ -285,6 +300,7 @@ final class TerminalDock extends JTabbedPane {
                         | RuntimeException
                         | LinkageError ex) {
                     if (connector != null) connector.close();
+                    if(observer!=null){runnerEvents.remove(pending);observer.fail(java.util.Objects.toString(ex.getMessage(),"Process startup failed"));}
                     if (indexOfComponent(pending) >= 0) {
                         close(pending);
                         Throwable cause = ex instanceof ExecutionException ? ex.getCause() : ex;
@@ -312,6 +328,7 @@ final class TerminalDock extends JTabbedPane {
     private void close(Component tab) {
         if (indexOfComponent(tab) < 0) return;
         runs.remove(tab);
+        RunnerEvents observer=runnerEvents.remove(tab);if(observer!=null)observer.cancel();
         automaticTabs.remove(tab);
         stopping.remove(tab);
         docks.forget(tab);
@@ -329,6 +346,7 @@ final class TerminalDock extends JTabbedPane {
     private static final class Shell extends ProcessTtyConnector {
         private final PtyProcess process;
         private final String command;
+        private final RunnerEvents observer;
 
         static List<String> shellCommand(String program) throws IOException {
             boolean windows = System.getProperty("os.name").startsWith("Windows");
@@ -350,7 +368,7 @@ final class TerminalDock extends JTabbedPane {
         }
 
         static Shell start(
-                Path directory, List<String> command, java.util.Map<String, String> environment)
+                Path directory, List<String> command, java.util.Map<String, String> environment,RunnerEvents observer)
                 throws IOException {
             if (!Files.isDirectory(directory)) throw new IOException("Directory no longer exists");
             boolean windows = System.getProperty("os.name").startsWith("Windows");
@@ -370,15 +388,20 @@ final class TerminalDock extends JTabbedPane {
                             .setInitialRows(12)
                             .setUseWinConPty(windows)
                             .start();
-            return new Shell(process, command);
+            return new Shell(process, command,observer);
         }
 
-        private Shell(PtyProcess process, List<String> command) {
+        private Shell(PtyProcess process, List<String> command,RunnerEvents observer) {
             super(process, StandardCharsets.UTF_8, command);
             this.process = process;
             this.command = command.getFirst();
+            this.observer=observer;
         }
 
+        @Override public int read(char[] buffer,int offset,int length)throws IOException {
+            try{int count=super.read(buffer,offset,length);if(observer!=null){if(count>0)observer.output(buffer,offset,count);else if(count<0)observer.readerEnded();}return count;}
+            catch(IOException ex){if(observer!=null)observer.readerEnded();throw ex;}
+        }
         @Override
         public String getName() {
             return command;

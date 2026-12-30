@@ -66,6 +66,7 @@ class ExtensionConsoleTest {
                         var console=c.openConsole("demo","Demo");
                         console.append("third-party public API");
                     });
+                    c.registerCommand("side","Open side console",()->c.openConsole("side","Side",ExtensionContext.DockPosition.LEFT).append("side console"));
                 }
             }
             """);
@@ -87,6 +88,12 @@ class ExtensionConsoleTest {
                 var opened=find(bottom,ExtensionConsolePanel.class,"extensionConsole");assertNotNull(opened);
                 action.actionPerformed(new java.awt.event.ActionEvent(editor,0,"open"));
                 assertSame(opened,find(bottom,ExtensionConsolePanel.class,"extensionConsole"));
+                var side=editor.actions.get("extension.console.sample.side");assertNotNull(side);side.actionPerformed(new java.awt.event.ActionEvent(editor,0,"side"));
+                var left=editor.terminals.docks.group(DockManager.Position.LEFT);
+                var other=find(left,ExtensionConsolePanel.class,"extensionConsole");assertNotNull(other);assertNotSame(opened,other);
+                editor.terminals.docks.move(other,DockManager.Position.RIGHT);
+                side.actionPerformed(new java.awt.event.ActionEvent(editor,0,"side"));
+                assertSame(other,find(editor.terminals.docks.group(DockManager.Position.RIGHT),ExtensionConsolePanel.class,"extensionConsole"));
                 return opened;
             });
             var output=edt(()->find(console,JTextArea.class,"extensionConsoleOutput"));

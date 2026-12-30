@@ -472,10 +472,30 @@ final class ExtensionHost implements AutoCloseable {
                             throw new IllegalArgumentException("Invalid project runner");
                         String runnerId=plugin.id()+":"+language.toLowerCase(java.util.Locale.ROOT)+":"+title;
                         if(stagedRunners.stream().anyMatch(r->r.id().equals(runnerId)))throw new IllegalArgumentException("Duplicate project runner "+title);
-                        stagedRunners.add(new RunnerEntry(runnerId,language,title,Set.copyOf(modes),(request,tools)->{
-                            lifetime.check();
-                            try{var result=runner.prepare(request,tools);lifetime.check();return Objects.requireNonNull(result);}
-                            catch(LinkageError|ServiceConfigurationError|AssertionError ex){rethrowFatal(ex);throw new IOException("Extension runner failed: "+failureMessage(ex),ex);}
+                        var descriptor=Objects.requireNonNull(runner.descriptor());
+                        stagedRunners.add(new RunnerEntry(runnerId,language,title,Set.copyOf(modes),new ProjectRunner(){
+                            public Descriptor descriptor(){return descriptor;}
+                            public Plan prepare(Request request,Tools tools)throws Exception{
+                                lifetime.check();
+                                try{
+                                    var result=runner.prepare(request,new Tools(){
+                                        public Path executable(String name)throws IOException{return tools.executable(name);}
+                                        public Path pythonInterpreter(Path project,Path source)throws IOException{return tools.pythonInterpreter(project,source);}
+                                        public boolean cancelled(){return tools.cancelled()||!lifetime.live;}
+                                        public Path provision(String id,List<ExtensionContext.ManagedArtifact> artifacts)throws Exception{
+                                            if(cancelled())throw new IOException("Runner cancelled");
+                                            Path tool=installManagedTool(id,artifacts);
+                                            if(cancelled())throw new IOException("Runner cancelled");
+                                            return tool;
+                                        }
+                                    });lifetime.check();return Objects.requireNonNull(result);
+                                }catch(LinkageError|ServiceConfigurationError|AssertionError ex){rethrowFatal(ex);throw new IOException("Extension runner failed: "+failureMessage(ex),ex);}
+                            }
+                            public List<Diagnostic> onEvent(Event event)throws Exception{
+                                if(!lifetime.live)return List.of();
+                                try{return List.copyOf(runner.onEvent(event));}
+                                catch(LinkageError|ServiceConfigurationError|AssertionError ex){rethrowFatal(ex);throw new IOException("Extension runner callback failed: "+failureMessage(ex),ex);}
+                            }
                         }));
                     }
                     public void registerFormatter(String language,String title,ExtensionContext.Formatter formatter) {
@@ -623,6 +643,7 @@ final class ExtensionHost implements AutoCloseable {
         nativeInstallers.remove(name);
         formatters.remove(name);
         runners.remove(name);
+        editor.projectRunners.reconcile();
         workbenchEvents.remove(name);
         var entry = loaded.remove(name);
         if (entry == null) return;
