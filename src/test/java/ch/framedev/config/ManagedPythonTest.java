@@ -41,7 +41,7 @@ class ManagedPythonTest {
         Files.writeString(existing.resolve("keep.txt"),"existing environment");
         Path python=ManagedPython.createEnvironment(project,".venv-frame",base);
         assertEquals("existing environment",Files.readString(existing.resolve("keep.txt")));
-        assertTrue(python.startsWith(project.resolve(".venv-frame")));
+        assertTrue(python.toRealPath().startsWith(project.resolve(".venv-frame").toRealPath()), "Interpreter must remain in the created project-local environment");
         PythonInterpreters.select(project,python);
         var selected=PythonInterpreters.resolve(project,null);
         assertTrue(selected.usable(),selected.problem());
