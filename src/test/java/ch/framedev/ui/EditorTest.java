@@ -1138,10 +1138,11 @@ class EditorTest {
     void nativeLinuxCompletionAndTyping(@TempDir Path project) throws Exception {
         Assumptions.assumeTrue(Platform.LINUX && "true".equals(System.getenv("FRAME_REQUIRE_NATIVE_KEYS")));
         assertFalse(GraphicsEnvironment.isHeadless(), "Linux keyboard test requires Xvfb");
-        Files.writeString(project.resolve("Helper.java"),
-                "class Helper { public String frameUniqueMethod() { return \"ok\"; } }");
-        String source = "class Main { void run() { new Helper().frameUniqueM; } }";
-        Path file = Files.writeString(project.resolve("Main.java"), source);
+        Path sourceFolder = Files.createDirectories(project.resolve("src/demo"));
+        Files.writeString(sourceFolder.resolve("Helper.java"),
+                "package demo; public class Helper { public String frameUniqueMethod() { return \"ok\"; } }");
+        String source = "package demo; class Main { void run() { new Helper().frameUniqueM; } }";
+        Path file = Files.writeString(sourceFolder.resolve("Main.java"), source);
         Editor editor = onEdt(() -> {
             var e = new Editor(new String[0]);
             e.folder(project);
@@ -1154,6 +1155,14 @@ class EditorTest {
         });
         try {
             var tab = onEdt(editor::current);
+            var completionStatus = new java.util.concurrent.atomic.AtomicReference<String>("");
+            onEdt(() -> {
+                tab.completion.status = msg -> {
+                    completionStatus.set(msg);
+                    editor.status.setText(msg);
+                };
+                return null;
+            });
             Robot robot = new Robot();
             robot.setAutoDelay(35);
             await(() -> tab.area.isFocusOwner());
@@ -1168,13 +1177,20 @@ class EditorTest {
             Thread.sleep(400);
             assertFalse(onEdt(tab.completion::isPopupVisible));
             chord(robot, false);
+            long keyDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (!completionStatus.get().startsWith("Language server:")) {
+                if (System.nanoTime() >= keyDeadline)
+                    fail("Ctrl+Space did not request LSP completion; status=" + completionStatus.get());
+                Thread.sleep(50);
+            }
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(90);
             while (!onEdt(() -> tab.completion.isPopupVisible() &&
                     tab.completion.getCompletionProvider().getCompletions(tab.area).stream()
                             .anyMatch(c -> c.getInputText().contains("frameUniqueMethod")))) {
-                if (System.nanoTime() >= deadline) fail("JDT completion did not appear: " + onEdt(() -> editor.status.getText()));
+                if (System.nanoTime() >= deadline) fail("JDT completion did not appear: " + completionStatus.get());
                 Thread.sleep(500);
-                if (onEdt(() -> editor.status.getText().equals("Language server: no matching suggestions"))) chord(robot, false);
+                if (completionStatus.get().equals("Language server: no matching suggestions")
+                        || completionStatus.get().startsWith("Language server not ready:")) chord(robot, false);
             }
             tap(robot, KeyEvent.VK_T);
             robot.waitForIdle();

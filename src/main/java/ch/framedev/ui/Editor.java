@@ -46,6 +46,28 @@ public class Editor extends JFrame {
     final Debugger debugger = new Debugger(this);
     private final ExtensionHost extensions = new ExtensionHost(this);
     private int terminalHeight = 250;
+    private final KeyEventDispatcher completionKeys = this::dispatchLinuxCompletion;
+
+    // Handle only the editor's configured completion chord at the focus manager.
+    // Linux Swing/IME processing can otherwise bypass a focused InputMap for Ctrl+Space.
+    private boolean dispatchLinuxCompletion(KeyEvent event) {
+        if (!Platform.LINUX || event.getID() != KeyEvent.KEY_PRESSED || event.isConsumed()
+                || config == null || !isActive() || !config.keys.data().containsKey("complete"))
+            return false;
+        Component owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+        if (owner == null || SwingUtilities.getWindowAncestor(owner) != this) return false;
+        DocumentTab tab = documents.values().stream().filter(d -> d.area == owner).findFirst().orElse(null);
+        if (tab == null) return false;
+        KeyStroke stroke = KeyStroke.getKeyStrokeForEvent(event);
+        KeyStroke primary = Platform.shortcut(config.keys.str("complete"));
+        KeyStroke alternate = KeyStroke.getKeyStroke("ctrl shift SPACE");
+        boolean fallback = alternate.equals(stroke) && config.keys.data().keySet().stream()
+                .noneMatch(id -> alternate.equals(Platform.shortcut(config.keys.str(id))));
+        if (!stroke.equals(primary) && !fallback) return false;
+        event.consume();
+        tab.completion.showSuggestions();
+        return true;
+    }
 
     public Editor(String[] args) throws IOException {
         super("Frame Editor");
@@ -72,6 +94,8 @@ public class Editor extends JFrame {
         setLocationRelativeTo(null);
         for (String arg : args) openPath(Path.of(arg));
         extensions.start();
+        if (Platform.LINUX) KeyboardFocusManager.getCurrentKeyboardFocusManager()
+                .addKeyEventDispatcher(completionKeys);
     }
 
     public void openPath(Path path) {
@@ -869,6 +893,8 @@ public class Editor extends JFrame {
 
     @Override
     public void dispose() {
+        if (Platform.LINUX) KeyboardFocusManager.getCurrentKeyboardFocusManager()
+                .removeKeyEventDispatcher(completionKeys);
         sessions.close();
         extensions.close();
         debugger.stop();
