@@ -67,6 +67,8 @@ public class Config {
                 servers.put(id, command);
             }
         }
+        // Existing profiles predate built-in XML; preserve explicit commands but add the new default.
+        if(settings.flag("languageServers"))servers.putIfAbsent("xml",LanguagePacks.forLanguage("xml").orElseThrow().command());
         settings.number("terminalFontSize", 8, 72);
         settings.flag("terminalUseFileDirectory");
         settings.flag("zoomWithCtrl");

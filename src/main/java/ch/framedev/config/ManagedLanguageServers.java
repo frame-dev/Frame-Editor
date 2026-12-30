@@ -73,6 +73,7 @@ public final class ManagedLanguageServers {
 
     private static boolean updateNative(String id, List<String> declared, List<ManagedArtifact> contributed) throws Exception {
         if (override(declared)) return false;
+        if(ManagedXmlLanguageServer.defaultCommand(id,declared))return ManagedXmlLanguageServer.ensure(directory(id));
         String program = declared.getFirst();
         Path previous = nativeExecutable(id, program);
         if (previous == null) {
@@ -100,6 +101,9 @@ public final class ManagedLanguageServers {
             var explicit = Yaml.read(Yaml.HOME.resolve("executables.yml"));
             if (explicit.data().containsKey(declared.getFirst())) return declared;
         } catch (Exception ignored) {}
+        if(ManagedXmlLanguageServer.defaultCommand(id,declared)){
+            var managed=ManagedXmlLanguageServer.command(directory(id));if(!managed.isEmpty())return managed;
+        }
         Path exe = nativeExecutable(id, declared.getFirst());
         if (exe == null) exe = ManagedToolchainServers.executable(id, declared.getFirst());
         if (exe == null) exe = executable(active(id), declared.getFirst());
@@ -118,7 +122,7 @@ public final class ManagedLanguageServers {
     public static synchronized boolean due(String id, List<String> declared, List<String> packages,
                                             List<ManagedArtifact> contributed) {
         if (declared == null || declared.isEmpty() || !declared.getFirst().matches("[a-zA-Z0-9_.-]+")) return false;
-        if (packages.isEmpty() && artifacts(id, contributed).isEmpty() && !ManagedToolchainServers.supports(id)) return false;
+        if (packages.isEmpty() && artifacts(id, contributed).isEmpty() && !ManagedToolchainServers.supports(id) && !ManagedXmlLanguageServer.defaultCommand(id,declared)) return false;
         try { packages.forEach(ManagedLanguageServers::spec); }
         catch (IllegalArgumentException ex) { return false; }
         String key = directory(id) + "|" + declared + "|" + packages + "|" + contributed;
