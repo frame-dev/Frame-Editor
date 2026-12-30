@@ -57,6 +57,8 @@ public interface ExtensionContext {
     default void showToolPanel(String id,String title,javax.swing.JComponent panel) { throw new UnsupportedOperationException(); }
     /** Show a tool panel on the right by default; user docking preferences remain authoritative. */
     default void showRightToolPanel(String id,String title,javax.swing.JComponent panel) { showToolPanel(id,title,panel); }
+    /** Open or reveal an extension-owned console, default bottom; EDT after activation only. */
+    default ExtensionConsole openConsole(String id,String title) { throw new UnsupportedOperationException("Extension consoles are unavailable"); }
     /** Remove the extension-owned panel without affecting other tools. */
     default void hideToolPanel(String id) { throw new UnsupportedOperationException(); }
     /** Install a platform-selected, checksum-pinned tool into the extension's Frame-local directory. Worker thread only. */

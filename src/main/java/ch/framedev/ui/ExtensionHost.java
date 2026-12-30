@@ -37,7 +37,7 @@ final class ExtensionHost implements AutoCloseable {
     List<RunnerEntry> runners(String language){return runners.values().stream().flatMap(List::stream).filter(r->r.language().equalsIgnoreCase(language)).toList();}
     private final Map<String,List<FormatterEntry>> formatters = new LinkedHashMap<>();
     List<FormatterEntry> formatters(String language) { return formatters.values().stream().flatMap(List::stream).filter(f -> f.language().equalsIgnoreCase(language)).toList(); }
-    private record Loaded(URLClassLoader loader, Lifetime lifetime, List<FrameExtension> plugins, List<String> actions, List<ProvisionTask> provisioners, Map<String,String> panels) {}
+    private record Loaded(URLClassLoader loader, Lifetime lifetime, List<FrameExtension> plugins, List<String> actions, List<ProvisionTask> provisioners, Map<String,String> panels, Map<String,ExtensionConsolePanel> consoles) {}
     private static final class ProvisionTask {
         final String id,title;
         final ExtensionContext.Provisioner callback;
@@ -281,6 +281,7 @@ final class ExtensionHost implements AutoCloseable {
         var installedThemes = new ArrayList<ThemeContribution>();
         var commands = new ArrayList<String>();
         var panels = new LinkedHashMap<String,String>();
+        var consoles = new LinkedHashMap<String,ExtensionConsolePanel>();
         var contributed = new LinkedHashMap<String,List<String>>();
         var npm = new LinkedHashMap<String,List<String>>();
         var artifacts = new LinkedHashMap<String,List<ExtensionContext.ManagedArtifact>>();
@@ -348,10 +349,30 @@ final class ExtensionHost implements AutoCloseable {
                         Path file=dataDirectory().resolve(key(id)+".txt");
                         synchronized(ExtensionHost.this){if(value==null)Files.deleteIfExists(file);else Sessions.write(file,value);}
                     }
+                    public ExtensionConsole openConsole(String id,String title){
+                        requireUi();if(lifetime.initializing)throw new IllegalStateException("Open consoles from commands after activation");
+                        String panelKey=plugin.id()+"."+key(id);
+                        var existing=consoles.get(panelKey);
+                        if(existing!=null&&!existing.isClosed()){
+                            editor.terminals.panel(panels.get(panelKey),existing);return existing;
+                        }
+                        var ref=new ExtensionConsolePanel[1];
+                        var console=new ExtensionConsolePanel(()->{
+                            if(consoles.remove(panelKey,ref[0])){
+                                String caption=panels.remove(panelKey);if(caption!=null)editor.terminals.removeTool(caption);
+                            }
+                        });
+                        ref[0]=console;
+                        showToolPanel(id,title,console);
+                        consoles.put(panelKey,console);
+                        editor.terminals.docks.onHide(console,console::close);
+                        return console;
+                    }
                     public void showToolPanel(String id,String title,JComponent panel){
                         requireUi();if(lifetime.initializing)throw new IllegalStateException("Open tool panels from commands after activation");
                         String panelKey=plugin.id()+"."+key(id);
                         String caption=plugin.name()+": "+title+" ["+panelKey+"]";
+                        var existingConsole=consoles.remove(panelKey);if(existingConsole!=null)existingConsole.close();
                         String previous=panels.put(panelKey,caption);
                         if(previous!=null)editor.terminals.removeTool(previous);
                         editor.terminals.panel(caption,Objects.requireNonNull(panel));
@@ -364,7 +385,9 @@ final class ExtensionHost implements AutoCloseable {
                         showToolPanel(id,title,panel);
                     }
                     public void hideToolPanel(String id){
-                        requireUi();String caption=panels.remove(plugin.id()+"."+key(id));
+                        requireUi();String panelKey=plugin.id()+"."+key(id);
+                        var console=consoles.remove(panelKey);if(console!=null)console.close();
+                        String caption=panels.remove(panelKey);
                         if(caption!=null)editor.terminals.removeTool(caption);
                     }
                     private Path toolBase(String id)throws IOException {
@@ -498,7 +521,7 @@ final class ExtensionHost implements AutoCloseable {
                 editor.config.themes.put(item.theme().name(),item.theme());
             }
             lifetime.initializing = false;
-            loaded.put(name, new Loaded(loader, lifetime, plugins, commands,List.copyOf(stagedProvisioners),panels));
+            loaded.put(name, new Loaded(loader, lifetime, plugins, commands,List.copyOf(stagedProvisioners),panels,consoles));
             languages.put(name,contributed);
             npmInstallers.put(name,npm);
             nativeInstallers.put(name,artifacts);
@@ -556,6 +579,8 @@ final class ExtensionHost implements AutoCloseable {
         var entry = loaded.remove(name);
         if (entry == null) return;
         entry.lifetime().stop();
+        entry.consoles().values().forEach(ExtensionConsolePanel::close);
+        entry.consoles().clear();
         entry.panels().values().forEach(editor.terminals::removeTool);
         entry.panels().clear();
         removeCommands(entry.actions());
