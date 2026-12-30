@@ -146,6 +146,12 @@ The **Syntax** tab lets you edit keyword, string, comment, function, number, typ
 
 Code highlighting uses lexical rules. For example, calls are recognized by a following parenthesis and type names by capitalization. Some identifiers can be ambiguous without compiler information.
 
+### XML and Gradle highlighting
+
+XML files (including Maven `pom.xml`, XSD, SVG, FXML and IntelliJ `.iml`) use the stateful XML lexer: tag names, attributes, values, comments, CDATA and entities follow your active theme. Maven-style property references such as `${project.version}` receive a distinct property color, including inside attribute values. XML folding remains available.
+
+Gradle Groovy (`build.gradle`, `settings.gradle`, or any `*.gradle`) and Gradle Kotlin DSL (`*.gradle.kts`) use their respective language lexers with extra coloring for Gradle blocks (e.g. `plugins`, `dependencies`), properties, repository functions and dependency configurations. Ordinary `.groovy` and `.kts` files keep their normal syntax. `gradle.properties` and wrapper properties use properties-file highlighting. No language server or extension is needed for syntax coloring.
+
 ## Custom syntax
 
 For example, save this as `languages/tasks.yml`.

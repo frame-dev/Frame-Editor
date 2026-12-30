@@ -1,6 +1,7 @@
 package ch.framedev.syntax;
 
 import org.fife.ui.rsyntaxtextarea.*;
+import org.fife.ui.rsyntaxtextarea.folding.FoldParserManager;
 
 import java.util.*;
 
@@ -9,8 +10,15 @@ public final class Formats {
 
     static {
         var factory = TokenMakerFactory.getDefaultInstance();
-        if (factory instanceof AbstractTokenMakerFactory registry)
+        if (factory instanceof AbstractTokenMakerFactory registry) {
             registry.putMapping(SyntaxConstants.SYNTAX_STYLE_YAML, YamlTokens.class.getName());
+            registry.putMapping(SyntaxConstants.SYNTAX_STYLE_XML, XmlTokens.class.getName());
+            registry.putMapping("text/gradle", GradleTokens.Groovy.class.getName());
+            registry.putMapping("text/gradle-kts", GradleTokens.Kotlin.class.getName());
+            var folds = FoldParserManager.get();
+            folds.addFoldParserMapping("text/gradle", folds.getFoldParser(SyntaxConstants.SYNTAX_STYLE_GROOVY));
+            folds.addFoldParserMapping("text/gradle-kts", folds.getFoldParser(SyntaxConstants.SYNTAX_STYLE_KOTLIN));
+        }
         for (String type : factory.keySet()) styles.put(type.substring(5), type);
         for (String line :
                 """
@@ -26,7 +34,7 @@ public final class Formats {
                 delphi pas dpr
                 fortran f f90 f95 f03 for
                 golang go
-                groovy gradle gvy
+                groovy gvy gy
                 handlebars hbs
                 html htm xhtml
                 ini cfg env conf editorconfig gitconfig
@@ -50,7 +58,7 @@ public final class Formats {
                 vb vbs
                 vhdl vhd
                 bat cmd
-                xml svg pom xsd xsl xslt fxml rss plist csproj fsproj vbproj props targets
+                xml svg pom xsd xsl xslt fxml rss plist csproj fsproj vbproj props targets iml wsdl xjb xaml
                 yaml yml yam yaml-tml
                 """
                         .lines()
@@ -63,6 +71,7 @@ public final class Formats {
     public static String extension(String fileName) {
         String name = fileName.toLowerCase(Locale.ROOT);
         if (name.equals("dockerfile") || name.startsWith("dockerfile.")) return "dockerfile";
+        if (name.endsWith(".gradle.kts")) return "gradle-kts";
         if (name.equals("cmakelists.txt")) return "cmake";
         if (Set.of(".eslintrc", ".prettierrc", ".babelrc", ".swcrc").contains(name)) return "json";
         if (name.equals(".env") || name.startsWith(".env.")) return "ini";

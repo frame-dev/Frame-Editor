@@ -86,7 +86,12 @@ public class DocumentTab {
             language = lang.name();
         } else {
             area.setSyntaxEditingStyle(style == null ? SYNTAX_STYLE_NONE : style);
-            language = style == null ? "Plain text" : style.substring(5).toUpperCase(Locale.ROOT);
+            language = switch (style == null ? SYNTAX_STYLE_NONE : style) {
+                case "text/gradle" -> "GROOVY";
+                case "text/gradle-kts" -> "KOTLIN";
+                case SYNTAX_STYLE_NONE -> "Plain text";
+                default -> style.substring(5).toUpperCase(Locale.ROOT);
+            };
         }
     }
 }

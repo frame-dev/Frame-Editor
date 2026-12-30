@@ -222,7 +222,7 @@ public record Theme(Yaml yaml) {
             if (i == COMMENT_EOL
                     || i == COMMENT_MULTILINE
                     || i == COMMENT_DOCUMENTATION
-                    || i == MARKUP_COMMENT) style.font = a.getFont().deriveFont(Font.ITALIC);
+                    || i == MARKUP_COMMENT || i == COMMENT_MARKUP) style.font = a.getFont().deriveFont(Font.ITALIC);
             if (i == RESERVED_WORD_2) style.font = a.getFont().deriveFont(Font.BOLD);
         }
         if (SyntaxConstants.SYNTAX_STYLE_MARKDOWN.equals(a.getSyntaxEditingStyle())) {
@@ -260,6 +260,7 @@ public record Theme(Yaml yaml) {
                     LITERAL_CHAR,
                     LITERAL_BACKQUOTE,
                     MARKUP_TAG_ATTRIBUTE_VALUE,
+                    MARKUP_CDATA,
                     REGEX ->
                     "string";
             case FUNCTION -> "function";
