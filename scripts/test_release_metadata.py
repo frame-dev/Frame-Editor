@@ -1,0 +1,47 @@
+"""Regression tests for the private release gate."""
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+import release_metadata as release
+
+
+class ReleaseGateTest(unittest.TestCase):
+    def assets(self):
+        names = release.extension_names() | {
+            "FrameEditor-Windows-x64.zip", "FrameEditor-macOS-arm64.zip",
+            "FrameEditor-Linux-x86_64.zip", "FrameEditor-Linux-x86_64.tar.gz",
+            "FrameEditor-Language-Extensions.zip",
+        }
+        return [{"name": name, "state": "uploaded", "size": 10, "digest": "sha256:" + "a" * 64}
+                for name in names]
+
+    def test_complete_release(self):
+        native, _, required = release.validate_assets(self.assets())
+        self.assertEqual(4, len(native))
+        self.assertEqual(len(release.extension_names()) + 5, len(required))
+
+    def test_missing_extension(self):
+        missing = next(iter(release.extension_names()))
+        assets = [a for a in self.assets() if a["name"] != missing]
+        with self.assertRaisesRegex(ValueError, "Missing release assets"):
+            release.validate_assets(assets)
+
+    def test_missing_digest(self):
+        assets = self.assets()
+        assets[0]["digest"] = None
+        with self.assertRaisesRegex(ValueError, "Missing release checksum"):
+            release.validate_assets(assets)
+
+    def test_incomplete_native_archive(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "FrameEditor-Windows-x64.zip"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("FrameEditor/FrameEditor.exe", b"test")
+            with self.assertRaisesRegex(ValueError, "missing"):
+                release.verify_archive(path)
+
+
+if __name__ == "__main__":
+    unittest.main()

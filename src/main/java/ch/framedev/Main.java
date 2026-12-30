@@ -6,6 +6,17 @@ import javax.swing.*;
 
 public class Main {
     public static void main(String[] args) {
+        if (args.length == 1 && args[0].equals("--self-test")) {
+            try {
+                verifyInstallation();
+                System.out.println("Frame Editor packaged-runtime self-test passed");
+                return;
+            } catch (Exception | LinkageError failure) {
+                failure.printStackTrace();
+                System.exit(1);
+                return;
+            }
+        }
         System.setProperty("apple.awt.application.name", "Frame Editor");
         System.setProperty("apple.awt.application.appearance", "system");
         SwingUtilities.invokeLater(
@@ -20,5 +31,27 @@ public class Main {
                         JOptionPane.showMessageDialog(null, e.toString());
                     }
                 });
+    }
+
+    // Does not open a window, write to user settings, or download external tools.
+    private static void verifyInstallation() throws Exception {
+        for (String resource : new String[] {
+                "settings.yml", "layout.yml", "keybindings.yml", "runners.yml", "servers.yml",
+                "completions.yml", "themes/ShadesOfPurple.yml",
+                "tools/jdtls-" + ch.framedev.editor.BundledJdt.VERSION + ".tar.gz"}) {
+            try (var input = Main.class.getResourceAsStream("/" + resource)) {
+                if (input == null || input.read() < 0)
+                    throw new java.io.IOException("Missing packaged resource: " + resource);
+            }
+        }
+        for (String name : new String[] {
+                "com.formdev.flatlaf.FlatDarkLaf", "org.fife.ui.rsyntaxtextarea.RSyntaxTextArea",
+                "org.eclipse.lsp4j.services.LanguageServer", "com.google.gson.Gson"}) {
+            Class.forName(name, false, Main.class.getClassLoader());
+        }
+        if (javax.tools.ToolProvider.getSystemJavaCompiler() == null)
+            throw new IllegalStateException("Bundled Java compiler is unavailable");
+        if (!java.lang.ModuleLayer.boot().findModule("jdk.jdi").isPresent())
+            throw new IllegalStateException("Bundled Java debugger is unavailable");
     }
 }

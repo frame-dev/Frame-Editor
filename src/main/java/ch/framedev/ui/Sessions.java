@@ -48,13 +48,24 @@ final class Sessions {
                 return;
             }
             if (Files.exists(file)) {
-                State state = JSON.fromJson(Files.readString(file), State.class);
-                recent.addAll(state.recent);
-                boolean reopen = restore && e.config.settings.flag("restoreSession");
-                if (reopen && Files.isDirectory(Path.of(state.folder)))
-                    e.folder(Path.of(state.folder));
-                if (!restore) remember(e.projectDirectory());
-                restore(state, reopen);
+                State state = null;
+                try {
+                    state = readState(file);
+                } catch (com.google.gson.JsonParseException malformed) {
+                    // Keep the original recovery data before allowing a new snapshot.
+                    Path backup = Files.createTempFile(file.getParent(), "session-corrupt-", ".json");
+                    Files.copy(file, backup, StandardCopyOption.REPLACE_EXISTING);
+                    e.status.setText("Invalid session data preserved in " + backup.getFileName());
+                }
+                if (state != null) {
+                    recent.addAll(state.recent);
+                    boolean reopen = restore && e.config.settings.flag("restoreSession");
+                    Path savedFolder = validPath(state.folder);
+                    if (reopen && savedFolder != null && Files.isDirectory(savedFolder))
+                        e.folder(savedFolder);
+                    if (!restore) remember(e.projectDirectory());
+                    restore(state, reopen);
+                }
             }
             if (e.documents.isEmpty()) e.startScreen();
             timer.start();
@@ -64,12 +75,35 @@ final class Sessions {
         }
     }
 
+    static State readState(Path file) throws IOException {
+        State state = JSON.fromJson(Files.readString(file), State.class);
+        if (state == null || state.recent == null || state.tabs == null)
+            throw new com.google.gson.JsonParseException("Incomplete session data");
+        if (state.tabs.stream().anyMatch(Objects::isNull))
+            throw new com.google.gson.JsonParseException("Invalid session tab");
+        var recent = state.recent.stream().filter(Objects::nonNull)
+                .filter(path -> validPath(path) != null).distinct().limit(12).toList();
+        int orientation = state.orientation == JSplitPane.VERTICAL_SPLIT
+                ? JSplitPane.VERTICAL_SPLIT : JSplitPane.HORIZONTAL_SPLIT;
+        return new State(state.folder, recent, state.tabs, state.selected, orientation);
+    }
+
+    private static Path validPath(String path) {
+        if (path == null || path.isBlank()) return null;
+        try {
+            return Path.of(path);
+        } catch (InvalidPathException invalid) {
+            return null;
+        }
+    }
+
     void restore(State s, boolean reopen) throws IOException {
         ch.framedev.editor.DocumentTab selected = null;
         for (int i = 0; i < s.tabs.size(); i++) {
             Tab t = s.tabs.get(i);
             if (!reopen && t.draft == null) continue;
-            Path path = t.file == null ? null : Path.of(t.file);
+            Path path = validPath(t.file);
+            if (t.file != null && path == null && t.draft == null) continue;
             if (path != null && (!Files.isRegularFile(path) || !Files.isReadable(path))) {
                 if (t.draft == null) continue;
                 path = null;

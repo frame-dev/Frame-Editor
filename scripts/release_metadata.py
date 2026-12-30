@@ -1,0 +1,182 @@
+"""Validate native packages and prepare readable GitHub release notes."""
+import argparse
+import json
+import re
+import subprocess
+import tarfile
+import xml.etree.ElementTree as ET
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+NS = {"m": "http://maven.apache.org/POM/4.0.0"}
+
+
+def app_version():
+    value = ET.parse(ROOT / "pom.xml").findtext("m:properties/m:frame.release.version", namespaces=NS)
+    if not value or not re.fullmatch(r"\d+\.\d+\.\d+", value):
+        raise ValueError("Expected numeric frame.release.version in pom.xml")
+    return value
+
+
+def extension_names():
+    pom = ET.parse(ROOT / "extensions/pom.xml")
+    version = pom.findtext("m:version", namespaces=NS)
+    return {
+        ET.parse(ROOT / "extensions" / module.text / "pom.xml").findtext("m:artifactId", namespaces=NS)
+        + "-" + version + ".jar"
+        for module in pom.findall("m:modules/m:module", NS)
+    }
+
+
+def expected_native(names):
+    subsets = [
+        [n for n in names if re.fullmatch(r"FrameEditor-Windows-(x64|arm64)\.zip", n)],
+        [n for n in names if re.fullmatch(r"FrameEditor-macOS-(arm64|x86_64)\.zip", n)],
+        [n for n in names if re.fullmatch(r"FrameEditor-Linux-(x86_64|aarch64)\.zip", n)],
+    ]
+    if any(len(group) != 1 for group in subsets):
+        raise ValueError("Expected exactly one Windows, macOS and Linux ZIP")
+    windows, mac, linux = (group[0] for group in subsets)
+    tar = linux.removesuffix(".zip") + ".tar.gz"
+    if tar not in names:
+        raise ValueError("Missing Linux tar.gz matching Linux ZIP")
+    return windows, mac, linux, tar
+
+
+def verify_archive(path):
+    if path.name.startswith("FrameEditor-Windows-"):
+        needed = {"FrameEditor/FrameEditor.exe", "FrameEditor/runtime/bin/java.exe",
+                  "FrameEditor/runtime/bin/javac.exe", "FrameEditor/app/FrameEditor.jar",
+                  "FrameEditor/THIRD-PARTY-NOTICES.txt"}
+    elif path.name.startswith("FrameEditor-macOS-"):
+        base = "Frame Editor.app/Contents/"
+        needed = {base + "MacOS/Frame Editor", base + "runtime/Contents/Home/bin/java",
+                  base + "runtime/Contents/Home/bin/javac", base + "app/FrameEditor.jar",
+                  base + "app/THIRD-PARTY-NOTICES.txt"}
+    elif path.name.startswith("FrameEditor-Linux-"):
+        needed = {"FrameEditor/bin/FrameEditor", "FrameEditor/lib/runtime/bin/java",
+                  "FrameEditor/lib/runtime/bin/javac", "FrameEditor/lib/app/FrameEditor.jar",
+                  "FrameEditor/THIRD-PARTY-NOTICES.txt"}
+    else:
+        raise ValueError(f"Unexpected archive: {path}")
+    if path.suffix == ".zip":
+        with zipfile.ZipFile(path) as archive:
+            names = set(archive.namelist())
+            if bad := archive.testzip():
+                raise ValueError(f"{path.name}: invalid CRC in {bad}")
+    else:
+        with tarfile.open(path, mode="r:gz") as archive:
+            names = set()
+            for member in archive:
+                names.add(member.name.removeprefix("./"))
+                if member.isfile():
+                    with archive.extractfile(member) as stream:
+                        while stream.read(1024 * 1024):
+                            pass
+    if missing := needed - names:
+        raise ValueError(f"{path.name}: missing {', '.join(sorted(missing))}")
+    print(f"Validated {path.name}")
+
+
+def validate_assets(assets):
+    by_name = {asset["name"]: asset for asset in assets}
+    if len(by_name) != len(assets):
+        raise ValueError("Duplicate release asset names")
+    native = expected_native(by_name)
+    required = set(native) | extension_names() | {"FrameEditor-Language-Extensions.zip"}
+    if missing := required - by_name.keys():
+        raise ValueError(f"Missing release assets: {', '.join(sorted(missing))}")
+    for name in required:
+        asset = by_name[name]
+        if asset.get("state") != "uploaded" or not asset.get("size", 0):
+            raise ValueError(f"Incomplete release asset: {name}")
+        if not re.fullmatch(r"sha256:[a-fA-F0-9]{64}", asset.get("digest") or ""):
+            raise ValueError(f"Missing release checksum: {name}")
+    return native, by_name, required
+
+
+def notes(assets, version, build, sha, repo, run_url):
+    native, by_name, required = validate_assets(assets)
+    lines = [
+        f"# Frame Editor {version} · Build {build}",
+        "",
+        "A native, self-contained desktop IDE for Java and other languages.",
+        "",
+        "## Highlights",
+        "- Modern Shades of Purple theme, workbench, project explorer and symbol outline.",
+        "- Maven and Gradle build/run support, Git, terminal and process stop controls.",
+        "- Eclipse JDT LS included; optional language-server extensions are available separately.",
+        "",
+        "## Downloads",
+        "| Platform | Package | Getting started |",
+        "| --- | --- | --- |",
+    ]
+    for label, name, instruction in zip(
+        ("Windows", "macOS", "Linux", "Linux"),
+        native, ("Extract and launch FrameEditor.exe", "Extract and open Frame Editor.app",
+                 "Extract and run FrameEditor/bin/FrameEditor", "Extract and run FrameEditor/bin/FrameEditor")
+    ):
+        lines.append(f"| {label} | [{name}]({by_name[name]['url']}) | {instruction} |")
+    ext = "FrameEditor-Language-Extensions.zip"
+    lines += [
+        f"| Extensions | [{ext}]({by_name[ext]['url']}) | Install optional JARs in Extension Manager |",
+        "",
+        f"All {len(extension_names())} language extensions are also available as individual JARs.",
+        "The bundled desktop Java runtime includes the compiler and debugger. Additional language servers may need their own runtime.",
+        "",
+        "## Changes in recent commits",
+    ]
+    # Commit subjects are data only; use a simple bullet list, not a shell command.
+    history = subprocess.run(["git", "log", "-n", "8", "--format=%h %s", sha],
+                             cwd=ROOT, check=True, capture_output=True, text=True, encoding="utf-8").stdout
+    for entry in history.splitlines():
+        commit, _, subject = entry.partition(" ")
+        subject = subject.replace("<", "&lt;").replace(">", "&gt;")
+        lines.append(f"- {subject} ([{commit}](https://github.com/{repo}/commit/{commit}))")
+    lines += [
+        "",
+        "## Validation",
+        "- All native Maven test/build jobs passed; packaged-runtime checks passed on the native runners.",
+        "- macOS app signature checked after ZIP extraction; the private build is not Apple-notarized.",
+        "- Native archive contents and ZIP integrity verified; all release files uploaded.",
+        f"- Source commit: [{sha[:12]}](https://github.com/{repo}/commit/{sha}) · [Build logs]({run_url})",
+        f"- [Extension API documentation](https://github.com/{repo}/blob/{sha}/docs/EXTENSION-API.md)",
+        "",
+        "## SHA-256 checksums",
+        "Download SHA256SUMS.txt to check that downloads match the published files.",
+        "",
+    ]
+    checksums = "\n".join(f"{by_name[name]['digest'].split(':')[1]}  {name}" for name in sorted(required)) + "\n"
+    return "\n".join(lines), checksums
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("command", choices=("version", "verify", "notes"))
+    parser.add_argument("--directory", type=Path, default=ROOT / "target/desktop")
+    parser.add_argument("--assets", type=Path)
+    parser.add_argument("--build")
+    parser.add_argument("--sha")
+    parser.add_argument("--repo")
+    parser.add_argument("--run-url")
+    parser.add_argument("--output", type=Path, default=Path("."))
+    args = parser.parse_args()
+    if args.command == "version":
+        print(app_version())
+    elif args.command == "verify":
+        archives = sorted(args.directory.glob("FrameEditor-*.zip")) + sorted(args.directory.glob("FrameEditor-*.tar.gz"))
+        if not archives:
+            raise ValueError("No native desktop archives found")
+        for path in archives:
+            verify_archive(path)
+    else:
+        assets = json.loads(args.assets.read_text(encoding="utf-8"))["assets"]
+        body, sums = notes(assets, app_version(), args.build, args.sha, args.repo, args.run_url)
+        args.output.mkdir(parents=True, exist_ok=True)
+        (args.output / "release-notes.md").write_text(body, encoding="utf-8")
+        (args.output / "SHA256SUMS.txt").write_text(sums, encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

@@ -14,26 +14,38 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: frame-desktop-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   prepare-release:
     if: inputs.distribution == 'release'
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      title: ${{ steps.release.outputs.title }}
     steps:
-      - name: Prepare a private draft pre-release
+      - uses: actions/checkout@v4
+      - name: Prepare a private draft release
+        id: release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: desktop-${{ github.run_id }}
         run: |
-          # Never publish a release from this workflow in a public repository.
           test "$(gh api "repos/$GH_REPO" --jq .private)" = true
-          if ! gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
-            gh release create "$TAG" --repo "$GH_REPO" --target "$GITHUB_SHA" \
-              --draft --prerelease --title "Frame Editor desktop build ${GITHUB_RUN_NUMBER}" \
-              --notes "Native Windows, macOS and Linux packages. This build is published only after all platform jobs succeed."
+          version=$(python3 scripts/release_metadata.py version)
+          tag="v$version-build.$GITHUB_RUN_NUMBER"
+          title="Frame Editor $version (Build $GITHUB_RUN_NUMBER)"
+          printf 'tag=%s\ntitle=%s\n' "$tag" "$title" >> "$GITHUB_OUTPUT"
+          if gh release view "$tag" --repo "$GH_REPO" --json isDraft >/dev/null 2>&1; then
+            test "$(gh release view "$tag" --repo "$GH_REPO" --json isDraft --jq .isDraft)" = true
+          else
+            gh release create "$tag" --repo "$GH_REPO" --target "$GITHUB_SHA" \
+              --draft --title "$title" --notes "Building and validating native desktop distributions."
           fi
 
   package:
@@ -53,6 +65,9 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: maven
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
@@ -60,6 +75,17 @@ jobs:
           xvfb-run -a mvn -B -Pdesktop install
       - if: runner.os != 'Linux'
         run: mvn -B -Pdesktop install
+      - name: Windows locked-file regression
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          javac -d target scripts/PackageDesktop.java scripts/PackageDesktopCleanupTest.java
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          java -cp target PackageDesktopCleanupTest
+      - name: Verify release metadata regression tests
+        run: python -B scripts/test_release_metadata.py
+      - name: Verify native archive integrity and contents
+        run: python scripts/release_metadata.py verify
       - run: mvn -B -f extensions/pom.xml package
 
       - name: Upload native packages to private draft release
@@ -68,9 +94,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: desktop-${{ github.run_id }}
+          TAG: ${{ needs.prepare-release.outputs.tag }}
         run: |
           test "$(gh api "repos/$GH_REPO" --jq .private)" = true
+          test "$(gh release view "$TAG" --repo "$GH_REPO" --json isDraft --jq .isDraft)" = true
           gh release upload "$TAG" target/desktop/* --repo "$GH_REPO" --clobber
       - name: Upload individual extension JARs and combined ZIP
         if: inputs.distribution == 'release' && runner.os == 'Linux'
@@ -78,9 +105,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: desktop-${{ github.run_id }}
+          TAG: ${{ needs.prepare-release.outputs.tag }}
         run: |
           zip -j target/FrameEditor-Language-Extensions.zip extensions/*/target/*.jar
+          unzip -t target/FrameEditor-Language-Extensions.zip
           gh release upload "$TAG" target/FrameEditor-Language-Extensions.zip extensions/*/target/*.jar \
             --repo "$GH_REPO" --clobber
 
@@ -106,13 +134,24 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Publish successfully built private pre-release
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Validate release assets and publish regular private release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: desktop-${{ github.run_id }}
+          TAG: ${{ needs.prepare-release.outputs.tag }}
+          TITLE: ${{ needs.prepare-release.outputs.title }}
         run: |
           test "$(gh api "repos/$GH_REPO" --jq .private)" = true
-          gh release edit "$TAG" --repo "$GH_REPO" --draft=false --prerelease
-          gh release view "$TAG" --repo "$GH_REPO" --json url,isDraft,assets
+          test "$(gh release view "$TAG" --repo "$GH_REPO" --json isDraft --jq .isDraft)" = true
+          gh release view "$TAG" --repo "$GH_REPO" --json assets > release-assets.json
+          python3 scripts/release_metadata.py notes --assets release-assets.json \
+            --build "$GITHUB_RUN_NUMBER" --sha "$GITHUB_SHA" --repo "$GH_REPO" \
+            --run-url "https://github.com/$GH_REPO/actions/runs/$GITHUB_RUN_ID" --output release-output
+          gh release upload "$TAG" release-output/SHA256SUMS.txt --repo "$GH_REPO" --clobber
+          gh release edit "$TAG" --repo "$GH_REPO" --draft=false --prerelease=false --latest \
+            --title "$TITLE" --notes-file release-output/release-notes.md
+          gh release view "$TAG" --repo "$GH_REPO" --json url,isDraft,isPrerelease,name,tagName,assets

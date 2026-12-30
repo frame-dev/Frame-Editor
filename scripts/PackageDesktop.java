@@ -9,20 +9,24 @@ class PackageDesktop {
     public static void main(String[] args) throws Exception {
         Path root = Path.of("").toAbsolutePath().normalize();
         Path build = args.length == 0 ? root.resolve("target") : root.resolve(args[0]).toAbsolutePath().normalize();
+        String version = args.length < 2 ? "1.0.0" : args[1];
+        if (!version.matches("[0-9]+\\.[0-9]+\\.[0-9]+"))
+            throw new IOException("Invalid desktop version: " + version);
         if (System.getProperty("os.name").startsWith("Windows")) {
-            packageWindows(root, build);
+            packageWindows(root, build, version);
         } else {
             var process = new ProcessBuilder("bash", root.resolve("scripts/package-desktop").toString())
                     .directory(root.toFile()).inheritIO();
             process.environment().put("SKIP_BUILD", "1");
             process.environment().put("FRAME_BUILD_DIR", build.toString());
+            process.environment().put("FRAME_RELEASE_VERSION", version);
             process.environment().put("JAVA_HOME", System.getProperty("java.home"));
             int exit = process.start().waitFor();
             if (exit != 0) throw new IOException("Native desktop packaging failed: " + exit);
         }
     }
 
-    private static void packageWindows(Path root, Path build) throws Exception {
+    private static void packageWindows(Path root, Path build, String version) throws Exception {
         Path jar = build.resolve("FrameEditor.jar");
         if (!Files.isRegularFile(jar)) throw new IOException("Build "+jar+" first.");
         Path jpackage = Path.of(System.getProperty("java.home"), "bin", "jpackage.exe");
@@ -50,7 +54,7 @@ class PackageDesktop {
             Path images = Files.createDirectory(stage.resolve("image"));
             Files.copy(jar, input.resolve("FrameEditor.jar"));
             var command = new ArrayList<>(List.of(jpackage.toString(), "--type", "app-image", "--name", "FrameEditor",
-                    "--vendor", "FrameDev", "--app-version", "1.0.0", "--input", input.toString(),
+                    "--vendor", "FrameDev", "--app-version", version, "--input", input.toString(),
                     "--main-jar", "FrameEditor.jar", "--main-class", "ch.framedev.Main", "--dest", images.toString(),
                     "--java-options", "--enable-native-access=ALL-UNNAMED"));
             String configuredRuntime = System.getenv("FRAME_PACKAGE_RUNTIME");
@@ -73,6 +77,11 @@ class PackageDesktop {
                     || !Files.isRegularFile(image.resolve("runtime/bin/javac.exe")))
                 throw new IOException("Incomplete native application image: executable, Java or javac missing.");
             Files.copy(root.resolve("THIRD-PARTY-NOTICES.txt"), image.resolve("THIRD-PARTY-NOTICES.txt"));
+            var bundledJava = image.resolve("runtime/bin/java.exe");
+            var packagedJar = image.resolve("app/FrameEditor.jar");
+            int smoke = new ProcessBuilder(bundledJava.toString(), "-Djava.awt.headless=true", "-jar",
+                    packagedJar.toString(), "--self-test").inheritIO().start().waitFor();
+            if (smoke != 0) throw new IOException("Packaged Java self-test failed: " + smoke);
             try (var zip = new ZipOutputStream(new BufferedOutputStream(Files.newOutputStream(localZip), 1024 * 1024));
                  var files = Files.walk(image)) {
                 for (Path path : files.sorted().toList()) {

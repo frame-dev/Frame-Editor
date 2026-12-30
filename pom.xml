@@ -11,6 +11,7 @@
 
     <properties>
         <maven.compiler.release>25</maven.compiler.release>
+        <frame.release.version>1.0.0</frame.release.version>
         <frame.build.directory>${project.basedir}/target</frame.build.directory>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <jediterm.version>3.76</jediterm.version>
@@ -204,8 +205,8 @@
         <profile><id>desktop</id><build><plugins><plugin>
             <groupId>org.codehaus.mojo</groupId><artifactId>exec-maven-plugin</artifactId><version>3.6.3</version>
             <executions><execution><id>package-native-desktop</id><phase>verify</phase><goals><goal>exec</goal></goals>
-            <configuration><executable>java</executable>
-                <arguments><argument>${project.basedir}/scripts/PackageDesktop.java</argument><argument>${project.build.directory}</argument></arguments>
+            <configuration><executable>${java.home}/bin/java</executable>
+                <arguments><argument>${project.basedir}/scripts/PackageDesktop.java</argument><argument>${project.build.directory}</argument><argument>${frame.release.version}</argument></arguments>
                 <workingDirectory>${project.basedir}</workingDirectory></configuration>
             </execution></executions>
         </plugin></plugins></build></profile>

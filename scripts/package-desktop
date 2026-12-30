@@ -11,6 +11,8 @@ esac
 if [[ -n ${JAVA_HOME:-} ]]; then export PATH="$JAVA_HOME/bin:$PATH"; fi
 if [[ ${SKIP_BUILD:-0} != 1 ]]; then mvn clean package; fi
 build="${FRAME_BUILD_DIR:-$PWD/target}"
+version="${FRAME_RELEASE_VERSION:-$(sed -n 's:.*<frame.release.version>\([^<]*\)</frame.release.version>.*:\1:p' pom.xml)}"
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid desktop version: $version" >&2; exit 1; }
 out="$build/desktop"
 mkdir -p "$out"
 stage=$(mktemp -d "$build/pack.XXXXXXXX")
@@ -42,7 +44,7 @@ else
     extra=(--linux-package-name frame-editor --linux-shortcut --linux-menu-group Development)
 fi
 # Include the compiler, debugger and java executable for Run, Debug and Format.
-jpackage --type app-image --name "$name" --vendor FrameDev --app-version 1.0.0 \
+jpackage --type app-image --name "$name" --vendor FrameDev --app-version "$version" \
     --input "$stage/input" --main-jar FrameEditor.jar --main-class ch.framedev.Main \
     --dest "$stage" --java-options "--enable-native-access=ALL-UNNAMED" \
     --add-modules java.se,jdk.unsupported,jdk.jdi,jdk.compiler,jdk.zipfs,jdk.crypto.ec,jdk.charsets,jdk.localedata,jdk.jartool,jdk.management \
@@ -60,15 +62,17 @@ if [[ "$os" == Darwin ]]; then
     restored="$unpack/$name.app"
     test -x "$restored/Contents/MacOS/$name"
     codesign --verify --deep --strict --verbose=2 "$restored"
-    "$restored/Contents/runtime/Contents/Home/bin/java" -version
+    "$restored/Contents/runtime/Contents/Home/bin/java" -Djava.awt.headless=true \
+        -jar "$restored/Contents/app/FrameEditor.jar" --self-test
 else
     test -x "$image/lib/runtime/bin/java"
     cp THIRD-PARTY-NOTICES.txt "$image/"
+    "$image/lib/runtime/bin/java" -Djava.awt.headless=true -jar "$image/lib/app/FrameEditor.jar" --self-test
     tar -C "$stage" -czf "$out/FrameEditor-Linux-$(uname -m).tar.gz" "$name"
     (cd "$stage" && zip -qr "$out/FrameEditor-Linux-$(uname -m).zip" "$name")
 fi
 if [[ ${1:-} == --installer ]]; then
     jpackage --type "$installer" --app-image "$image" --name "$name" --vendor FrameDev \
-        --app-version 1.0.0 --dest "$out" "${extra[@]}"
+        --app-version "$version" --dest "$out" "${extra[@]}"
 fi
 echo "Packages in $out"

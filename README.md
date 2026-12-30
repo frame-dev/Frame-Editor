@@ -237,7 +237,7 @@ Each extension module produces a separate JAR in its own `target/` directory. Th
 
 ### 4. Build all operating systems on GitHub Actions
 
-The manual **Desktop packages** workflow builds on native Windows, macOS and Linux runners in parallel. It defaults to a private GitHub **pre-release** rather than Actions artifacts, so successful packages can be downloaded from the repository's Releases page even if Actions artifact storage is exhausted. A draft is used during the build and published only when every platform job succeeds. The workflow verifies that the repository is private before publishing.
+The manual **Desktop packages** workflow builds on native Windows, macOS and Linux runners in parallel. It defaults to a private GitHub **release** rather than Actions artifacts, so successful packages can be downloaded from the repository's Releases page even if Actions artifact storage is exhausted. A private draft is used during the build and published as a regular release only when all native tests, packaged-runtime self-tests, archive integrity checks and release asset checks succeed. The title is Frame Editor VERSION (Build NUMBER), based on the Maven frame.release.version property. Release notes include platform downloads, recent changes, validation results and SHA-256 checksums. GitHub never publishes an incomplete set; the workflow verifies that the repository is private.
 
 From any operating system with an authenticated GitHub CLI:
 
@@ -246,10 +246,10 @@ gh workflow run desktop.yml --repo frame-dev/Frame-Editor -f distribution=releas
 gh run list --repo frame-dev/Frame-Editor --workflow desktop.yml
 ```
 
-After the workflow completes, open **Releases** in the private repository, or replace RUN_ID with the successful workflow run's ID:
+After the workflow completes, open **Releases** in the private repository, or download the latest regular release directly:
 
 ```sh
-gh release download desktop-RUN_ID --repo frame-dev/Frame-Editor --dir target/desktop
+gh release download --repo frame-dev/Frame-Editor --pattern 'FrameEditor-*' --pattern 'SHA256SUMS.txt' --dir target/desktop
 ```
 
 The release contains the native archives and all individual language extension JARs plus their combined ZIP. To use Actions artifacts instead, choose **artifact** in the workflow form (or `-f distribution=artifact`); artifact storage limits apply. The workflow uses separate native runners, not cross-compilation on the Windows host. Actions minutes and storage are subject to the GitHub plan and usage limits.
