@@ -1,0 +1,10 @@
+name: TOML
+extensions: [toml]
+keywords: ['true', 'false', inf, nan]
+comments:
+  line: '#'
+strings: ['"', "'"]
+rules:
+  section: '^\s*\[.+?\]+'
+  key: '[\w.-]+(?=\s*=)'
+  number: '[+-]?\d[\dT:._+Z-]*'

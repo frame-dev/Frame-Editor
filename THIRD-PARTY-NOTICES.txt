@@ -1,0 +1,11 @@
+Frame Editor - third-party distribution notices
+
+Frame Editor is a FrameDev project; no separate application license was provided.
+Bundled Eclipse JDT Language Server 1.64.0: Eclipse Public License 2.0.
+Official source: https://github.com/eclipse-jdtls/eclipse.jdt.ls
+Distribution: https://download.eclipse.org/jdtls/milestones/1.64.0/
+SHA256: 3621cbc4649c676873676bfde8bcf07bf3ed08da19e04bd98ab8aff5debdf6fd
+Eclipse and each dependency's notices are contained in the original JDT LS archive.
+Java runtime: OpenJDK; see runtime/legal and the vendor's included notices.
+Libraries in the shaded JAR include their META-INF license notices.
+Optional npm language servers retain their published licenses in their packages.

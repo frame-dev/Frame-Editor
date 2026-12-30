@@ -1,0 +1,321 @@
+package ch.framedev.ui;
+
+import ch.framedev.actions.Actions;
+import ch.framedev.config.Yaml;
+
+import java.awt.*;
+import java.awt.event.*;
+import java.util.List;
+
+import javax.swing.*;
+
+final class Workspace {
+    static JLabel label(String text, int size, int weight) {
+        var label = new JLabel(text);
+        label.setFont(new Font(Font.SANS_SERIF, weight, size));
+        return label;
+    }
+
+    static JButton tool(Actions actions, String id) {
+        var action = actions.get(id);
+        var b = new JButton(action);
+        if (List.of(
+                        "new",
+                        "open",
+                        "folder",
+                        "save",
+                        "find",
+                        "themes",
+                        "undo",
+                        "redo",
+                        "explorer",
+                        "debug",
+                        "run",
+                        "runProject",
+                        "stopRun",
+                        "stopDebug",
+                        "terminal",
+                        "newTerminal",
+                        "settings")
+                .contains(id)) {
+            b.setIcon(new Glyph(id.equals("runProject") ? "run" : id, 18));
+            b.setHideActionText(!id.equals("run") && !id.equals("runProject") && !id.equals("stopRun"));
+        }
+        if (id.equals("stopRun")) b.setText("Stop");
+        b.setToolTipText(action.getValue(Action.NAME) + "  " + shortcut(action));
+        b.putClientProperty("JButton.buttonType", "toolBarButton");
+        b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        b.setMargin(new Insets(6, 9, 6, 9));
+        b.setFocusable(false);
+        return b;
+    }
+
+    static String shortcut(Action action) {
+        return shortcut((KeyStroke) action.getValue(Action.ACCELERATOR_KEY));
+    }
+
+    static String shortcut(KeyStroke key) {
+        if (key == null) return "";
+        var mods = InputEvent.getModifiersExText(key.getModifiers());
+        return (mods.isEmpty() ? "" : mods + "+") + KeyEvent.getKeyText(key.getKeyCode());
+    }
+
+    static JMenuBar header(Actions actions, Yaml layout) {
+        var ids = layout.list("toolbar");
+        var tools = Box.createHorizontalBox();
+        var compact = new JMenu("Tools");
+        var more = new JMenu("More");
+        var extras = new java.util.ArrayList<JMenu>();
+        var bar =
+                new JMenuBar() {
+                    @Override
+                    public void doLayout() {
+                        int width = getInsets().left + getInsets().right;
+                        for (var item : getComponents()) {
+                            if (item != compact && item != more && item != tools)
+                                width += item.getPreferredSize().width;
+                        }
+                        boolean narrow =
+                                width + compact.getPreferredSize().width > getWidth()
+                                        && !extras.isEmpty();
+                        for (var m : extras) m.setVisible(!narrow);
+                        more.setVisible(narrow);
+                        width += tools.getPreferredSize().width;
+                        boolean overflow = !ids.isEmpty() && (narrow || width > getWidth());
+                        tools.setVisible(!overflow);
+                        compact.setVisible(overflow);
+                        super.doLayout();
+                        int right = getWidth() - getInsets().right;
+                        for (var item : getComponents())
+                            if (item.isVisible() && item.getX() + item.getWidth() > right)
+                                item.setSize(Math.max(0, right - item.getX()), item.getHeight());
+                    }
+                };
+        bar.setBorder(
+                BorderFactory.createCompoundBorder(
+                        BorderFactory.createMatteBorder(
+                                0, 0, 1, 0, UIManager.getColor("Component.borderColor")),
+                        BorderFactory.createEmptyBorder(7, 14, 7, 14)));
+        var brand = label("Frame", 16, Font.BOLD);
+        brand.setIcon(new Glyph("brand", 26));
+        brand.setIconTextGap(8);
+        brand.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 20));
+        bar.add(brand);
+        var menus = layout.group("menus");
+        for (String title : menus.data().keySet()) {
+            var menu = bar.add(new JMenu(title));
+            if (bar.getMenuCount() > 4) {
+                extras.add(menu);
+                var copy = new JMenu(title);
+                for (String id : menus.list(title)) copy.add(actions.get(id));
+                more.add(copy);
+            }
+            for (String id : menus.list(title)) {
+                var action = actions.get(id);
+                if (action.getValue(Action.SELECTED_KEY) != null)
+                    menu.add(new JCheckBoxMenuItem(action));
+                else menu.add(action);
+            }
+        }
+        bar.add(more);
+        bar.add(Box.createHorizontalGlue());
+        for (String id : ids) {
+            if (id.equals("undo") || id.equals("find") || id.equals("run"))
+                tools.add(Box.createHorizontalStrut(12));
+            tools.add(tool(actions, id));
+            compact.add(actions.get(id));
+        }
+        compact.setVisible(false);
+        bar.add(tools);
+        bar.add(compact);
+        return bar;
+    }
+
+    static JPanel sidebar(Explorer explorer, Actions actions) {
+        var panel = new JPanel(new BorderLayout());
+        var header = new JPanel(new BorderLayout());
+        header.setBorder(
+                BorderFactory.createCompoundBorder(
+                        BorderFactory.createMatteBorder(
+                                0, 0, 1, 0, UIManager.getColor("Component.borderColor")),
+                        BorderFactory.createEmptyBorder(7, 16, 7, 7)));
+        var names = new JPanel();
+        names.setLayout(new BoxLayout(names, BoxLayout.Y_AXIS));
+        var heading = label("EXPLORER", 11, Font.BOLD);
+        heading.setForeground(UIManager.getColor("Frame.muted"));
+        var path = explorer.directory();
+        var projectName = label(path == null ? "Project" : path.getFileName() == null ? path.toString() : path.getFileName().toString(), 14, Font.BOLD);
+        projectName.setToolTipText(path == null ? "" : path.toString());
+        names.add(heading);
+        names.add(Box.createVerticalStrut(4));
+        names.add(projectName);
+        header.add(names, BorderLayout.CENTER);
+        var buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 2, 0));
+        buttons.add(tool(actions, "new"));
+        buttons.add(tool(actions, "folder"));
+        header.add(buttons, BorderLayout.EAST);
+        var top = new JPanel(new BorderLayout());
+        top.add(header, BorderLayout.NORTH);
+        if(actions.get("backToProject").isEnabled()){
+            var back=new JButton(actions.get("backToProject"));
+            back.setText("Back to Project");
+            back.setToolTipText("Return to the previous project folder");
+            var returnPanel=new JPanel(new BorderLayout());
+            returnPanel.setBorder(BorderFactory.createEmptyBorder(2,12,4,12));
+            returnPanel.add(back);
+            top.add(returnPanel,BorderLayout.CENTER);
+        }
+        var controls = new JPanel(new GridLayout(1, 3, 5, 0));
+        controls.setBorder(BorderFactory.createEmptyBorder(3, 12, 10, 12));
+        var search = new JButton("Find");
+        search.setToolTipText("Search files and actions (Ctrl+P)");
+        search.addActionListener(event -> actions.get("quickOpen").actionPerformed(null));
+        var refresh = new JButton("Reload");
+        refresh.setToolTipText("Refresh project files");
+        refresh.addActionListener(event -> explorer.refresh(null));
+        var collapse = new JButton("Fold");
+        collapse.setToolTipText("Collapse all project folders");
+        collapse.addActionListener(event -> explorer.collapseAll());
+        for (JButton button : List.of(search, refresh, collapse)) button.setMargin(new Insets(4, 3, 4, 3));
+        controls.add(search);
+        controls.add(refresh);
+        controls.add(collapse);
+        top.add(controls, BorderLayout.SOUTH);
+        panel.add(top, BorderLayout.NORTH);
+        panel.add(explorer);
+        return panel;
+    }
+
+    static JPanel welcome(Actions actions, Sessions sessions) {
+        var title = label("Frame", 40, Font.BOLD);
+        title.setIcon(new Glyph("brand", 54));
+        title.setIconTextGap(14);
+        var recent = sessions.buttons();
+        var cards = new GridLayout(0, 2, 12, 12);
+        var grid = new JPanel(cards);
+        grid.setOpaque(false);
+        var panel =
+                new JPanel(null) {
+                    @Override
+                    public void doLayout() {
+                        int width = getWidth(), height = getHeight();
+                        boolean compact = width < 245;
+                        for(var component:grid.getComponents()) if(component instanceof JButton card) {
+                            if(!java.util.Objects.equals(card.getClientProperty("Frame.compactCard"),compact)){
+                                card.putClientProperty("Frame.compactCard",compact);
+                                card.setBorder(BorderFactory.createEmptyBorder(4,compact?8:18,4,compact?8:18));
+                                if(card.getLayout() instanceof BorderLayout layout) layout.setHgap(compact?6:12);
+                            }
+                        }
+                        int minimumCardWidth = java.util.Arrays.stream(grid.getComponents())
+                                  .mapToInt(component -> component.getMinimumSize().width).max().orElse(0);
+                          cards.setColumns(width >= Math.max(456, minimumCardWidth * 2 + 24) ? 2 : 1);
+                        cards.setVgap(height < 300 ? 5 : 12);
+                        var size = cards.preferredLayoutSize(grid);
+                        int w = Math.min(size.width, Math.max(0, width - 12));
+                        int h = Math.min(size.height, Math.max(0, height - 12));
+                        var logo = title.getPreferredSize();
+                        int gap = Math.min(36, height - h - logo.height - 12);
+                        title.setVisible(gap >= 12 && width >= logo.width);
+                        int header = title.isVisible() ? logo.height + gap : 0;
+                        int footer =
+                                height - h - header > 106 && recent.getComponentCount() > 0
+                                        ? 96
+                                        : 0;
+                        recent.setVisible(footer > 0);
+                        int y = (height - h - header - footer) / 2;
+                        recent.setBounds((width - w) / 2, y + header + h + 12, w, footer);
+                        title.setBounds((width - logo.width) / 2, y, logo.width, logo.height);
+                        grid.setBounds((width - w) / 2, y + header, w, h);
+                    }
+
+                    @Override
+                    protected void paintComponent(Graphics graphics) {
+                        var g = (Graphics2D) graphics.create();
+                        Color bg = UIManager.getColor("Frame.canvas"), a = Glyph.accent();
+                        int w = getWidth(), h = getHeight();
+                        g.setColor(bg);
+                        g.fillRect(0, 0, w, h);
+                        g.setPaint(
+                                new RadialGradientPaint(
+                                        w / 2f,
+                                        h * .32f,
+                                        Math.max(w, h) * .52f,
+                                        new float[] {0, 1},
+                                        new Color[] {
+                                            new Color(a.getRed(), a.getGreen(), a.getBlue(), 32),
+                                            new Color(a.getRed(), a.getGreen(), a.getBlue(), 0)
+                                        }));
+                        g.fillRect(0, 0, w, h);
+                        g.setColor(new Color(a.getRed(), a.getGreen(), a.getBlue(), 35));
+                        for (int x = w / 2 % 22; x < w; x += 22)
+                            for (int y = 0; y < h; y += 22) g.fillOval(x, y, 2, 2);
+                        g.dispose();
+                    }
+                };
+        for (String id : List.of("new", "open", "folder", "exit")) {
+            var action = actions.get(id);
+            var button =
+                    new JButton(action) {
+                        @Override
+                        protected void paintComponent(Graphics graphics) {
+                            var g = (Graphics2D) graphics.create();
+                            g.setRenderingHint(
+                                    RenderingHints.KEY_ANTIALIASING,
+                                    RenderingHints.VALUE_ANTIALIAS_ON);
+                            boolean active = getModel().isRollover() || hasFocus();
+                            g.setColor(UIManager.getColor("Panel.background"));
+                            g.fillRoundRect(1, 1, getWidth() - 3, getHeight() - 3, 18, 18);
+                            var a = Glyph.accent();
+                            g.setColor(
+                                    new Color(
+                                            a.getRed(),
+                                            a.getGreen(),
+                                            a.getBlue(),
+                                            active ? 255 : 50));
+                            g.setStroke(new BasicStroke(active ? 1.8f : 1f));
+                            g.drawRoundRect(1, 1, getWidth() - 3, getHeight() - 3, 18, 18);
+                            g.dispose();
+                        }
+                    };
+            button.setText(null);
+            button.setLayout(new BorderLayout(12, 0));
+            button.setPreferredSize(new Dimension(242, 86));
+            button.setMargin(new Insets(12, 16, 12, 16));
+            button.setOpaque(false);
+            button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            button.setBorder(BorderFactory.createEmptyBorder(4, 18, 4, 18));
+            var icon = new JLabel(new Glyph(id, 23));
+            button.add(icon, BorderLayout.WEST);
+            var copy = new JPanel(new GridLayout(2, 1, 0, 2));
+            copy.setOpaque(false);
+            var name =
+                    label(
+                            switch (id) {
+                                case "new" -> "New file";
+                                case "open" -> "Open file";
+                                case "folder" -> "Open folder";
+                                default -> "Close Frame Editor";
+                            },
+                            14,
+                            Font.BOLD);
+            var binding =
+                    new JLabel(shortcut(action)) {
+                        @Override
+                        public Color getForeground() {
+                            return UIManager.getColor("Frame.muted");
+                        }
+                    };
+            binding.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 12));
+            copy.add(name);
+            copy.add(binding);
+            button.add(copy);
+            button.getAccessibleContext().setAccessibleName(name.getText());
+            grid.add(button);
+        }
+        panel.add(title);
+        panel.add(grid);
+        panel.add(recent);
+        return panel;
+    }
+}

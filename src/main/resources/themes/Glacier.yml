@@ -1,0 +1,29 @@
+name: Glacier
+base: light
+colors:
+  background: '#F3F9FF'
+  foreground: '#1C354D'
+  sidebar: '#E5F0FA'
+  accent: '#0068AD'
+  selection: '#C6E0F7'
+  caret: '#1C354D'
+font:
+  family: Monospaced
+  size: 15
+syntax:
+  keyword: '#723CA0'
+  string: '#196944'
+  comment: '#56738B'
+  number: '#AB4316'
+  function: '#075FA4'
+  type: '#006B71'
+  constant: '#A03665'
+  property: '#255981'
+  annotation: '#875206'
+  operator: '#673F96'
+  punctuation: '#526B83'
+  tag: '#942E62'
+  error: '#B9163D'
+components:
+  cornerRadius: 8
+  padding: 8

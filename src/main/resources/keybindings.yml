@@ -1,0 +1,40 @@
+new: ctrl N
+open: ctrl O
+folder: ctrl shift O
+save: ctrl S
+saveAs: ctrl shift S
+close: ctrl W
+undo: ctrl Z
+redo: ctrl Y
+find: ctrl F
+explorer: ctrl B
+terminal: ctrl BACK_QUOTE
+resetZoom: ctrl 0
+wrap: alt Z
+themes: ctrl alt T
+reload: ctrl shift R
+settings: ctrl COMMA
+run: ctrl F5
+runProject: ctrl shift F5
+complete: ctrl SPACE
+palette: ctrl shift P
+quickOpen: ctrl P
+searchProject: ctrl shift F
+definition: F12
+references: alt F7
+renameSymbol: shift F6
+format: ctrl alt L
+quickFix: alt ENTER
+problems: ctrl shift M
+debug: shift F9
+breakpoint: ctrl F8
+resume: F9
+step: F8
+stepInto: F7
+stopDebug: ctrl F2
+preview: ctrl alt V
+structure: ctrl F12
+goLine: ctrl G
+duplicate: ctrl D
+back: alt LEFT
+forward: alt RIGHT

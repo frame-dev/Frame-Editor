@@ -1,0 +1,215 @@
+package ch.framedev.ui;
+
+import ch.framedev.editor.DocumentTab;
+
+import java.awt.*;
+import java.awt.event.*;
+import java.util.*;
+import java.util.List;
+import java.util.regex.Pattern;
+
+import javax.swing.*;
+import javax.swing.Timer;
+
+final class Navigation {
+    private final Editor e;
+    private final OutlineView structure;
+    private boolean structureVisible;
+    private int structureHeight=230;
+    private JSplitPane split;
+    private final Timer timer = new Timer(300, a -> populate());
+    private final Deque<Place> back = new ArrayDeque<>(), forward = new ArrayDeque<>();
+
+    private record Place(DocumentTab tab, int offset) {}
+
+    private DocumentTab last;
+    private boolean moving;
+    private long shift;
+    private final KeyEventDispatcher keys = this::key;
+
+    Navigation(Editor e) {
+        this.e = e;
+        timer.setRepeats(false);
+        structure=new OutlineView(this::toggleStructure,(doc,symbol)->{
+            if(!e.documents.containsKey(doc.pane))return;
+            mark(); e.select(doc);
+            try {
+                int line=Math.min(symbol.line(),doc.area.getLineCount()-1);
+                int start=doc.area.getLineStartOffset(line);
+                int end=doc.area.getLineEndOffset(line);
+                doc.area.setCaretPosition(Math.min(end-1,start+Math.max(0,symbol.character())));
+                doc.area.requestFocusInWindow();
+            }catch(javax.swing.text.BadLocationException ignored){}
+        });
+    }
+    boolean structureVisible(){return structureVisible;}
+    JPanel structurePanel(){return structure;}
+    void applyTheme(ch.framedev.theme.Theme theme){structure.applyTheme(theme);}
+    private void rememberSize(){
+        if(split!=null&&split.getHeight()>100)structureHeight=Math.max(70,split.getHeight()-split.getDividerLocation());
+    }
+    JComponent sidebar(JComponent explorerPanel){
+        rememberSize();
+        if(!structureVisible){split=null;return explorerPanel;}
+        split=new JSplitPane(JSplitPane.VERTICAL_SPLIT,explorerPanel,structure);
+        split.setResizeWeight(1);
+        split.setContinuousLayout(true);
+        split.setDividerSize(5);
+        var current=split;
+        SwingUtilities.invokeLater(()->{if(split==current)current.setDividerLocation(Math.max(100,current.getHeight()-structureHeight));});
+        return split;
+    }
+    void toggleStructure(){
+        rememberSize();
+        structureVisible=!structureVisible;
+        if(structureVisible){e.visible=true;populate();applyTheme(e.config.theme);}
+        else timer.stop();
+        e.layoutPanels();
+    }
+
+    void register() {
+        var a = e.actions;
+        a.register(
+                "structure",
+                "File structure",
+                this::toggleStructure);
+        a.register("goLine", "Go to line…", this::line);
+        a.register("back", "Navigate back", () -> jump(back, forward));
+        a.register("forward", "Navigate forward", () -> jump(forward, back));
+        a.register("duplicate", "Duplicate line or selection", this::duplicate);
+        a.register("everywhere", "Search everywhere", () -> e.project.picker(true));
+        KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(keys);
+    }
+
+    void dispose() {
+        KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(keys);
+        timer.stop();
+    }
+
+    boolean key(KeyEvent k) {
+        if (!e.isActive() || k.getID() != KeyEvent.KEY_PRESSED) return false;
+        if (k.getKeyCode() != KeyEvent.VK_SHIFT) {
+            shift = 0;
+            return false;
+        }
+        if (k.getWhen() - shift < 350) {
+            shift = 0;
+            SwingUtilities.invokeLater(() -> e.project.picker(true));
+            return true;
+        }
+        shift = k.getWhen();
+        return false;
+    }
+
+    void mark() {
+        if (e.current() == null || moving) return;
+        back.push(new Place(e.current(), e.current().area.getCaretPosition()));
+        while (back.size() > 80) back.removeLast();
+        forward.clear();
+    }
+
+    void changed() {
+        var d = e.current();
+        if (last != d) {
+            if (!moving && last != null && e.documents.containsKey(last.pane)) {
+                back.push(new Place(last, last.area.getCaretPosition()));
+                forward.clear();
+                while (back.size() > 80) back.removeLast();
+            }
+            last = d;
+            edited();
+        }
+    }
+
+    void edited() {
+        if (structure.isShowing()) timer.restart();
+    }
+
+    private void jump(Deque<Place> from, Deque<Place> to) {
+        while (!from.isEmpty()) {
+            Place place = from.pop();
+            if (!e.documents.containsKey(place.tab.pane)) continue;
+            if (e.current() != null)
+                to.push(new Place(e.current(), e.current().area.getCaretPosition()));
+            moving = true;
+            try {
+                e.select(place.tab);
+                place.tab.area.setCaretPosition(
+                        Math.min(place.offset, place.tab.area.getDocument().getLength()));
+                place.tab.area.requestFocusInWindow();
+            } finally {
+                moving = false;
+            }
+            break;
+        }
+    }
+
+    private void line() {
+        var d = e.current();
+        if (d == null) return;
+        String text =
+                JOptionPane.showInputDialog(e, "Line number (1–" + d.area.getLineCount() + ")");
+        if (text == null) return;
+        try {
+            int n = Integer.parseInt(text.strip());
+            if (n < 1 || n > d.area.getLineCount()) throw new NumberFormatException();
+            mark();
+            d.area.setCaretPosition(d.area.getLineStartOffset(n - 1));
+        } catch (Exception error) {
+            e.status.setText("Invalid line number");
+        }
+    }
+
+    private void duplicate() {
+        var d = e.current();
+        if (d == null) return;
+        var a = d.area;
+        if (a.getSelectedText() != null) {
+            a.insert(a.getSelectedText(), a.getSelectionEnd());
+            return;
+        }
+        var row = a.getDocument().getDefaultRootElement().getElement(a.getCaretLineNumber());
+        try {
+            int end = row.getEndOffset() - 1;
+            a.insert("\n" + a.getText(row.getStartOffset(), end - row.getStartOffset()), end);
+        } catch (javax.swing.text.BadLocationException ex) {
+            e.error(ex);
+        }
+    }
+
+    void populate() { structure.populate(e.current()); }
+
+    JComponent rail() {
+        var box = Box.createVerticalBox();
+        box.setBorder(BorderFactory.createEmptyBorder(5, 4, 5, 4));
+        for (String id :
+                List.of(
+                        "explorer",
+                        "searchProject",
+                        "structure",
+                        "git",
+                        "build",
+                        "problems",
+                        "terminal")) {
+            if (id.equals("build")) box.add(Box.createVerticalGlue());
+            var b = new JToggleButton(e.actions.get(id));
+            b.setHideActionText(true);
+            b.setIcon(new Glyph(id, 19));
+            b.setSelected((id.equals("explorer") && e.visible) || (id.equals("structure") && structureVisible));
+            b.setToolTipText(
+                    e.actions.get(id).getValue(Action.NAME)
+                            + "  "
+                            + Workspace.shortcut(e.actions.get(id)));
+            b.putClientProperty("JButton.buttonType", "toolBarButton");
+            b.setMaximumSize(new Dimension(34, 33));
+            b.setPreferredSize(new Dimension(34, 33));
+            b.setMinimumSize(new Dimension(34, 22));
+            b.setMargin(new Insets(3, 3, 3, 3));
+            b.setFocusable(false);
+            b.addActionListener(event -> b.setSelected(false));
+            box.add(b);
+            box.add(Box.createVerticalStrut(3));
+        }
+        return box;
+    }
+}

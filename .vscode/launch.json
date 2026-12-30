@@ -1,0 +1,14 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "type": "java",
+            "name": "Frame Editor (Maven resources)",
+            "request": "launch",
+            "mainClass": "ch.framedev.Main",
+            "cwd": "${workspaceFolder}",
+            "preLaunchTask": "Frame Editor: prepare resources",
+            "vmArgs": "--enable-native-access=ALL-UNNAMED"
+        }
+    ]
+}

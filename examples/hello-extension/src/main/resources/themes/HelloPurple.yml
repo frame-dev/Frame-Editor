@@ -1,0 +1,29 @@
+name: Hello Purple
+base: dark
+colors:
+  background: '#2D2B55'
+  foreground: '#F8F8F2'
+  sidebar: '#242246'
+  accent: '#C084FC'
+  selection: '#51468D'
+  caret: '#FAD000'
+font:
+  family: Monospaced
+  size: 15
+syntax:
+  keyword: '#FAD000'
+  string: '#A5FF90'
+  comment: '#A599E9'
+  number: '#FF628C'
+  function: '#FFEE80'
+  type: '#9EFFFF'
+  constant: '#FF9D00'
+  property: '#9EFFFF'
+  annotation: '#FFB86C'
+  operator: '#FF9D00'
+  punctuation: '#D9D1FF'
+  tag: '#FF628C'
+  error: '#FF667D'
+components:
+  cornerRadius: 10
+  padding: 8

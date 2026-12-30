@@ -1,0 +1,10 @@
+name: Generic
+extensions: ['*']
+keywords: ['true', 'false', 'null', 'yes', 'no', 'on', 'off', if, else, for, while, function, def, let, var, const, import, export, return, class, public, private, static, void, new, try, catch, end, error, warning, ERROR, WARN, INFO, DEBUG]
+strings: ['"', "'", '`']
+rules:
+  comment: '(?:#|//|-- ).*'
+  number: '[+-]?(?:0[xX][\da-fA-F]+|\d+(?:\.\d+)?(?:[Ee][+-]?\d+)?)'
+  key: '[\p{L}_$][\w.$-]*(?=\s*[:=(])'
+  annotation: '[@$][\w.]+'
+  section: '\[[\w. -]+\]|</?[\w:-]+'

@@ -1,0 +1,29 @@
+name: Light
+base: light
+colors:
+  background: '#FFFFFF'
+  foreground: '#24292F'
+  sidebar: '#F3F5F8'
+  accent: '#175AC8'
+  selection: '#CDE2FF'
+  caret: '#24292F'
+font:
+  family: Monospaced
+  size: 15
+syntax:
+  keyword: '#9127AC'
+  string: '#196638'
+  comment: '#64748B'
+  number: '#B54A00'
+  function: '#175AC8'
+  type: '#006B70'
+  constant: '#A34419'
+  property: '#164F91'
+  annotation: '#855000'
+  operator: '#773594'
+  punctuation: '#535F75'
+  tag: '#9B2556'
+  error: '#B2002A'
+components:
+  cornerRadius: 8
+  padding: 8

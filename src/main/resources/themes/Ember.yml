@@ -1,0 +1,29 @@
+name: Ember
+base: dark
+colors:
+  background: '#211917'
+  foreground: '#F6E7D9'
+  sidebar: '#302320'
+  accent: '#FFA366'
+  selection: '#593A30'
+  caret: '#F6E7D9'
+font:
+  family: Monospaced
+  size: 15
+syntax:
+  keyword: '#FF9678'
+  string: '#C5D690'
+  comment: '#AF9589'
+  number: '#F4C580'
+  function: '#FFD084'
+  type: '#7DD9CC'
+  constant: '#E8ACFA'
+  property: '#F3BEA6'
+  annotation: '#FFB996'
+  operator: '#FFAD88'
+  punctuation: '#C3AA99'
+  tag: '#FF947D'
+  error: '#FF7079'
+components:
+  cornerRadius: 8
+  padding: 8

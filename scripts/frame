@@ -1,0 +1,17 @@
+#!/bin/sh
+# Run from a source checkout, preserving the caller's working directory.
+set -eu
+root=$(CDPATH= cd -P "$(dirname "$0")/.." && pwd)
+jar="$root/target/FrameEditor.jar"
+if [ -z "${JAVA_HOME:-}" ] && [ "$(uname -s)" = Darwin ]; then
+    JAVA_HOME=$(/usr/libexec/java_home -v 25+)
+    export JAVA_HOME
+fi
+if [ -n "${JAVA_HOME:-}" ]; then
+    PATH="$JAVA_HOME/bin:$PATH"
+    export PATH
+fi
+if [ ! -f "$jar" ]; then
+    (cd "$root" && mvn -q -DskipTests package)
+fi
+exec java -jar "$jar" "$@"

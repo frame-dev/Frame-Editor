@@ -1,0 +1,29 @@
+name: Abyss
+base: dark
+colors:
+  background: '#070A10'
+  foreground: '#E3EAF2'
+  sidebar: '#11161F'
+  accent: '#53CEFF'
+  selection: '#1A425D'
+  caret: '#E3EAF2'
+font:
+  family: Monospaced
+  size: 15
+syntax:
+  keyword: '#C599FF'
+  string: '#92ECA4'
+  comment: '#8D9CAE'
+  number: '#FFA473'
+  function: '#60CFFF'
+  type: '#43E6D8'
+  constant: '#FF9BBA'
+  property: '#9DC9FF'
+  annotation: '#FFDA75'
+  operator: '#BDABFF'
+  punctuation: '#A5B6CC'
+  tag: '#FF869F'
+  error: '#FF676F'
+components:
+  cornerRadius: 8
+  padding: 8

@@ -1,0 +1,29 @@
+name: Aurora
+base: dark
+colors:
+  background: '#0C1B1B'
+  foreground: '#D8F5E6'
+  sidebar: '#132927'
+  accent: '#59E7C0'
+  selection: '#22524A'
+  caret: '#D8F5E6'
+font:
+  family: Monospaced
+  size: 15
+syntax:
+  keyword: '#DBB2FF'
+  string: '#BCEA8B'
+  comment: '#86A89D'
+  number: '#FFBC86'
+  function: '#73D3FF'
+  type: '#58E3C3'
+  constant: '#F8CE75'
+  property: '#94DAD2'
+  annotation: '#F4ACCE'
+  operator: '#C2B4F5'
+  punctuation: '#9CC2B7'
+  tag: '#FF9FB3'
+  error: '#FF8087'
+components:
+  cornerRadius: 8
+  padding: 8

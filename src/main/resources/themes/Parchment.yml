@@ -1,0 +1,29 @@
+name: Parchment
+base: light
+colors:
+  background: '#FBF5E6'
+  foreground: '#40392D'
+  sidebar: '#F1E9D6'
+  accent: '#945222'
+  selection: '#ECD8AE'
+  caret: '#40392D'
+font:
+  family: Monospaced
+  size: 15
+syntax:
+  keyword: '#903764'
+  string: '#416728'
+  comment: '#786A55'
+  number: '#9C4D1F'
+  function: '#215F83'
+  type: '#146960'
+  constant: '#8C421E'
+  property: '#63499C'
+  annotation: '#86550A'
+  operator: '#874561'
+  punctuation: '#685D49'
+  tag: '#9D3B37'
+  error: '#B21B31'
+components:
+  cornerRadius: 8
+  padding: 8

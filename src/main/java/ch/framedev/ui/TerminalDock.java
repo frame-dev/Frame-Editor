@@ -1,0 +1,412 @@
+package ch.framedev.ui;
+
+import static com.jediterm.terminal.ui.AwtTransformers.fromAwtColor;
+
+import ch.framedev.config.Platform;
+import ch.framedev.config.Runners;
+import ch.framedev.theme.Theme;
+
+import com.jediterm.core.util.TermSize;
+import com.jediterm.terminal.ProcessTtyConnector;
+import com.jediterm.terminal.TerminalColor;
+import com.jediterm.terminal.TextStyle;
+import com.jediterm.terminal.model.StyleState;
+import com.jediterm.terminal.model.TerminalTextBuffer;
+import com.jediterm.terminal.ui.JediTermWidget;
+import com.jediterm.terminal.ui.TerminalPanel;
+import com.jediterm.terminal.ui.settings.DefaultSettingsProvider;
+import com.jediterm.terminal.ui.settings.SettingsProvider;
+import com.pty4j.PtyProcess;
+import com.pty4j.PtyProcessBuilder;
+import com.pty4j.WinSize;
+
+import java.awt.*;
+import java.awt.event.*;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.HashMap;
+import java.util.List;
+import java.util.concurrent.ExecutionException;
+
+import javax.swing.*;
+
+final class TerminalDock extends JTabbedPane {
+    private final Editor editor;
+    private final java.util.Map<Component, Shell> runs = new java.util.IdentityHashMap<>();
+    private final java.util.Set<Component> stopping = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+
+    TerminalDock(Editor editor) {
+        super(TOP, SCROLL_TAB_LAYOUT);
+        this.editor = editor;
+        setMinimumSize(new Dimension(0, 98));
+        putClientProperty("JTabbedPane.tabClosable", true);
+        putClientProperty(
+                "JTabbedPane.tabCloseCallback",
+                (java.util.function.IntConsumer) index -> close(getComponentAt(index)));
+        var buttons = Box.createHorizontalBox();
+        buttons.add(Workspace.tool(editor.actions, "stopRun"));
+        buttons.add(Workspace.tool(editor.actions, "newTerminal"));
+        buttons.add(Workspace.tool(editor.actions, "terminal"));
+        putClientProperty("JTabbedPane.trailingComponent", buttons);
+        addChangeListener(e -> { focusShell(); updateStop(); });
+    }
+
+    boolean hasActiveRuns() { return runs.values().stream().anyMatch(shell -> shell.process.isAlive()) || !stopping.isEmpty(); }
+
+    private void updateStop() {
+        Component tab = getSelectedComponent();
+        Shell shell = runs.get(tab);
+        editor.actions.get("stopRun").setEnabled(shell != null && shell.process.isAlive() && !stopping.contains(tab));
+    }
+
+    void stopSelected() {
+        Component tab = getSelectedComponent();
+        Shell shell = runs.get(tab);
+        if (shell == null || !shell.process.isAlive() || !stopping.add(tab)) return;
+        int index = indexOfComponent(tab);
+        if (index < 0) return;
+        String title = getTitleAt(index);
+        setTitleAt(index, title + " | stopping");
+        updateStop();
+        Thread.startVirtualThread(() -> {
+            boolean stopped = false;
+            // Request termination only for the process owned by this terminal and its child processes.
+            var descendants = new java.util.ArrayList<ProcessHandle>();
+            try { ProcessHandle.of(shell.process.pid()).ifPresent(handle -> descendants.addAll(handle.descendants().toList())); }
+            catch (UnsupportedOperationException ignored) {}
+            try {
+                shell.process.destroy();
+                if (!shell.process.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) shell.process.destroyForcibly();
+                for (var child : descendants) if (child.isAlive()) child.destroy();
+                for (var child : descendants) if (child.isAlive()) child.destroyForcibly();
+                stopped = shell.process.waitFor(3, java.util.concurrent.TimeUnit.SECONDS);
+                for (var child : descendants) if (child.isAlive())
+                    try { child.onExit().get(2, java.util.concurrent.TimeUnit.SECONDS); }
+                    catch (Exception ignored) {}
+                stopped = stopped && descendants.stream().noneMatch(ProcessHandle::isAlive);
+            } catch (InterruptedException ex) { Thread.currentThread().interrupt(); }
+            catch (RuntimeException ex) { /* Keep the incomplete status visible. */ }
+            boolean confirmed = stopped;
+            SwingUtilities.invokeLater(() -> {
+                stopping.remove(tab);
+                int i = indexOfComponent(tab);
+                if (i >= 0) setTitleAt(i, title + (confirmed ? " | stopped (exit " + shell.process.exitValue() + ")" : " | stop incomplete"));
+                if (confirmed) runs.remove(tab);
+                editor.status.setText(confirmed ? "Run stopped (exit " + shell.process.exitValue() + ")" : "Stop incomplete; check the terminal");
+                updateStop();
+            });
+        });
+    }
+
+    void focusShell() {
+        SwingUtilities.invokeLater(
+                () -> {
+                    if (isShowing() && getSelectedComponent() instanceof JediTermWidget shell)
+                        shell.requestFocusInWindow();
+                });
+    }
+
+    void open(Path directory) {
+        String shell = (String) editor.config.settings.data().get("shell");
+        Path path = directory.toAbsolutePath().normalize();
+        String title = path.getFileName() == null ? path.toString() : path.getFileName().toString();
+        start(path, title, false, () -> Shell.shellCommand(shell));
+    }
+
+    void run(Path file, List<String> runner) {
+        start(
+                file.getParent(),
+                "Run · " + file.getFileName(),
+                true,
+                () -> Runners.command(runner, file));
+    }
+
+    void panel(String title, Component component) {
+        editor.config.theme.paintToolPanel(component);
+        if (indexOfComponent(component) < 0) addTab(title, component);
+        setSelectedComponent(component);
+        editor.showTerminal(true);
+    }
+
+    void execute(
+            Path directory, String title, List<String> args, java.util.Map<String, String> env) {
+        start(
+                directory,
+                title,
+                true,
+                () -> Runners.launchCommand(args),
+                env);
+    }
+
+    private interface Command {
+        List<String> resolve() throws IOException;
+    }
+
+    private void start(Path path, String title, boolean run, Command command) {
+        start(path, title, run, command, java.util.Map.of());
+    }
+
+    private void start(
+            Path path,
+            String title,
+            boolean run,
+            Command command,
+            java.util.Map<String, String> environment) {
+        var pending =
+                new JLabel(run ? "Starting program…" : "Starting shell…", SwingConstants.CENTER);
+        addTab(title, new Glyph(run ? "run" : "terminal", 16), pending, path.toString());
+        setSelectedComponent(pending);
+        editor.showTerminal(true);
+
+        // Native library extraction and shell startup may block on first use.
+        new SwingWorker<Shell, Void>() {
+            @Override
+            protected Shell doInBackground() throws IOException {
+                return Shell.start(path, command.resolve(), environment);
+            }
+
+            @Override
+            protected void done() {
+                Shell connector = null;
+                try {
+                    connector = get();
+                    int index = indexOfComponent(pending);
+                    if (index < 0) {
+                        connector.close();
+                        return;
+                    }
+                    var session = new Session(editor);
+                    session.setTtyConnector(connector);
+                    if (run) {
+                        runs.put(session, connector);
+                        connector
+                                .getProcess()
+                                .onExit()
+                                .thenAcceptAsync(
+                                        process -> {
+                                            int tab = indexOfComponent(session);
+                                            if (!stopping.contains(session)) {
+                                                runs.remove(session);
+                                                updateStop();
+                                                if (tab >= 0)
+                                                    setTitleAt(
+                                                        tab,
+                                                        title + " · exit " + process.exitValue());
+                                            }
+                                        },
+                                        SwingUtilities::invokeLater);
+                    } else {
+                        session.addListener(
+                                ignored -> SwingUtilities.invokeLater(() -> close(session)));
+                    }
+                    setComponentAt(index, session);
+                    session.start();
+                    updateStop();
+                    if (getSelectedComponent() == session) focusShell();
+                } catch (InterruptedException
+                        | ExecutionException
+                        | RuntimeException
+                        | LinkageError ex) {
+                    if (connector != null) connector.close();
+                    if (indexOfComponent(pending) >= 0) {
+                        close(pending);
+                        Throwable cause = ex instanceof ExecutionException ? ex.getCause() : ex;
+                        editor.status.setText((run ? "Cannot run: " : "Cannot start terminal: ") + cause.getMessage());
+                        editor.error(
+                                new IOException(
+                                        (run ? "Cannot run in " : "Cannot start terminal in ")
+                                                + path
+                                                + "\n"
+                                                + cause.getMessage(),
+                                        cause));
+                    }
+                }
+            }
+        }.execute();
+    }
+
+    void apply(Theme theme) {
+        for (int i = 0; i < getTabCount(); i++)
+            if (getComponentAt(i) instanceof Session session) session.apply(theme);
+            else theme.paintToolPanel(getComponentAt(i));
+    }
+
+    private void close(Component tab) {
+        if (indexOfComponent(tab) < 0) return;
+        runs.remove(tab);
+        stopping.remove(tab);
+        remove(tab);
+        updateStop();
+        if (tab instanceof Session session) session.close();
+        if (getTabCount() == 0) editor.showTerminal(false);
+    }
+
+    void closeAll() {
+        while (getTabCount() > 0) close(getComponentAt(0));
+    }
+
+    private static final class Shell extends ProcessTtyConnector {
+        private final PtyProcess process;
+        private final String command;
+
+        static List<String> shellCommand(String program) throws IOException {
+            boolean windows = System.getProperty("os.name").startsWith("Windows");
+            var env = new HashMap<>(System.getenv());
+            String shell = windows ? env.getOrDefault("ComSpec", "cmd.exe") : Platform.shell();
+            if (!program.isBlank()) {
+                if (!Path.of(program).isAbsolute()
+                        || !Files.isRegularFile(Path.of(program))
+                        || !Files.isExecutable(Path.of(program)))
+                    throw new IOException("Invalid shell executable: " + program);
+                shell = program;
+            }
+            if (!windows) {
+                if (shell.isBlank()
+                        || !Files.isRegularFile(Path.of(shell))
+                        || !Files.isExecutable(Path.of(shell))) shell = "/bin/sh";
+            }
+            return List.of(shell);
+        }
+
+        static Shell start(
+                Path directory, List<String> command, java.util.Map<String, String> environment)
+                throws IOException {
+            if (!Files.isDirectory(directory)) throw new IOException("Directory no longer exists");
+            boolean windows = System.getProperty("os.name").startsWith("Windows");
+            var env = new HashMap<>(System.getenv());
+            Platform.applyEnvironment(env);
+            if (!windows) {
+                env.put("TERM", "xterm-256color");
+                env.put("COLORTERM", "truecolor");
+                env.put("PWD", directory.toString());
+            }
+            env.putAll(environment);
+            var process =
+                    new PtyProcessBuilder(command.toArray(String[]::new))
+                            .setDirectory(directory.toString())
+                            .setEnvironment(env)
+                            .setInitialColumns(80)
+                            .setInitialRows(12)
+                            .setUseWinConPty(windows)
+                            .start();
+            return new Shell(process, command);
+        }
+
+        private Shell(PtyProcess process, List<String> command) {
+            super(process, StandardCharsets.UTF_8, command);
+            this.process = process;
+            this.command = command.getFirst();
+        }
+
+        @Override
+        public String getName() {
+            return command;
+        }
+
+        @Override
+        public void resize(TermSize size) {
+            if (process.isAlive())
+                process.setWinSize(new WinSize(size.getColumns(), size.getRows()));
+        }
+    }
+
+    private static final class Settings extends DefaultSettingsProvider {
+        final Zoom zoom = new Zoom();
+        final Editor editor;
+        volatile Theme theme;
+        private final TerminalColor foreground =
+                new TerminalColor(() -> fromAwtColor(theme.color("foreground")));
+        private final TerminalColor background =
+                new TerminalColor(() -> fromAwtColor(theme.color("background")));
+
+        Settings(Editor editor) {
+            this.editor = editor;
+            theme = editor.config.theme;
+        }
+
+        int fontSize() {
+            return editor.config.settings.number("terminalFontSize", 8, 72);
+        }
+
+        @Override
+        public Font getTerminalFont() {
+            return new Font(Font.MONOSPACED, Font.PLAIN, zoom.size(fontSize()));
+        }
+
+        // JediTerm initializes its text buffer from this style and the panel from the two colors.
+        @Override
+        public TextStyle getDefaultStyle() {
+            return new TextStyle(foreground, background);
+        }
+
+        @Override
+        public TerminalColor getDefaultBackground() {
+            return background;
+        }
+
+        @Override
+        public TerminalColor getDefaultForeground() {
+            return foreground;
+        }
+    }
+
+    private static final class Session extends JediTermWidget {
+        Session(Editor editor) {
+            super(80, 12, new Settings(editor));
+        }
+
+        @Override
+        protected TerminalPanel createTerminalPanel(
+                SettingsProvider settings, StyleState state, TerminalTextBuffer buffer) {
+            return new ShellPanel((Settings) settings, buffer, state);
+        }
+
+        void apply(Theme theme) {
+            ((ShellPanel) getTerminalPanel()).apply(theme);
+        }
+    }
+
+    private static final class ShellPanel extends TerminalPanel {
+        private final Settings settings;
+
+        ShellPanel(Settings settings, TerminalTextBuffer buffer, StyleState style) {
+            super(settings, buffer, style);
+            this.settings = settings;
+        }
+
+        void apply(Theme theme) {
+            settings.theme = theme;
+
+            reinitFontAndResize();
+            repaint();
+        }
+
+        @Override
+        protected void processMouseWheelEvent(MouseWheelEvent e) {
+            if (!Platform.zoom(e) || !settings.editor.config.settings.flag("zoomWithCtrl"))
+                super.processMouseWheelEvent(e);
+            else if (settings.zoom.adjust(e, settings.fontSize())) reinitFontAndResize();
+        }
+
+        @Override
+        public void processKeyEvent(KeyEvent e) {
+            if (e.getID() == KeyEvent.KEY_PRESSED) {
+                var stroke = KeyStroke.getKeyStrokeForEvent(e);
+                var actions = settings.editor.actions;
+                if (stroke.equals(actions.get("terminal").getValue(Action.ACCELERATOR_KEY))) {
+                    e.consume();
+                    settings.editor.showTerminal(false);
+                    return;
+                }
+                if (stroke.equals(actions.get("resetZoom").getValue(Action.ACCELERATOR_KEY))) {
+                    e.consume();
+                    settings.zoom.reset();
+                    reinitFontAndResize();
+                    return;
+                }
+            }
+            super.processKeyEvent(e);
+        }
+    }
+}

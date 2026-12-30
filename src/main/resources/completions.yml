@@ -1,0 +1,105 @@
+# Keys match syntax names. In snippets, | marks the caret after insertion.
+java:
+  words: abstract assert boolean break byte case catch char class const continue default do double else enum extends false final finally float for if implements import instanceof int interface long native new null package private protected public record return sealed short static strictfp super switch synchronized this throw throws transient true try var void volatile while yield permits non-sealed String StringBuilder System Math Integer Long Double Boolean Object Exception RuntimeException List ArrayList Map HashMap Set HashSet Collection Optional Stream Arrays Collections LocalDate Files Path Scanner Override
+  snippets:
+    sout: 'System.out.println(|);'
+    serr: 'System.err.println(|);'
+    psvm: |-
+      public static void main(String[] args) {
+          |
+      }
+  members:
+    System: out err in currentTimeMillis() nanoTime() arraycopy() exit() getenv() getProperty() setProperty() lineSeparator()
+    System.out: println() print() printf() format() flush() write()
+    System.err: println() print() printf() format() flush() write()
+    Math: PI E abs() ceil() floor() max() min() pow() random() round() sqrt() sin() cos() log()
+    String: format() join() valueOf() copyValueOf()
+    Integer: parseInt() valueOf() toString() MAX_VALUE MIN_VALUE
+    List: of() copyOf()
+    Map: of() ofEntries() entry() copyOf()
+    Arrays: asList() copyOf() equals() fill() sort() stream() toString()
+    Collections: emptyList() emptyMap() sort() reverse() shuffle() unmodifiableList()
+python:
+  words: False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield match case self __init__ __name__ abs all any bool bytes callable chr dict dir enumerate filter float format getattr hasattr input int isinstance issubclass len list map max min object open ord print range repr reversed round set sorted str sum super tuple type zip Exception ValueError TypeError
+  snippets:
+    main: |-
+      if __name__ == "__main__":
+          |
+  members:
+    os: environ getcwd() getenv() listdir() makedirs() mkdir() path remove() rename() walk()
+    os.path: abspath() basename() dirname() exists() isdir() isfile() join()
+    sys: argv exit() path platform stderr stdin stdout version
+    math: ceil() cos() exp() floor() log() pi pow() sin() sqrt()
+    json: dump() dumps() load() loads()
+javascript:
+  words: async await break case catch class const continue debugger default delete do else export extends false finally for from function if import in instanceof let new null of return static super switch this throw true try typeof undefined var void while yield console document window Array Boolean Date Error JSON Map Math Number Object Promise Set String fetch parseInt require setInterval setTimeout
+  snippets:
+    log: 'console.log(|);'
+    fn: '() => { | }'
+  members:
+    console: log() error() warn() info() debug() table() time() timeEnd() clear()
+    document: body createElement() getElementById() querySelector() querySelectorAll() addEventListener() title
+    window: addEventListener() alert() location open() setTimeout()
+    JSON: parse() stringify()
+    Object: assign() entries() keys() values() freeze()
+    Math: PI abs() ceil() floor() max() min() pow() random() round() sqrt()
+    Promise: all() allSettled() reject() resolve() race()
+typescript:
+  words: abstract any as boolean declare enum implements interface keyof namespace never number private protected public readonly string type unknown
+kotlin:
+  words: abstract actual as break by catch class companion const constructor continue data do else enum false finally for fun get if import in init interface internal is lateinit null object open override package private protected public return sealed set suspend super this throw true try typealias val var when while println print listOf mapOf mutableListOf String Int Boolean Double Long Unit
+  snippets:
+    main: |-
+      fun main() {
+          |
+      }
+golang:
+  words: break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var nil true false int float64 string bool error append cap close copy delete len make new panic print println recover fmt
+  members:
+    fmt: Print() Printf() Println() Sprintf() Errorf() Scan()
+rust:
+  words: as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while String Vec Option Some None Result Ok Err
+  snippets:
+    println: 'println!("|");'
+c:
+  words: auto break case char const continue default do double else enum extern float for goto if inline int long register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while bool true false NULL include define printf scanf malloc free
+cpp:
+  words: alignas alignof catch class constexpr decltype delete explicit export friend mutable namespace new noexcept nullptr operator override private protected public static_cast template this throw try typename using virtual std
+  members:
+    std: cout cin cerr endl string vector map set pair unique_ptr shared_ptr move() sort()
+cs:
+  words: abstract async await bool break case catch class const continue default delegate do double else enum event false finally float for foreach if in int interface internal namespace new null object override private protected public readonly return static string struct switch this throw true try using var virtual void while Console
+  members:
+    Console: WriteLine() Write() ReadLine() ReadKey()
+unix:
+  words: if then elif else fi for in do done while until case esac function local export return exit echo printf read set unset source test cd pwd mkdir grep find awk sed
+ruby:
+  words: alias and begin break case class def do else elsif end ensure false for if in module next nil not or raise rescue return self super then true unless until when while yield puts print require
+php:
+  words: abstract array as break case catch class const continue default echo else elseif extends false final finally for foreach function if implements include instanceof interface namespace new null private protected public require return static switch throw trait true try use while
+sql:
+  words: SELECT FROM WHERE JOIN INNER LEFT RIGHT OUTER ON AS AND OR NOT NULL IS IN LIKE DISTINCT GROUP BY HAVING ORDER ASC DESC LIMIT OFFSET INSERT INTO VALUES UPDATE SET DELETE CREATE TABLE INDEX PRIMARY KEY FOREIGN REFERENCES ALTER DROP COUNT SUM AVG MAX MIN
+html:
+  words: html head body title meta link script style main section header footer article nav aside div span p h1 h2 h3 a img ul li form label input button select option textarea table tr th td class id href src alt type name value rel charset
+  snippets:
+    div: '<div>|</div>'
+    link: '<a href="|"></a>'
+xml:
+  words: version encoding xmlns schemaLocation
+  snippets:
+    xml: '<?xml version="1.0" encoding="UTF-8"?>|'
+    comment: '<!-- | -->'
+css:
+  words: background background-color border border-radius box-shadow color display flex font-family font-size font-weight gap grid height justify-content line-height margin max-width opacity overflow padding position text-align transform transition width
+json:
+  words: true false null
+yaml:
+  words: true false null yes no
+markdown:
+  snippets:
+    link: '[|](url)'
+    image: '![|](url)'
+    code: |-
+      ```
+      |
+      ```

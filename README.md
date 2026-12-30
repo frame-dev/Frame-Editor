@@ -1,0 +1,220 @@
+# Frame Editor
+
+Build with JDK 25 and Maven, then open the app or pass one or more file paths.
+
+```sh
+mvn clean package
+java -jar target/FrameEditor.jar
+java -jar target/FrameEditor.jar README.md pom.xml
+```
+
+In IntelliJ, run `ch.framedev.Main`. The Swing integration test runs when a graphical display is available.
+
+## Java projects
+
+Open **File → New Java project**. Choose a parent directory, a new folder name and a base package. Maven and Gradle templates also let you set the group ID, artifact ID, version and Java release (17, 21 or 25). Frame opens the project and its starter class.
+
+| Template | Build and run |
+| --- | --- |
+| Maven application | Install Maven and run `mvn package`. Launch the starter with `java -jar target/<artifactId>-<version>.jar`. |
+| Maven library | Run `mvn package` to create a library in `target/`. |
+| Gradle application | Use `./gradlew build run`. The wrapper downloads and verifies Gradle 9.2.1 on first use. |
+| Gradle library | Use `./gradlew build` to create a library in `build/libs/`. |
+| Java without a build tool | Open `Main.java` and use Run. |
+
+Use **Project → Maven / Gradle tasks** to run goals from the editor. **Project → Gradle tasks** also provides a panel for common tasks and custom commands. Both use the project root and show output in the integrated terminal.
+
+**Project → Add JARs from folder** lists JARs directly inside a selected folder and copies your selection into `libs/`. Existing files are preserved. Keep the application and library artifact names distinct to avoid collisions in Gradle distributions. Generated Gradle projects include these JARs automatically. For other builds, review and save any proposed build file changes. Maven system-scope entries are local and do not bundle dependencies into the application JAR. Use repository dependencies for published libraries. Single-file Java Run and Debug include local JARs and existing build output.
+
+## Linux and macOS
+
+Run `scripts/frame README.md` from a checkout with JDK 25 and Maven. It builds the editor if the JAR is missing. On macOS use Command for common shortcuts, Command+Shift+Z for redo and Command+click for definitions. Completion uses Control+Space. Control+wheel zooms the editor or explorer. Command+wheel also works on macOS.
+
+Build on the target platform with `scripts/package-desktop`. The output in `target/desktop/` includes a Java runtime in a Linux tarball or a macOS app ZIP. Add `--installer` for a Debian package (requires fakeroot and Debian packaging tools) or unsigned macOS DMG. The manual **Desktop packages** GitHub Actions workflow builds both platforms. External tools such as Maven and language servers require separate installation.
+
+## Workspace
+
+Use **Ctrl+N** for a new tab, **Ctrl+O** for a file, and **Ctrl+Shift+O** for a folder. Double-click files in the explorer. **Ctrl+B** toggles the explorer, **Alt+Z** toggles wrapping, and **Ctrl+F** opens find and replace. Save with **Ctrl+S** or use **Ctrl+Shift+S** to choose a new path.
+
+Files use UTF-8. Saving preserves an existing UTF-8 BOM and uses a single line-ending style per file. Use this editor for text files only.
+
+## IDE shortcuts
+
+| Task | Shortcut |
+| --- | --- |
+| Search files and actions | Double Shift or Ctrl+P |
+| Command palette | Ctrl+Shift+P |
+| Find text across the project | Ctrl+Shift+F |
+| File structure | Ctrl+F12 |
+| Go to line | Ctrl+G |
+| Back or forward | Alt+Left or Alt+Right |
+| Go to definition | F12 or Ctrl+click |
+| Find usages | Alt+F7 |
+| Rename a symbol | Shift+F6 in the editor |
+| Quick fixes | Alt+Enter |
+| Problems | Ctrl+Shift+M |
+| Format document | Ctrl+Alt+L |
+| Duplicate line or selection | Ctrl+D |
+| Markdown or HTML preview | Ctrl+Alt+V |
+
+Click the tool buttons on the left or use the menus. Small windows group extra menus under **More** and collapse the toolbar into **Tools**. In the results panel, double-click a row or press Enter to jump to it. Project search includes unsaved edits to named files. It skips common build and dependency directories and files over 4 MB, and shows up to 1,000 results. File structure uses declaration patterns and Markdown headings.
+
+**Window** splits the tabs into two groups. Drag tabs to reorder them or move them between groups. Splitting a single tab creates a blank second tab. Choose **Merge editor groups** to return to one group. Alt+click adds typing cursors. Type, use Backspace or Delete, and press Esc to clear them. Use **Settings → Display** for the minimap, breadcrumbs, colored brackets and indentation guides. **Window → File icons** maps an extension to an icon in `icons.yml`. Preview renders a sanitized HTML subset without scripts or external resources.
+
+**Settings → Workspace** controls tab restoration and recovery. Frame snapshots unsaved text locally in `~/.framedev/editor/session.json` every five seconds. It restores the folder, open tabs, split direction and caret positions. A changed or missing file can be recovered into an untitled tab. Only the first running window holds the recovery lock. Recovery files and saved run environments can contain sensitive plaintext.
+
+## Formatting
+
+Choose **Code → Format document**. The formatter uses the live buffer. Review the result, undo with Ctrl+Z or save with Ctrl+S. If you edit the file before formatting completes, Frame discards the stale result.
+
+The packaged JAR contains google-java-format with four-space AOSP indentation. Other formatters are local installations. To install the same optional tools on a new machine with Node, npm and pip, run the following commands.
+
+```sh
+npm install --prefix "$HOME/.framedev/tools" --ignore-scripts prettier@3.6.2 @prettier/plugin-xml@3.4.2
+pip install --target "$HOME/.framedev/tools/python" ruff==0.17.8
+pip install --target "$HOME/.framedev/tools/taplo" taplo==0.9.3
+```
+
+Prettier handles JavaScript, TypeScript, JSON, HTML, XML, CSS, Markdown and YAML. Ruff handles Python and Taplo handles TOML. When no dedicated formatter is available, Frame uses built-in JSON formatting or requests formatting from the configured language server.
+
+## Code completion
+
+Press **Ctrl+Space** or choose **Edit → Code completion**. Suggestions also appear after two letters or a member access dot. Use the arrow keys and **Enter** or **Tab** to insert a suggestion, or **Esc** to dismiss it. In Java, try `sout` for a print statement or `psvm` for a main method. Undo restores the typed prefix in one step.
+
+**Settings → Editor** lets you switch automatic suggestions and language servers on or off independently. The editor uses the selected syntax, words near the caret, custom language keywords and the entries in `completions.yml`. A snippet can span lines and use `|` to mark the caret position.
+
+For saved files up to one million characters, Frame can also ask a local language server for project-aware suggestions. It starts the configured stdio command on demand, using the explorer root when it contains the file and the file’s directory otherwise. Servers receive the current buffer, including unsaved edits. Enable servers only for projects and executables you trust. Local suggestions remain available while a server starts or if it is missing.
+
+- `servers.yml` maps language IDs to argument lists. For example, `python: [pyright-langserver, --stdio]`. Use an executable on PATH or its full path. Frame also checks `~/.framedev/tools/node_modules/.bin` and `~/.framedev/tools/jdtls/bin/jdtls`.
+- The language servers are separate installations from the JAR. For Java, extract Eclipse JDT LS into `~/.framedev/tools/jdtls`. For Python, JavaScript and TypeScript, with Node and npm installed, run `npm install --prefix "$HOME/.framedev/tools" pyright typescript@5.9.3 typescript-language-server`. Reload with **Ctrl+Shift+R**.
+- **Code → Language server manager** edits commands and can install supported servers into the Frame tools directory. Java installation uses curl and tar. Node-based servers require npm for installation.
+- Live diagnostics, definition lookup, references, renames, import edits and fixes depend on the server. Frame applies text edits to open buffers for review. It does not execute arbitrary server commands, rename files during refactoring or apply server snippets. Review all affected tabs before saving.
+
+## Run a file
+
+Use the green **Run** button, **File → Run** or **Ctrl+F5**. Frame saves the active file first and asks for a filename for untitled tabs. Each run starts in the file’s directory in a new interactive terminal tab. The tab keeps the output and exit code until closed. Run only code you trust.
+
+The default commands support Java source files, Python, JavaScript, Node-compatible TypeScript, shell scripts, Go, Kotlin scripts, Ruby, Perl, PHP, Lua, Dart, R and PowerShell. Each requires its runtime. Java uses the JDK running Frame. This action runs a single file and does not build Maven or Gradle projects.
+
+Edit `runners.yml` to set a command per extension, such as `py: [python3, -u]` or `go: [go, run]`. Frame passes the absolute file path as the final argument directly to the program. No shell quoting is required. The Run button is disabled for saved extensions without a command.
+
+## Project tools
+
+- **Project → Run configurations** stores named commands per project. Put each argument on its own line. Use `{project}` and `{file}` in arguments and enter environment variables as `NAME=value`.
+- **Project → Maven / Gradle tasks** runs goals in the project folder, preferring a local wrapper. Only run builds for trusted projects.
+- **Project → Git changes** shows branch status, staged changes and unstaged diffs using the Git executable. Stage the active file or commit the entire staged index after reviewing it.
+- **Ctrl+F8** toggles a line breakpoint. **Shift+F9** compiles a standalone Java file with debug information in a temporary directory and launches it through JDI. Use **F8** to step over, **F7** to step into, **F9** to resume and **Ctrl+F2** to stop. The debug panel shows program output and local variables. The debugger expects a main class matching the filename and does not resolve Maven or Gradle dependency classpaths.
+
+## Explorer actions
+
+Right-click a file, folder or empty space in the explorer. **Shift+F10** opens the same menu for the selected item. Use **New** to create a file, directory or Java class. Java files use four spaces per indent, including the generated class body. Other file types use the tab size in Settings.
+
+- **Cut**, **Copy** and **Paste** work on one file or folder at a time. **Ctrl+D** duplicates the saved version. Existing destinations are never overwritten.
+- **Copy Path** copies the absolute path, project-relative path or name. **Ctrl+Shift+C** copies the absolute path.
+- **Shift+F6** or **F2** renames the selected item. Renaming and moving update open tabs, including files inside moved folders. This changes filesystem names only and does not refactor source references.
+- **Delete** asks for confirmation and uses Trash when supported. On systems without Trash, permanent deletion is limited to files and empty directories. Unsaved edits stay open in untitled tabs.
+- **F5** refreshes the tree. Use **Show in File Manager** to browse the containing directory.
+
+## Zoom and settings
+
+Use **Ctrl + mouse wheel** over the file explorer to resize filenames, icons and rows together. The explorer, editor and individual terminal tabs zoom independently. All editor tabs share one zoom level. **Ctrl+0** resets the focused area. Zoom lasts for the session.
+
+Open **File → Settings** with **Ctrl+,** or the gear icon. Change the theme, tab size, folding, line numbers, wrapping, wheel zoom, window layout, shell and keyboard shortcuts. Select a shortcut field and press the new combination, or use Backspace to clear it. **Save changes** validates and applies the preferences to the current workspace. The YAML writer may reformat changed files and remove comments. Use **View → Themes** to change the editor font and colors.
+
+## Integrated terminal
+
+- Right-click a folder in the explorer and choose **Open in Terminal**. On a file, this opens its parent folder.
+- Use **View → Toggle terminal** or **Ctrl + backtick** to show or hide the bottom panel. Hiding the panel keeps the shells running.
+- Drag the divider to resize the panel. Use **+** for another tab and **×** or the shell's `exit` command to end a session. Closing Frame Editor closes its terminals.
+- **Settings → Terminal** controls the terminal font size, shell executable and starting directory for new tabs. The default is the explorer root. You can choose the active file’s folder instead. An explicit right-click always uses the selected directory. Enter the full path to the shell executable without arguments or leave it blank for the system shell.
+
+## Customize
+
+Open **View → Show configuration folder** to browse `~/.framedev/editor/`. Edit a file, save it and press **Ctrl+Shift+R**. Invalid settings leave the current session intact. At startup the app tries `last-good.yml` and then bundled defaults. Missing bundled files are recreated on reload.
+
+- `settings.yml` sets the initial theme, window size, tab size, wrapping, line numbers and folding. Folding depends on the language.
+- `layout.yml` controls explorer position and width, visibility, menus and toolbar order. Use the action IDs in the bundled menus. An empty toolbar list hides its controls.
+- `keybindings.yml` maps action IDs to Swing keystrokes such as `ctrl shift S`.
+- `themes/*.yml` defines palettes, fonts and component settings. Quote hex colors. **Ctrl+Alt+T** opens live editing. Duplicate a preset, change its name and press Apply to save. Reset restores the selected saved theme. Import previews a file before applying it.
+- `languages/*.yml` defines custom syntax. Copy `example.yml` and choose distinct lowercase extensions without dots. Custom extensions override the bundled syntax library. The wildcard in `generic.yml` handles unknown text types.
+
+## Themes and highlighting
+
+Choose a palette in **File → Settings → Editor** or open **View → Themes** for a live preview. The dark presets are Abyss, Aurora, Cobalt, Dark, Ember, Midnight, Nord and Orchid. Glacier, Light, Parchment and Rosewater use light backgrounds. New presets are installed at startup without overwriting saved files.
+
+The **Syntax** tab lets you edit keyword, string, comment, function, number, type, constant, property, annotation, operator, punctuation, tag and error colors. Older themes keep their colors and receive defaults for missing categories. Markdown also uses text styling for headings, emphasis and links.
+
+Code highlighting uses lexical rules. For example, calls are recognized by a following parenthesis and type names by capitalization. Some identifiers can be ambiguous without compiler information.
+
+## Custom syntax
+
+For example, save this as `languages/tasks.yml`.
+
+```yaml
+name: Tasks
+extensions: [tasks, todo]
+keywords: [TODO, DONE, BLOCKED]
+comments:
+  line: '#'
+strings: ['"', "'"]
+rules:
+  number: '\b\d+\b'
+  annotation: '@\w+'
+  key: '[\w-]+(?=:)'
+```
+
+Custom rules can use the syntax color names above. Use `key` or `attribute` for properties, `boolean` for constants and `section` for keywords. Rules use Java regular expressions and match one line at a time. Comments and strings take priority, followed by rules in file order, then keywords. Use simple expressions from trusted sources since they run during editing. The generic fallback recognizes common constructs and cannot infer every language grammar. Use **View → Choose syntax** to override detection for a tab. Select Automatic to return to extension detection.
+
+## Build & Run Project
+
+Use **Project → Build & Run Project** (Ctrl+Shift+F5). Maven runs `package exec:java` with the chosen main class and stops on build failure; Gradle runs `build run` for applications. For libraries and custom tasks choose Maven / Gradle tasks. Project wrappers (.cmd/.bat on Windows, shell scripts on Linux/macOS) take priority; system tools are resolved through PATH, MAVEN_HOME, M2_HOME, GRADLE_HOME and SDKMAN. Java and other language completions work through the configured, separately installed language servers. Choose **Shades of Purple** via Themes. Saves stage a complete file before replacing the original; external changes prompt a confirmation.
+
+## Extensions (API v1)
+
+Use **View → Extensions** to install and explicitly enable trusted extension JARs. Plugins run with the same permissions as Frame (not sandboxed); enabled JARs are SHA-256 checked on launch. Plugins implement ch.framedev.extensions.FrameExtension, declare the implementation in META-INF/services/ch.framedev.extensions.FrameExtension, and use ExtensionContext to register palette commands, inspect the active text, edit the selection and open paths. A complete source example is in examples/hello-extension. This is Frame's own API, not VS Code extension compatibility.
+
+Extensions can register validated themes through ExtensionContext.registerTheme(yaml); these are installed as normal Frame theme files and remain selectable even if the extension is disabled.
+
+## Workbench controls
+
+File > Close Project returns to the welcome screen after checking dirty buffers and active executions. Open File/Folder use native pickers on Windows and macOS, and Zenity/KDialog on Linux when installed; the themed Swing picker remains available as fallback. Stop selected Run reports confirmed exit or incomplete termination. Frame selects compatible installed JDKs for Gradle and the bundled formatter; optionally set FRAME_GRADLE_JAVA_HOME or FRAME_FORMAT_JAVA_HOME. Other language servers must be installed and configured separately.
+
+## Project-aware completions
+
+Ctrl+Space requests real LSP completions. Eclipse JDT LS is bundled for Java; YAML and JSON are core language integrations. Optional language servers such as Python, JavaScript, HTML/CSS and PHP are activated only through trusted extension JARs. Server packages are installed locally after confirmation. See [Language extension developer guide](extensions/README.md) for architecture, setup, API examples, tests, and distribution.
+
+## Portable native releases
+
+Run mvn -Pdesktop install on each target OS with a full JDK 25. Windows produces a ZIP containing FrameEditor.exe and the Java runtime, macOS a .app ZIP, Linux a tar.gz and ZIP with executable launcher. All target artifacts land in target/desktop. Build extension JARs with mvn -f extensions/pom.xml package after the main mvn install. Manual Desktop packages GitHub Actions creates downloadable artifacts for Windows, macOS and Linux; native builds require their host OS. No publication is automatic. Optional FRAME_PACKAGE_RUNTIME points to an alternative compatible Windows runtime. JDT LS is embedded and verified. See THIRD-PARTY-NOTICES.txt.
+
+## Run configuration manager
+
+Project > Run configurations manages named project-specific profiles in a resizable window. Create, duplicate, rename, delete and save profiles. Choose a Maven/Gradle build-and-run template, Java/Python/Node/PHP current-file template, npm start, or a custom command. Browse for the executable and working directory, enter arguments one per line, and configure environment variables independently. Check executable resolves the actual installed tool and validates the working directory without starting the configured application. The preview shows argument boundaries; Save & Run saves the profile, saves the active dirty document, and launches the owned terminal process. Profile environment values are stored locally as plain text; avoid storing secrets. The existing profile JSON format remains compatible.
+
+## Tool discovery and environment
+
+Frame resolves programs such as Git, Maven, Gradle, Node/npm, Python and PHP through the inherited PATH plus the current persisted Windows user/system PATH, known installation locations and tool home variables (JAVA_HOME, MAVEN_HOME, M2_HOME, GRADLE_HOME, GIT_HOME, NODE_HOME, PYTHON_HOME, PHP_HOME, GOROOT and CARGO_HOME). macOS and Linux also search common Homebrew, SDKMAN and user binary folders. Build wrappers retain priority for project tasks. The integrated terminal receives the merged environment. Restart Frame after editing tool-home variables; the persisted Windows PATH is refreshed periodically.
+
+For a tool installed in a non-standard location, edit `~/.framedev/editor/executables.yml` (View > Show configuration folder). Specify only the tools that need an override, using absolute paths:
+
+```yaml
+git: 'C:/Program Files/Git/cmd/git.exe'
+mvn: 'C:/apache-maven-3.10.1/bin/mvn.cmd'
+npm: 'C:/Program Files/nodejs/npm.cmd'
+```
+
+On Linux/macOS use paths such as `/usr/bin/git` or `/opt/homebrew/bin/node`. `%USERPROFILE%` and `${HOME}` placeholders in paths expand from the inherited environment. The override is checked before ordinary PATH resolution, and invalid locations return a specific error. Frame does not modify Windows PATH or system environment variables; project execution configurations still override inherited variables for that run.
+
+While browsing View > Show configuration folder, use Back to Project in the explorer header or View menu. Frame remembers the actual project directory separately, so Git, build tasks, run configurations and language-server project context remain associated with the project.
+
+The Structure action toggles an outline beneath the project explorer. Drag the divider to resize it, or click its close button to return all sidebar space to the explorer. Problems, debugger output and other tool panes use the active theme, including when opened after a theme change.
+
+For the complete public API, theme schema, lifecycle, command examples and LSP capabilities, see [Extension API v1](docs/EXTENSION-API.md).
+
+## Extension documentation
+
+- [Beginner-friendly step-by-step guide (Deutsch)](docs/EXTENSION-QUICKSTART.md)
+- [Full API reference](docs/EXTENSION-API.md)
+- [Ready-to-copy extension recipes](docs/EXTENSION-RECIPES.md)
+- [Complete theme palette and verification guide](docs/THEME-REFERENCE.md)
+- [Language extension developer guide](extensions/README.md)

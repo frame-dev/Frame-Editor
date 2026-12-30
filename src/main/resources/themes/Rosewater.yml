@@ -1,0 +1,29 @@
+name: Rosewater
+base: light
+colors:
+  background: '#FFF6F8'
+  foreground: '#432E3C'
+  sidebar: '#F8E8EE'
+  accent: '#A12C62'
+  selection: '#F4CDDC'
+  caret: '#432E3C'
+font:
+  family: Monospaced
+  size: 15
+syntax:
+  keyword: '#98255C'
+  string: '#35652D'
+  comment: '#826272'
+  number: '#A34120'
+  function: '#6940A0'
+  type: '#036B70'
+  constant: '#924320'
+  property: '#305C94'
+  annotation: '#855019'
+  operator: '#94376B'
+  punctuation: '#765469'
+  tag: '#9A2757'
+  error: '#B21436'
+components:
+  cornerRadius: 8
+  padding: 8

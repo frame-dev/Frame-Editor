@@ -1,0 +1,29 @@
+name: Dark
+base: dark
+colors:
+  background: '#202124'
+  foreground: '#E8EAED'
+  sidebar: '#282A2E'
+  accent: '#87BAFF'
+  selection: '#384F69'
+  caret: '#E8EAED'
+font:
+  family: Monospaced
+  size: 15
+syntax:
+  keyword: '#FF92AE'
+  string: '#9ADABA'
+  comment: '#99A2AE'
+  number: '#FFC175'
+  function: '#87BAFF'
+  type: '#66D9CE'
+  constant: '#FFAD7C'
+  property: '#A8CAFF'
+  annotation: '#FFE09A'
+  operator: '#D9ADFF'
+  punctuation: '#B5BDCE'
+  tag: '#FF94B4'
+  error: '#FF7474'
+components:
+  cornerRadius: 8
+  padding: 8

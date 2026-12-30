@@ -1,0 +1,9 @@
+name: Example
+extensions: [example, exm]
+keywords: [define, import, return]
+comments:
+  line: "//"
+strings: ['"', "'"]
+rules:
+  number: '\b\d+\b'
+  annotation: '@\w+'

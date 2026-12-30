@@ -1,0 +1,1137 @@
+package ch.framedev.ui;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import ch.framedev.config.*;
+import ch.framedev.editor.DocumentTab;
+import ch.framedev.syntax.Language;
+import ch.framedev.theme.Theme;
+
+import com.jediterm.terminal.ProcessTtyConnector;
+import com.jediterm.terminal.ui.JediTermWidget;
+
+import org.fife.ui.rsyntaxtextarea.TokenTypes;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.awt.*;
+import java.awt.event.*;
+import java.awt.image.BufferedImage;
+import java.nio.file.*;
+import java.util.concurrent.*;
+
+import javax.swing.*;
+
+class EditorTest {
+    @TempDir static Path home;
+
+    @BeforeAll
+    static void setup() throws Exception {
+        String original = System.getProperty("user.home");
+        try {
+            System.setProperty("user.home", home.toString());
+            Yaml.install();
+        } finally {
+            System.setProperty("user.home", original);
+        }
+    }
+
+    @Test
+    void explorerFileOperations(@TempDir Path project) throws Exception {
+        var folder = ExplorerFiles.create(project, "src", ExplorerFiles.Kind.DIRECTORY);
+        var file = ExplorerFiles.create(folder, "Example", ExplorerFiles.Kind.JAVA_CLASS);
+        assertEquals("public class Example {\n    \n}\n", Files.readString(file));
+        assertThrows(
+                FileAlreadyExistsException.class,
+                () -> ExplorerFiles.create(folder, "Example.java", ExplorerFiles.Kind.FILE));
+        assertThrows(java.io.IOException.class, () -> ExplorerFiles.child(project, "../other"));
+        assertThrows(
+                java.io.IOException.class,
+                () -> ExplorerFiles.transfer(folder, folder.resolve("child"), false));
+        Path copy = project.resolve("copy");
+        ExplorerFiles.transfer(folder, copy, false);
+        assertEquals(Files.readString(file), Files.readString(copy.resolve("Example.java")));
+        assertThrows(
+                FileAlreadyExistsException.class, () -> ExplorerFiles.transfer(folder, copy, true));
+        assertTrue(Files.exists(file));
+    }
+
+    @Test
+    void explorerContextMenu(@TempDir Path project) throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        Path source = Files.createDirectory(project.resolve("src"));
+        Path javaFile = ExplorerFiles.create(source, "Example", ExplorerFiles.Kind.JAVA_CLASS);
+        onEdt(
+                () -> {
+                    var editor = new Editor(new String[0]);
+                    try {
+                        var explorer = editor.explorer;
+                        explorer.showFolder(project, editor::open);
+                        editor.visible = true;
+                        editor.layoutPanels();
+                        editor.setVisible(true);
+                        var tree = (JTree) explorer.getViewport().getView();
+                        tree.setSelectionRow(0);
+                        var rootMenu = explorer.menu.popup(tree);
+                        assertTrue(rootMenu.getComponent(0) instanceof JMenu);
+                        assertFalse(
+                                java.util.Arrays.stream(rootMenu.getComponents())
+                                        .anyMatch(
+                                                c ->
+                                                        c instanceof JMenuItem item
+                                                                && "Delete…"
+                                                                        .equals(item.getText())));
+                        tree.expandRow(1);
+                        tree.setSelectionRow(2);
+                        var fileMenu = explorer.menu.popup(tree);
+                        assertEquals("Open", ((JMenuItem) fileMenu.getComponent(1)).getText());
+                        ((JMenuItem) fileMenu.getComponent(1)).doClick(0);
+                        var tab = editor.current();
+                        assertEquals(javaFile.toRealPath(), tab.path);
+                        assertTrue(tab.area.getTabsEmulated());
+                        assertEquals(4, tab.area.getTabSize());
+                        tab.area.setCaretPosition(tab.area.getText().length());
+                        Object key = tab.area.getInputMap().get(KeyStroke.getKeyStroke("TAB"));
+                        tab.area
+                                .getActionMap()
+                                .get(key)
+                                .actionPerformed(
+                                        new ActionEvent(
+                                                tab.area, ActionEvent.ACTION_PERFORMED, ""));
+                        assertTrue(tab.area.getText().endsWith("\n    "));
+                        Path renamed = project.resolve("renamed");
+                        explorer.menu.move(source, renamed);
+                        assertEquals(renamed.resolve("Example.java").toRealPath(), tab.path);
+                        assertTrue(tree.isExpanded(1));
+                        assertTrue(tab.dirty);
+                        Path text = renamed.resolve("Example.json");
+                        explorer.menu.move(tab.path, text);
+                        assertEquals("JSON", tab.language);
+                        assertTrue(editor.tabs.getTitleAt(0).startsWith("Example.json"));
+                        assertTrue(tab.area.getText().endsWith("\n    "));
+                        assertEquals(3, tree.getRowCount());
+                        var clipboard = new java.awt.datatransfer.Clipboard("test");
+                        var commands = new ExplorerMenu(editor, clipboard);
+                        commands.install(tree);
+                        tree.getActionMap().get("ctrl X").actionPerformed(null);
+                        tree.setSelectionRow(0);
+                        tree.getActionMap().get("ctrl V").actionPerformed(null);
+                        text = project.resolve("Example.json");
+                        assertEquals(text.toRealPath(), tab.path);
+                        tree.getActionMap().get("ctrl shift C").actionPerformed(null);
+                        assertEquals(
+                                text.toString(),
+                                clipboard.getData(java.awt.datatransfer.DataFlavor.stringFlavor));
+                        ExplorerFiles.delete(text, false);
+                        editor.relocateTabs(text, null);
+                        assertNull(tab.path);
+                        assertTrue(tab.dirty);
+                        assertSame(tab, editor.current());
+                    } finally {
+                        editor.dispose();
+                    }
+                    return null;
+                });
+    }
+
+    @Test
+    void validation() throws Exception {
+        var y = Yaml.read(Yaml.HOME.resolve("themes/Light.yml"));
+        assertEquals(y, Yaml.parse(y.dump()));
+        y.group("colors").data().put("background", "invalid");
+        assertThrows(IllegalArgumentException.class, () -> new Theme(y));
+        var l = Yaml.read(Yaml.HOME.resolve("languages/example.yml"));
+        l.group("rules").data().put("number", "[");
+        assertThrows(IllegalArgumentException.class, () -> Language.from(l));
+    }
+
+    @Test
+    void generic() throws Exception {
+        var language = Language.from(Yaml.read(Yaml.HOME.resolve("languages/generic.yml")));
+        char[] line = "key = 42 // comment".toCharArray();
+        var token =
+                language.maker()
+                        .getTokenList(new javax.swing.text.Segment(line, 0, line.length), 0, 0);
+        assertEquals(TokenTypes.MARKUP_TAG_ATTRIBUTE, token.getType());
+        while (token.getType() != TokenTypes.LITERAL_NUMBER_DECIMAL_INT)
+            token = token.getNextToken();
+        assertEquals("42", token.getLexeme());
+        assertEquals(TokenTypes.COMMENT_EOL, token.getNextToken().getNextToken().getType());
+        for (String style :
+                org.fife.ui.rsyntaxtextarea.TokenMakerFactory.getDefaultInstance().keySet())
+            assertEquals(style, ch.framedev.syntax.Formats.style(style.substring(5)));
+    }
+
+    @Test
+    void legacyAndBundledThemes() throws Exception {
+        var themes = Yaml.files("themes");
+        assertTrue(themes.size() >= 13);
+        assertEquals("Shades of Purple", new Theme(Yaml.read(Yaml.HOME.resolve("themes/ShadesOfPurple.yml"))).name());
+        for (Path path : themes) {
+            var y = Yaml.read(path);
+            assertTrue(y.group("syntax").data().keySet().containsAll(Theme.SYNTAX));
+            var theme = new Theme(y);
+            assertEquals(theme, new Theme(Yaml.parse(y.dump())));
+        }
+        var legacy = Yaml.read(Yaml.HOME.resolve("themes/Midnight.yml"));
+        legacy.group("syntax")
+                .data()
+                .keySet()
+                .retainAll(java.util.List.of("keyword", "comment", "string", "function", "number"));
+        legacy.group("syntax").data().put("keyword", "#ABCD12");
+        var upgraded = new Theme(legacy);
+        assertEquals(Color.decode("#ABCD12"), upgraded.color("keyword"));
+        assertNotNull(upgraded.color("type"));
+        assertNotNull(upgraded.color("property"));
+    }
+
+    @Test
+    void syntaxColors() throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        onEdt(
+                () -> {
+                    var editor = new Editor(new String[0]);
+                    var config = editor.config;
+                    editor.dispose();
+                    var tab = new DocumentTab(null);
+                    for (String name : java.util.List.of("Aurora", "Parchment")) {
+                        var palette = config.themes.get(name);
+                        sample(
+                                tab,
+                                config,
+                                palette,
+                                "java",
+                                "@Override public User find(String id) { return"
+                                        + " users.get(MAX_COUNT); } // find",
+                                "User",
+                                "type",
+                                "String",
+                                "type",
+                                "find",
+                                "function",
+                                "get",
+                                "function",
+                                "MAX_COUNT",
+                                "constant",
+                                "@Override",
+                                "annotation",
+                                "// find",
+                                "comment");
+                        sample(
+                                tab,
+                                config,
+                                palette,
+                                "yaml",
+                                "server:\n"
+                                        + "  use-cache: true\n"
+                                        + "  options: [null, -2.5, active] # config\n",
+                                "use",
+                                "property",
+                                "cache",
+                                "property",
+                                "true",
+                                "constant",
+                                "null",
+                                "constant",
+                                "2",
+                                "number",
+                                "active",
+                                "string",
+                                "# config",
+                                "comment");
+                        sample(
+                                tab,
+                                config,
+                                palette,
+                                "toml",
+                                "[tools]\nactive = true\nname = \"demo\"",
+                                "active",
+                                "property",
+                                "true",
+                                "constant",
+                                "\"demo\"",
+                                "string");
+                        sample(
+                                tab,
+                                config,
+                                palette,
+                                "json",
+                                "{\"theme\": \"Aurora\", \"size\": 42}",
+                                "\"theme\"",
+                                "property",
+                                "\"Aurora\"",
+                                "string",
+                                "42",
+                                "number");
+                        sample(
+                                tab,
+                                config,
+                                palette,
+                                "xml",
+                                "<tag id=\"item\">hello</tag>",
+                                "tag",
+                                "tag",
+                                "id",
+                                "property",
+                                "\"item\"",
+                                "string");
+                        sample(
+                                tab,
+                                config,
+                                palette,
+                                "md",
+                                "# Title\n**bold** and *italic* with `code`",
+                                "# Title",
+                                "function",
+                                "`code`",
+                                "string");
+                        assertTrue(
+                                tab.area.getFontForToken(tab.area.getTokenListForLine(0)).isBold());
+                        sample(
+                                tab,
+                                config,
+                                palette,
+                                "js",
+                                "let obj = { count: 20 }; log(obj);",
+                                "count",
+                                "property",
+                                "log",
+                                "function");
+                        sample(
+                                tab,
+                                config,
+                                palette,
+                                "py",
+                                "def load(user: User): return find(user)",
+                                "load",
+                                "function",
+                                "User",
+                                "type",
+                                "find",
+                                "function");
+                    }
+                    return null;
+                });
+    }
+
+    private static void sample(
+            DocumentTab tab,
+            Config config,
+            Theme palette,
+            String ext,
+            String text,
+            String... expected) {
+        tab.override = ext;
+        tab.syntax(config.languages);
+        tab.area.setText(text);
+        palette.paint(tab, 15);
+        var colors = new java.util.HashMap<String, Color>();
+        for (int line = 0; line < tab.area.getLineCount(); line++) {
+            for (var token = tab.area.getTokenListForLine(line);
+                    token != null && token.isPaintable();
+                    token = token.getNextToken()) {
+                colors.put(token.getLexeme(), tab.area.getForegroundForToken(token));
+            }
+        }
+        for (int i = 0; i < expected.length; i += 2)
+            assertEquals(
+                    palette.color(expected[i + 1]),
+                    colors.get(expected[i]),
+                    ext + " " + expected[i]);
+        assertEquals(text, tab.area.getText());
+    }
+
+    private static void checkExplorer(Editor editor) {
+        var tree = (JTree) editor.explorer.getViewport().getView();
+        assertTrue(tree.getRowCount() > 0);
+        for (int row = 0; row < tree.getRowCount(); row++) {
+            var value = tree.getPathForRow(row).getLastPathComponent();
+            var renderer =
+                    tree.getCellRenderer()
+                            .getTreeCellRendererComponent(
+                                    tree,
+                                    value,
+                                    tree.isRowSelected(row),
+                                    tree.isExpanded(row),
+                                    tree.getModel().isLeaf(value),
+                                    row,
+                                    false);
+            assertTrue(
+                    tree.getRowBounds(row).width >= renderer.getPreferredSize().width,
+                    "Explorer clipped " + value);
+        }
+    }
+
+    private static void checkWelcome(Editor editor, int width, int height) {
+        editor.setSize(width, height);
+        editor.validate();
+        checkExplorer(editor);
+        var welcome = (JPanel) editor.center.getComponent(0);
+        var grid = (JPanel) welcome.getComponent(1);
+        assertTrue(welcome.getVisibleRect().contains(grid.getBounds()));
+        assertEquals(4, grid.getComponentCount());
+        for (var card : grid.getComponents()) {
+            assertTrue(card.isShowing());
+            assertTrue(
+                    card.getHeight() >= card.getMinimumSize().height,
+                    card.getSize()
+                            + " minimum "
+                            + card.getMinimumSize()
+                            + " welcome "
+                            + welcome.getSize());
+            assertTrue(card.getWidth() >= card.getMinimumSize().width,card.getSize()+" minimum "+card.getMinimumSize()+" welcome "+welcome.getSize());
+        }
+        var bar = editor.getJMenuBar();
+        for (var item : bar.getComponents()) {
+            if (item.isVisible()) assertTrue(item.getX() + item.getWidth() <= bar.getWidth());
+        }
+    }
+
+    private static <T> T onEdt(Callable<T> task) throws Exception {
+        var result = new FutureTask<>(task);
+        SwingUtilities.invokeAndWait(result);
+        return result.get();
+    }
+
+    private static void await(Callable<Boolean> condition) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (!onEdt(condition)) {
+            if (System.nanoTime() >= deadline) fail("Timed out waiting for terminal");
+            Thread.sleep(35);
+        }
+    }
+
+    private static void wheel(Component component, int steps) {
+        wheel(component, steps, InputEvent.CTRL_DOWN_MASK);
+    }
+
+    private static void wheel(Component component, int steps, int modifiers) {
+        component.dispatchEvent(
+                new MouseWheelEvent(
+                        component,
+                        MouseEvent.MOUSE_WHEEL,
+                        System.currentTimeMillis(),
+                        modifiers,
+                        40,
+                        40 + (component instanceof JComponent view ? view.getVisibleRect().y : 0),
+                        0,
+                        false,
+                        MouseWheelEvent.WHEEL_UNIT_SCROLL,
+                        3,
+                        steps));
+    }
+
+    @Test
+    void explorerZoom() throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        var folder = Files.createDirectory(home.resolve("zoom"));
+        for (int i = 0; i < 70; i++) Files.createFile(folder.resolve("sample-" + i + ".java"));
+        onEdt(
+                () -> {
+                    var editor = new Editor(new String[0]);
+                    try {
+                        editor.visible = true;
+                        editor.layoutPanels();
+                        editor.explorer.showFolder(folder, editor::open);
+                        editor.open(null);
+                        editor.setVisible(true);
+                        var viewport = editor.explorer.getViewport();
+                        var tree = (JTree) viewport.getView();
+                        int base = tree.getFont().getSize();
+                        int height = tree.getRowHeight();
+                        int editorSize = editor.current().area.getFont().getSize();
+                        viewport.setViewPosition(new Point(0, 12 * height));
+                        int row =
+                                tree.getClosestRowForLocation(
+                                        40, viewport.getViewPosition().y + 40);
+                        wheel(tree, -3);
+                        editor.validate();
+                        assertEquals(base + 3, tree.getFont().getSize());
+                        assertTrue(tree.getRowHeight() > height);
+                        assertEquals(editorSize, editor.current().area.getFont().getSize());
+                        assertEquals(
+                                row,
+                                tree.getClosestRowForLocation(
+                                        40, viewport.getViewPosition().y + 40));
+                        checkExplorer(editor);
+                        editor.apply(editor.config.themes.get("Light"));
+                        assertEquals(base + 3, tree.getFont().getSize());
+                        checkExplorer(editor);
+                        editor.explorer.showFolder(folder, editor::open);
+                        tree = (JTree) viewport.getView();
+                        assertEquals(base + 3, tree.getFont().getSize());
+                        wheel(tree, 1);
+                        assertEquals(base + 2, tree.getFont().getSize());
+                        wheel(tree, 1, 0);
+                        assertEquals(base + 2, tree.getFont().getSize());
+                        editor.explorer.resetZoom();
+                        assertEquals(base, tree.getFont().getSize());
+                        assertEquals(height, tree.getRowHeight());
+                        editor.config.settings.data().put("zoomWithCtrl", false);
+                        wheel(tree, -1);
+                        assertEquals(base, tree.getFont().getSize());
+                    } finally {
+                        editor.dispose();
+                    }
+                    return null;
+                });
+    }
+
+    private static Component control(Container parent, String label) {
+        for (Component c : parent.getComponents()) {
+            if (c instanceof JLabel l && label.equals(l.getText())) return l.getLabelFor();
+            if (c instanceof Container child) {
+                var match = control(child, label);
+                if (match != null) return match;
+            }
+        }
+        return null;
+    }
+
+    @Test
+    void runActiveFile(@TempDir Path project) throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        Assumptions.assumeTrue(Files.isExecutable(Path.of("/bin/sh")));
+        var script = Files.createFile(project.resolve("hello ' ; $.sh"));
+        Files.writeString(project.resolve("message"), "Ran from working directory\n");
+        Editor editor = onEdt(() -> new Editor(new String[0]));
+        try {
+            onEdt(
+                    () -> {
+                        editor.setVisible(true);
+                        var run = editor.actions.get("run");
+                        assertFalse(run.isEnabled());
+                        editor.open(project.resolve("message"));
+                        assertFalse(run.isEnabled());
+                        editor.open(script);
+                        assertTrue(run.isEnabled());
+                        editor.current().area.append("cat message\nexit 7\n");
+                        run.actionPerformed(null);
+                        assertFalse(editor.current().dirty);
+                        return null;
+                    });
+            await(
+                    () ->
+                            editor.terminals.getSelectedComponent() instanceof JediTermWidget widget
+                                    && widget.getTerminalTextBuffer()
+                                            .getScreenLines()
+                                            .contains("Ran from working directory")
+                                    && editor.terminals.getTitleAt(0).endsWith("exit 7"));
+            assertEquals("cat message\nexit 7\n", Files.readString(script));
+        } finally {
+            onEdt(
+                    () -> {
+                        editor.dispose();
+                        return null;
+                    });
+        }
+    }
+
+    private static void press(DocumentTab d, String stroke) {
+        Object key = d.area.getInputMap().get(KeyStroke.getKeyStroke(stroke));
+        d.area.getActionMap()
+                .get(key)
+                .actionPerformed(new ActionEvent(d.area, ActionEvent.ACTION_PERFORMED, stroke));
+    }
+
+    @Test
+    void suggestions(@TempDir Path project) throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        var file = Files.createFile(project.resolve("Main.java"));
+        onEdt(
+                () -> {
+                    Editor editor = new Editor(new String[0]);
+                    try {
+                        editor.config.servers.clear();
+                        editor.open(file);
+                        editor.setVisible(true);
+                        var d = editor.current();
+                        d.area.replaceSelection("    sout");
+                        press(d, "ctrl SPACE");
+                        assertTrue(d.completion.isPopupVisible());
+                        press(d, "ENTER");
+                        assertEquals("    System.out.println();", d.area.getText());
+                        assertEquals(d.area.getText().indexOf(')'), d.area.getCaretPosition());
+                        d.area.undoLastAction();
+                        assertEquals("    sout", d.area.getText());
+                        d.area.setText("");
+                        d.area.replaceSelection("System.out.printl");
+                        press(d, "ctrl SPACE");
+                        press(d, "TAB");
+                        assertEquals("System.out.println()", d.area.getText());
+                        for (String[] test :
+                                new String[][] {
+                                    {"py", "pri", "print"},
+                                    {"js", "console.lo", "console.log()"},
+                                    {"exm", "def", "define"},
+                                    {
+                                        "txt",
+                                        "myLocalName = 0\nmyLoc",
+                                        "myLocalName = 0\nmyLocalName"
+                                    }
+                                }) {
+                            d.override = test[0];
+                            editor.configure(d);
+                            d.area.setText("");
+                            d.area.replaceSelection(test[1]);
+                            press(d, "ctrl SPACE");
+                            assertTrue(d.completion.isPopupVisible(), test[0]);
+                            press(d, "ENTER");
+                            assertEquals(test[2], d.area.getText());
+                        }
+                        return null;
+                    } finally {
+                        editor.dispose();
+                    }
+                });
+    }
+
+    @Test
+    void terminalAndSettings() throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        Assumptions.assumeTrue(Files.isExecutable(Path.of("/bin/sh")));
+        Path folder = Files.createDirectories(home.resolve("project with spaces"));
+        var file = Yaml.HOME.resolve("settings.yml");
+        String original = Files.readString(file);
+        Editor editor = onEdt(() -> new Editor(new String[0]));
+        try {
+            onEdt(
+                    () -> {
+                        editor.setVisible(true);
+                        editor.open(null);
+                        var area = editor.current().area;
+                        area.append("unsaved");
+                        int size = area.getFont().getSize();
+                        wheel(area, -2);
+                        assertEquals(size + 2, area.getFont().getSize());
+                        wheel(area, 1);
+                        assertEquals(size + 1, area.getFont().getSize());
+                        editor.actions.get("resetZoom").actionPerformed(null);
+                        assertEquals(size, area.getFont().getSize());
+                        editor.explorer.showFolder(folder, editor::open);
+                        editor.config.settings.data().put("shell", "/bin/sh");
+                        editor.actions.get("terminal").actionPerformed(null);
+                        return null;
+                    });
+            await(() -> editor.terminals.getSelectedComponent() instanceof JediTermWidget);
+            var widget = onEdt(() -> (JediTermWidget) editor.terminals.getSelectedComponent());
+            var connector = (ProcessTtyConnector) widget.getTtyConnector();
+            connector.write("test -t 0 && pwd\r");
+            await(
+                    () ->
+                            widget.getTerminalTextBuffer()
+                                    .getScreenLines()
+                                    .contains(folder.toString()));
+            onEdt(
+                    () -> {
+                        editor.showTerminal(false);
+                        assertTrue(connector.isConnected());
+                        editor.showTerminal(true);
+                        var dialog = new SettingsDialog(editor);
+                        try {
+                            ((JSpinner) control(dialog.getContentPane(), "Tab size")).setValue(7);
+                            ((JCheckBox) control(dialog.getContentPane(), "Ctrl + wheel zoom"))
+                                    .doClick();
+                            dialog.save();
+                        } finally {
+                            dialog.dispose();
+                        }
+                        assertEquals(7, editor.current().area.getTabSize());
+                        assertEquals(7, Yaml.read(file).number("tabSize", 1, 16));
+                        assertEquals("unsaved", editor.current().area.getText());
+                        int before = editor.current().area.getFont().getSize();
+                        wheel(editor.current().area, -1);
+                        assertEquals(before, editor.current().area.getFont().getSize());
+                        assertSame(widget, editor.terminals.getSelectedComponent());
+                        assertTrue(connector.isConnected());
+                        return null;
+                    });
+            connector.write("exit\r");
+            await(() -> editor.terminals.getTabCount() == 0);
+            assertFalse(connector.isConnected());
+        } finally {
+            onEdt(
+                    () -> {
+                        editor.dispose();
+                        return null;
+                    });
+            Files.writeString(file, original);
+        }
+    }
+
+    @Test
+    void gui() throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        SwingUtilities.invokeAndWait(
+                () -> {
+                    try {
+                        var editor = new Editor(new String[0]);
+                        try {
+                            editor.setVisible(true);
+                            checkWelcome(editor, 1116, 731);
+                            checkWelcome(editor, 500, 350);
+                            checkWelcome(editor, 1120, 740);
+                            assertNull(editor.current());
+                            editor.actions.get("new").actionPerformed(null);
+                            assertTrue(editor.actions.get("save").isEnabled());
+                            editor.actions.get("close").actionPerformed(null);
+                            assertNull(editor.current());
+
+                            var file = Yaml.HOME.resolve("settings.yml");
+                            var original = Files.readString(file);
+                            try {
+                                editor.config.select(editor.config.themes.get("Nord"));
+                                Files.writeString(file, "invalid: [");
+                                assertThrows(
+                                        RuntimeException.class,
+                                        () -> new Config(editor.actions.keySet(), false));
+                                assertEquals(
+                                        "Nord",
+                                        Config.recover(editor.actions.keySet()).theme.name());
+                            } finally {
+                                Files.writeString(file, original);
+                                editor.reload();
+                            }
+
+                            for (String ext :
+                                    java.util.List.of(
+                                            "java", "yaml", "md", "xml", "json", "toml", "exm",
+                                            "unknown")) {
+                                var p = home.resolve("sample." + ext);
+                                var text =
+                                        switch (ext) {
+                                            case "xml" -> "<document/>";
+                                            case "toml" -> "[test]";
+                                            case "json" -> "{\"test\":1}";
+                                            case "java" -> "class Test {}";
+                                            case "md" -> "# Test";
+                                            case "yaml" -> "test: true";
+                                            default -> "define x 12";
+                                        };
+                                Files.writeString(p, text + "\r\n");
+                                editor.open(p);
+                                var d = editor.current();
+                                assertEquals(ext.equals("unknown"), d.language.equals("Generic"));
+                                if (ext.equals("exm") || ext.equals("toml"))
+                                    assertEquals(
+                                            TokenTypes.RESERVED_WORD,
+                                            d.area.getTokenListForLine(0).getType());
+                                d.area.append("test");
+                                assertTrue(d.dirty);
+                                d.save(p);
+                                assertFalse(d.dirty);
+                                assertEquals(text + "\r\ntest", Files.readString(p));
+                            }
+                            var dialog = new ThemeEditor(editor);
+                            for (var t : editor.config.themes.values()) {
+                                dialog.load(t);
+                                checkExplorer(editor);
+                                assertEquals(
+                                        t.color("sidebar"),
+                                        editor.explorer.getViewport().getView().getBackground());
+                                assertEquals(
+                                        t.color("background"),
+                                        editor.current().area.getBackground());
+                                var img =
+                                        new BufferedImage(
+                                                editor.getWidth(),
+                                                editor.getHeight(),
+                                                BufferedImage.TYPE_INT_RGB);
+                                var g = img.createGraphics();
+                                editor.paint(g);
+                                g.dispose();
+                            }
+                            dialog.dispose();
+                            var layout = Yaml.HOME.resolve("layout.yml");
+                            var keys = Yaml.HOME.resolve("keybindings.yml");
+                            Files.writeString(
+                                    layout,
+                                    Files.readString(layout)
+                                            .replace("explorer: true", "explorer: false"));
+                            Files.writeString(
+                                    keys, Files.readString(keys).replace("ctrl S", "ctrl alt S"));
+                            editor.current().area.append("unsaved");
+                            editor.reload();
+                            assertTrue(editor.current().dirty);
+                            assertFalse(editor.visible);
+                            assertEquals(
+                                    "editor.save",
+                                    editor.current()
+                                            .area
+                                            .getInputMap()
+                                            .get(Platform.shortcut("ctrl alt S")));
+                            var dirty = editor.current();
+                            SwingUtilities.invokeLater(
+                                    () -> {
+                                        for (Window w : editor.getOwnedWindows())
+                                            if (w instanceof JDialog prompt
+                                                    && prompt.isVisible()
+                                                    && prompt.getTitle().equals("Unsaved changes"))
+                                                prompt.dispose();
+                                    });
+                            editor.actions.get("close").actionPerformed(null);
+                            assertSame(dirty, editor.current());
+                            assertTrue(editor.current().area.getText().endsWith("unsaved"));
+                            editor.actions.get("explorer").actionPerformed(null);
+                            editor.actions.get("wrap").actionPerformed(null);
+                            assertTrue(editor.current().area.getLineWrap());
+                        } finally {
+                            editor.dispose();
+                        }
+                    } catch (Exception e) {
+                        throw new RuntimeException(e);
+                    }
+                });
+    }
+
+    @Test
+    void workbench(@TempDir Path project) throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        var first = Files.writeString(project.resolve("test.txt"), "ab\ncd");
+        var second = Files.writeString(project.resolve("other.md"), "# Test");
+        onEdt(
+                () -> {
+                    var editor = new Editor(new String[0]);
+                    try {
+                        editor.folder(project);
+                        editor.setVisible(true);
+                        editor.open(first);
+                        var area = (ch.framedev.syntax.CodeArea) editor.current().area;
+                        area.setCaretPosition(1);
+                        area.toggleCaret(4);
+                        area.typeAtCarets("X", 0);
+                        assertEquals("aXb\ncXd", area.getText());
+                        area.undoLastAction();
+                        assertEquals("ab\ncd", area.getText());
+                        editor.open(second);
+                        editor.views.split(JSplitPane.HORIZONTAL_SPLIT, true);
+                        assertEquals(1, editor.views.other.getTabCount());
+                        assertEquals(second, editor.current().path);
+                        editor.current().area.append(" draft");
+                        var state = editor.sessions.capture(false);
+                        editor.views.merge();
+                        assertEquals(2, editor.tabs.getTabCount());
+                        editor.actions.get("preview").actionPerformed(null);
+                        editor.actions.get("minimap").actionPerformed(null);
+                        var restored = new Editor(new String[0]);
+                        try {
+                            restored.folder(project);
+                            restored.sessions.restore(state, true);
+                            assertEquals("# Test draft", restored.current().area.getText());
+                            assertTrue(restored.current().dirty);
+                            assertEquals("# Test", Files.readString(second));
+                        } finally {
+                            restored.dispose();
+                        }
+                        assertTrue(Views.markup("# Hello", true).contains("<h1>"));
+                        assertFalse(
+                                Views.markup(
+                                                "<script>alert(1)</script><img"
+                                                        + " src='http://example.com'>",
+                                                false)
+                                        .contains("script"));
+                        return null;
+                    } finally {
+                        editor.dispose();
+                    }
+                });
+    }
+
+    @Test
+    void javaDebug(@TempDir Path root) throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        var file =
+                Files.writeString(
+                        root.resolve("Example.java"),
+                        "package demo;\n"
+                                + "public class Example { public static void main(String[] args){\n"
+                                + "int x=1;\n"
+                                + "x++;\n"
+                                + "System.out.println(x);\n"
+                                + "}}");
+        var editor =
+                onEdt(
+                        () -> {
+                            var e = new Editor(new String[0]);
+                            e.config.servers.clear();
+                            e.setVisible(true);
+                            e.open(file);
+                            e.current()
+                                    .area
+                                    .setCaretPosition(e.current().area.getLineStartOffset(3));
+                            e.actions.get("breakpoint").actionPerformed(null);
+                            e.actions.get("debug").actionPerformed(null);
+                            return e;
+                        });
+        try {
+            await(() -> editor.actions.get("resume").isEnabled());
+            onEdt(
+                    () -> {
+                        editor.actions.get("step").actionPerformed(null);
+                        return null;
+                    });
+            await(
+                    () ->
+                            editor.actions.get("resume").isEnabled()
+                                    && editor.current().area.getCaretLineNumber() == 4);
+            onEdt(
+                    () -> {
+                        editor.actions.get("resume").actionPerformed(null);
+                        return null;
+                    });
+            await(() -> !editor.actions.get("stopDebug").isEnabled());
+            assertFalse(Files.exists(root.resolve("Example.class")));
+        } finally {
+            onEdt(
+                    () -> {
+                        editor.dispose();
+                        return null;
+                    });
+        }
+    }
+
+    @Test
+    void extensionRegistersCommandAndTheme(@TempDir Path root) throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        var source = Files.writeString(root.resolve("TestExtension.java"), """
+                package sample;
+                import ch.framedev.extensions.*;
+                public class TestExtension implements FrameExtension {
+                    public String id() { return "test"; }
+                    public String name() { return "Test"; }
+                    public void activate(ExtensionContext context) throws Exception {
+                        context.registerCommand("hello", "Hello", () -> context.replaceSelection("extension works"));
+                        context.registerNpmLanguageServer("python", java.util.List.of("pyright-langserver", "--stdio"), java.util.List.of("pyright@1.1.414"));
+                        try (var in = getClass().getResourceAsStream("/test-theme.yml")) {
+                            context.registerTheme(new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+                        }
+                    }
+                }
+                """);
+        var compiled = Files.createDirectory(root.resolve("classes"));
+        var compiler = javax.tools.ToolProvider.getSystemJavaCompiler();
+        Assumptions.assumeTrue(compiler != null);
+        assertEquals(0, compiler.run(null, null, null, "--release", "25", "-cp",
+                System.getProperty("java.class.path"), "-d", compiled.toString(), source.toString()));
+        var jar = root.resolve("test-extension.jar");
+        try (var archive = new java.util.jar.JarOutputStream(Files.newOutputStream(jar))) {
+            archive.putNextEntry(new java.util.jar.JarEntry("sample/TestExtension.class"));
+            Files.copy(compiled.resolve("sample/TestExtension.class"), archive); archive.closeEntry();
+            archive.putNextEntry(new java.util.jar.JarEntry("META-INF/services/ch.framedev.extensions.FrameExtension"));
+            archive.write("sample.TestExtension".getBytes(java.nio.charset.StandardCharsets.UTF_8)); archive.closeEntry();
+            archive.putNextEntry(new java.util.jar.JarEntry("test-theme.yml"));
+            try (var in = Yaml.openResource("themes/ShadesOfPurple.yml")) {
+                archive.write(new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)
+                        .replace("name: Shades of Purple", "name: Test Extension Purple").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            archive.closeEntry();
+        }
+        onEdt(() -> {
+            var editor = new Editor(new String[0]);
+            try (var host = new ExtensionHost(editor)) {
+                assertTrue(host.languageEnabled("java"));
+                assertTrue(host.languageEnabled("yaml"));
+                assertTrue(host.languageEnabled("json"));
+                assertFalse(host.languageEnabled("python"));
+                host.activate(jar);
+                assertTrue(host.languageEnabled("python"));
+                assertEquals(java.util.List.of("pyright@1.1.414"),host.languageServerPackages("python"));
+                assertFalse(host.languageEnabled("php"));
+                editor.open(null);
+                editor.actions.get("extension.test.hello").actionPerformed(null);
+                assertEquals("extension works", editor.current().area.getText());
+                assertTrue(editor.config.themes.containsKey("Test Extension Purple"));
+            } finally { editor.dispose(); }
+            return null;
+        });
+    }
+
+    @Test
+    void stopsOwnedRunAndConfirmsExit(@TempDir Path root) throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        Path program = Files.writeString(root.resolve("Wait.java"),
+                "class Wait { public static void main(String[] args) throws Exception { Thread.sleep(60000); } }");
+        Editor editor = onEdt(() -> {
+            var e = new Editor(new String[0]);
+            e.setVisible(true);
+            e.terminals.execute(root, "Stop test", java.util.List.of("java", program.toString()), java.util.Map.of());
+            return e;
+        });
+        try {
+            try { await(() -> editor.actions.get("stopRun").isEnabled()); }
+            catch (AssertionError error) { fail("Run did not start: "+onEdt(()->editor.status.getText()),error); }
+            onEdt(() -> { editor.actions.get("stopRun").actionPerformed(null); return null; });
+            await(() -> editor.terminals.getTabCount() > 0 && editor.terminals.getTitleAt(0).contains("stopped (exit"));
+            assertFalse(onEdt(() -> editor.actions.get("stopRun").isEnabled()));
+        } finally { onEdt(() -> { editor.dispose(); return null; }); }
+    }
+
+
+    private static java.util.stream.Stream<Component> runConfigComponents(Component component) {
+        return java.util.stream.Stream.concat(java.util.stream.Stream.of(component),
+            component instanceof Container container ? java.util.Arrays.stream(container.getComponents()).flatMap(EditorTest::runConfigComponents) : java.util.stream.Stream.empty());
+    }
+
+    @Test void runConfigurationManagerSavesTemplate(@TempDir Path root) throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        onEdt(()->{
+            var editor=new Editor(new String[0]);
+            try {
+                editor.folder(root);editor.setVisible(true);
+                var failure=new java.util.concurrent.atomic.AtomicReference<Throwable>();
+                var timer=new javax.swing.Timer(600,event->{
+                    JDialog dialog=null;
+                    try {
+                        dialog=java.util.Arrays.stream(editor.getOwnedWindows()).filter(w->w instanceof JDialog j&&j.isVisible()&&j.getTitle().equals("Run configurations")).map(w->(JDialog)w).findFirst().orElseThrow();
+                        var items=runConfigComponents(dialog).toList();
+                        var templates=(JComboBox<?>)items.stream().filter(c->c instanceof JComboBox<?>).findFirst().orElseThrow();
+                        templates.setSelectedItem("Python • Current file");
+                        java.util.function.Function<String,JButton> button=text->(JButton)items.stream().filter(c->c instanceof JButton b&&text.equals(b.getText())).findFirst().orElseThrow();
+                        button.apply("Use template").doClick(0);
+                        button.apply("Save").doClick(0);
+                        var list=(JList<?>)items.stream().filter(c->c instanceof JList<?>).findFirst().orElseThrow();
+                        assertEquals(1,list.getModel().getSize());
+                        assertEquals("Python • Current file",list.getModel().getElementAt(0));
+                        String output=System.getProperty("frame.test.preview","");
+                        if(!output.isBlank()){
+                            var image=new BufferedImage(dialog.getWidth(),dialog.getHeight(),BufferedImage.TYPE_INT_RGB);
+                            var graphics=image.createGraphics();dialog.printAll(graphics);graphics.dispose();
+                            javax.imageio.ImageIO.write(image,"png",Path.of(output).toFile());
+                        }
+                        button.apply("Close").doClick(0);
+                    }catch(Throwable ex){failure.set(ex);}
+                    finally {if(dialog!=null&&dialog.isDisplayable())dialog.dispose();}
+                });timer.setRepeats(false);timer.start();
+                editor.actions.get("runConfig").actionPerformed(null);
+                if(failure.get()!=null)throw new AssertionError(failure.get());
+            }finally{editor.dispose();}
+            return null;
+        });
+    }
+
+
+
+    @Test void themedProblemsStructureAndDebugPanels(@TempDir Path root) throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        onEdt(()->{
+            var editor=new Editor(new String[0]);
+            try{
+                var file=Files.writeString(root.resolve("Example.java"),"class Example {}");
+                editor.folder(root);editor.open(file);editor.setVisible(true);
+                var theme=editor.config.theme;
+                editor.actions.get("structure").actionPerformed(null);
+                assertTrue(editor.navigation.structureVisible());
+                assertTrue(editor.navigation.structurePanel().isShowing());
+                assertEquals(theme.color("sidebar"),editor.navigation.structurePanel().getBackground());
+                assertEquals(0,editor.terminals.getTabCount());
+                editor.actions.get("problems").actionPerformed(null);
+                assertEquals(theme.color("sidebar"),editor.code.problemsPanel().getViewport().getView().getBackground());
+                editor.terminals.panel("Debug",editor.debugger.debugPanel());
+                var output=runConfigComponents(editor.debugger.debugPanel()).filter(c->c instanceof JTextArea).findFirst().orElseThrow();
+                assertEquals(theme.color("sidebar"),output.getBackground());
+                var light=editor.config.themes.get("Light");
+                editor.apply(light);
+                assertEquals(light.color("sidebar"),editor.code.problemsPanel().getViewport().getView().getBackground());
+                assertEquals(light.color("sidebar"),output.getBackground());
+                editor.apply(theme);
+                editor.actions.get("structure").actionPerformed(null);
+                assertFalse(editor.navigation.structureVisible());
+                assertFalse(editor.navigation.structurePanel().isShowing());
+            } finally {editor.dispose();}
+            return null;
+        });
+    }
+
+    @Test void configurationExplorerReturnsToProject(@TempDir Path root) throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        onEdt(()->{
+            var editor=new Editor(new String[0]);
+            try {
+                editor.folder(root);
+                editor.actions.get("config").actionPerformed(null);
+                assertEquals(Yaml.HOME,editor.explorer.directory());
+                assertEquals(root,editor.projectDirectory());
+                assertTrue(editor.actions.get("backToProject").isEnabled());
+                editor.actions.get("config").actionPerformed(null);
+                editor.actions.get("backToProject").actionPerformed(null);
+                assertEquals(root,editor.explorer.directory());
+                assertEquals(root,editor.projectDirectory());
+                assertFalse(editor.actions.get("backToProject").isEnabled());
+            }finally{editor.dispose();}
+            return null;
+        });
+    }
+
+    @Test
+    void closeProjectReturnsToWelcome(@TempDir Path root) throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        Path source = Files.writeString(root.resolve("file.txt"), "test");
+        onEdt(() -> {
+            var editor = new Editor(new String[0]);
+            try {
+                editor.folder(root);
+                editor.open(source);
+                assertEquals(1, editor.documents.size());
+                editor.closeProject();
+                assertTrue(editor.documents.isEmpty());
+                assertEquals(Path.of(System.getProperty("user.home")).toAbsolutePath().normalize(), editor.explorer.directory());
+                assertEquals("Frame Editor", editor.getTitle());
+            } finally { editor.dispose(); }
+            return null;
+        });
+    }
+
+    @Test
+    void formattingShortcut(@TempDir Path root) throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        String original = "class Test{public void run(){int a=1;}}";
+        var file = Files.writeString(root.resolve("Test.java"), original);
+        var editor =
+                onEdt(
+                        () -> {
+                            var e = new Editor(new String[0]);
+                            e.config.servers.clear();
+                            e.setVisible(true);
+                            e.open(file);
+                            press(e.current(), Platform.MAC ? "meta alt L" : "ctrl alt L");
+                            return e;
+                        });
+        try {
+            await(() -> editor.current().dirty);
+            onEdt(
+                    () -> {
+                        var d = editor.current();
+                        assertTrue(
+                                d.area.getText()
+                                        .contains("\n    public void run() {\n        int a = 1;"));
+                        assertEquals(original, Files.readString(file));
+                        d.area.undoLastAction();
+                        assertEquals(original, d.area.getText());
+                        return null;
+                    });
+        } finally {
+            onEdt(
+                    () -> {
+                        editor.dispose();
+                        return null;
+                    });
+        }
+    }
+
+    @Test
+    void changesView(@TempDir Path project) throws Exception {
+        Assumptions.assumeTrue(Files.isExecutable(Path.of("/usr/bin/git")));
+        Git.git(project, "init");
+        Files.writeString(project.resolve("new file.txt"), "text\n");
+        assertTrue(Git.git(project, "status", "--short").contains("new file.txt"));
+        Git.git(project, "add", "--", "new file.txt");
+        assertTrue(Git.git(project, "diff", "--cached").contains("+text"));
+        assertEquals(
+                java.util.List.of("mvn", "clean", "package"),
+                ProjectTools.buildCommand(project, false, "clean package"));
+        Files.createFile(project.resolve("gradlew"));
+        assertEquals(
+                java.util.List.of("sh", project.resolve("gradlew").toString(), "test"),
+                ProjectTools.buildCommand(project, true, "test"));
+    }
+}

@@ -1,0 +1,19 @@
+theme: Shades of Purple
+width: 1120
+height: 740
+tabSize: 4
+wordWrap: false
+lineNumbers: true
+folding: true
+zoomWithCtrl: true
+shell: ''
+terminalUseFileDirectory: false
+terminalFontSize: 14
+autoComplete: true
+languageServers: true
+restoreSession: true
+autosave: true
+minimap: false
+rainbow: true
+guides: true
+breadcrumbs: true

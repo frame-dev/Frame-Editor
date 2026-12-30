@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Run on the target OS with a full JDK 25. Set SKIP_BUILD=1 after mvn package.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+os=$(uname -s)
+case "$os" in
+    Darwin) name="Frame Editor"; installer=dmg ;;
+    Linux) name=FrameEditor; installer=deb ;;
+    *) echo "Use macOS or Linux to package Frame Editor." >&2; exit 1 ;;
+esac
+if [[ -n ${JAVA_HOME:-} ]]; then export PATH="$JAVA_HOME/bin:$PATH"; fi
+if [[ ${SKIP_BUILD:-0} != 1 ]]; then mvn clean package; fi
+out="$PWD/target/desktop"
+mkdir -p "$out"
+stage=$(mktemp -d "$PWD/target/pack.XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT
+mkdir "$stage/input"
+cp target/FrameEditor.jar "$stage/input"
+javac -cp target/FrameEditor.jar -d "$stage" scripts/FrameIcon.java
+icon() {
+    java -Djava.awt.headless=true -cp "$stage:target/FrameEditor.jar" ch.framedev.ui.FrameIcon "$1" "$2"
+}
+if [[ "$os" == Darwin ]]; then
+    icons="$stage/Frame.iconset"
+    mkdir "$icons"
+    for size in 16 32 128 256 512; do
+        icon "$size" "$icons/icon_${size}x${size}.png"
+        icon "$((size*2))" "$icons/icon_${size}x${size}@2x.png"
+    done
+    iconutil -c icns "$icons" -o "$stage/Frame.icns"
+    image="$stage/$name.app"
+    options=(--icon "$stage/Frame.icns" --mac-package-identifier ch.framedev.editor)
+    extra=(--mac-package-identifier ch.framedev.editor)
+else
+    icon 512 "$stage/Frame.png"
+    image="$stage/$name"
+    options=(--icon "$stage/Frame.png")
+    extra=(--linux-package-name frame-editor --linux-shortcut --linux-menu-group Development)
+fi
+# Include the compiler, debugger and java executable for Run, Debug and Format.
+jpackage --type app-image --name "$name" --vendor FrameDev --app-version 1.0.0 \
+    --input "$stage/input" --main-jar FrameEditor.jar --main-class ch.framedev.Main \
+    --dest "$stage" --java-options "--enable-native-access=ALL-UNNAMED" \
+    --add-modules java.se,jdk.unsupported,jdk.jdi,jdk.compiler,jdk.zipfs,jdk.crypto.ec,jdk.charsets,jdk.localedata,jdk.jartool,jdk.management \
+    --jlink-options "--strip-debug --no-man-pages --no-header-files" "${options[@]}"
+if [[ "$os" == Darwin ]]; then
+    test -x "$image/Contents/runtime/Contents/Home/bin/java"
+    cp THIRD-PARTY-NOTICES.txt "$image/Contents/Resources/"
+    ditto -c -k --keepParent "$image" "$out/FrameEditor-macOS-$(uname -m).zip"
+else
+    test -x "$image/lib/runtime/bin/java"
+    cp THIRD-PARTY-NOTICES.txt "$image/"
+    tar -C "$stage" -czf "$out/FrameEditor-Linux-$(uname -m).tar.gz" "$name"
+    (cd "$stage" && zip -qr "$out/FrameEditor-Linux-$(uname -m).zip" "$name")
+fi
+if [[ ${1:-} == --installer ]]; then
+    jpackage --type "$installer" --app-image "$image" --name "$name" --vendor FrameDev \
+        --app-version 1.0.0 --dest "$out" "${extra[@]}"
+fi
+echo "Packages in $out"

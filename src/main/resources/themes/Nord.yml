@@ -1,0 +1,29 @@
+name: Nord
+base: dark
+colors:
+  background: '#2E3440'
+  foreground: '#ECEFF4'
+  sidebar: '#3B4252'
+  accent: '#88C0D0'
+  selection: '#4C566A'
+  caret: '#ECEFF4'
+font:
+  family: Monospaced
+  size: 15
+syntax:
+  keyword: '#C49BBC'
+  string: '#A3BE8C'
+  comment: '#93A3BD'
+  number: '#DF987D'
+  function: '#88C0D0'
+  type: '#8FBCBB'
+  constant: '#EBCB8B'
+  property: '#9BC8F5'
+  annotation: '#E6BA99'
+  operator: '#D3ACCB'
+  punctuation: '#B8C7DB'
+  tag: '#E899A3'
+  error: '#FF8991'
+components:
+  cornerRadius: 8
+  padding: 8

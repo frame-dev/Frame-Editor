@@ -1,0 +1,29 @@
+name: Cobalt
+base: dark
+colors:
+  background: '#102343'
+  foreground: '#E9F3FF'
+  sidebar: '#182F55'
+  accent: '#FFD266'
+  selection: '#2B507C'
+  caret: '#E9F3FF'
+font:
+  family: Monospaced
+  size: 15
+syntax:
+  keyword: '#FFA3C2'
+  string: '#9DE6BE'
+  comment: '#91ACCE'
+  number: '#FFB47D'
+  function: '#FFDB79'
+  type: '#76E2E8'
+  constant: '#E1B5FF'
+  property: '#9ECBFF'
+  annotation: '#FFC7A6'
+  operator: '#BDB1FF'
+  punctuation: '#B5CCE7'
+  tag: '#FF9E96'
+  error: '#FF8980'
+components:
+  cornerRadius: 8
+  padding: 8

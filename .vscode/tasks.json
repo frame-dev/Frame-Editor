@@ -1,0 +1,21 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Frame Editor: prepare resources",
+            "type": "process",
+            "command": "mvn",
+            "windows": {
+                "command": "mvn.cmd"
+            },
+            "args": [
+                "process-resources"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [],
+            "group": "build"
+        }
+    ]
+}

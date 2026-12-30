@@ -1,0 +1,29 @@
+name: Orchid
+base: dark
+colors:
+  background: '#20182E'
+  foreground: '#F1E8FF'
+  sidebar: '#2D223F'
+  accent: '#CE9AFF'
+  selection: '#523765'
+  caret: '#F1E8FF'
+font:
+  family: Monospaced
+  size: 15
+syntax:
+  keyword: '#FF9BD7'
+  string: '#B0E1AE'
+  comment: '#A591BE'
+  number: '#FBC693'
+  function: '#B7BAFF'
+  type: '#86E0DC'
+  constant: '#F4B5D8'
+  property: '#CEB9FF'
+  annotation: '#F6D698'
+  operator: '#D1A4FB'
+  punctuation: '#C8B5DC'
+  tag: '#F5A5C6'
+  error: '#FF809B'
+components:
+  cornerRadius: 8
+  padding: 8

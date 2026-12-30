@@ -1,0 +1,917 @@
+package ch.framedev.ui;
+
+import static javax.swing.JOptionPane.*;
+
+import ch.framedev.actions.Actions;
+import ch.framedev.config.*;
+import ch.framedev.config.Platform;
+import ch.framedev.editor.DocumentTab;
+import ch.framedev.editor.LanguageServers;
+import ch.framedev.theme.Theme;
+
+import org.fife.ui.rtextarea.*;
+
+import java.awt.*;
+import java.awt.event.*;
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
+
+import javax.swing.*;
+import javax.swing.event.*;
+
+public class Editor extends JFrame {
+    final Actions actions = new Actions();
+    final JTabbedPane tabs = new JTabbedPane();
+    final Map<Component, DocumentTab> documents = new LinkedHashMap<>();
+    final Explorer explorer;
+    final JLabel status = new JLabel();
+    private final JButton languageSupport = new JButton();
+    private final Map<String,Boolean> detectedLanguages=new HashMap<>();
+    private final Set<String> checkingLanguages=new HashSet<>();
+    final JLabel location = new JLabel();
+    final JPanel center = new JPanel(new BorderLayout());
+    final Zoom zoom = new Zoom();
+    final TerminalDock terminals;
+    private final LanguageServers servers = new LanguageServers();
+    final JSplitPane workspace = new JSplitPane(JSplitPane.VERTICAL_SPLIT, null, null);
+    final JFileChooser chooser = new JFileChooser();
+    Config config;
+    boolean visible, wrap;
+    final Navigation navigation = new Navigation(this);
+    final Views views = new Views(this);
+    final Sessions sessions = new Sessions(this);
+    final ProjectTools project = new ProjectTools(this);
+    final CodeTools code = new CodeTools(this);
+    final Debugger debugger = new Debugger(this);
+    private final ExtensionHost extensions = new ExtensionHost(this);
+    private int terminalHeight = 250;
+
+    public Editor(String[] args) throws IOException {
+        super("Frame Editor");
+        setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
+        addWindowListener(
+                new WindowAdapter() {
+                    public void windowClosing(WindowEvent e) {
+                        exit();
+                    }
+                });
+        register();
+        terminals = new TerminalDock(this);
+        explorer = new Explorer(this);
+        workspace.setResizeWeight(1);
+        workspace.setDividerSize(0);
+        workspace.setBorder(null);
+        views.init(tabs);
+        views.init(views.other);
+        center.setMinimumSize(new Dimension(222, 0));
+        reload();
+        // Measure the first tree with the configured look and feel already installed.
+        explorer.showFolder(Path.of(System.getProperty("user.home")), this::open);
+        setMinimumSize(new Dimension(500, 350));
+        setLocationRelativeTo(null);
+        for (String arg : args) openPath(Path.of(arg));
+        extensions.start();
+    }
+
+    public void openPath(Path path) {
+        if (Files.isDirectory(path)) folder(path);
+        else open(path);
+    }
+
+    public void integrateDesktop() {
+        if (!Desktop.isDesktopSupported()) return;
+        var desktop = Desktop.getDesktop();
+        if (desktop.isSupported(Desktop.Action.APP_OPEN_FILE))
+            desktop.setOpenFileHandler(
+                    event ->
+                            SwingUtilities.invokeLater(
+                                    () -> {
+                                        for (var file : event.getFiles()) openPath(file.toPath());
+                                        setVisible(true);
+                                        toFront();
+                                    }));
+        if (desktop.isSupported(Desktop.Action.APP_PREFERENCES))
+            desktop.setPreferencesHandler(
+                    event ->
+                            SwingUtilities.invokeLater(
+                                    () -> actions.get("settings").actionPerformed(null)));
+        if (desktop.isSupported(Desktop.Action.APP_QUIT_HANDLER))
+            desktop.setQuitHandler(
+                    (event, response) ->
+                            SwingUtilities.invokeLater(
+                                    () -> {
+                                        exit();
+                                        if (isDisplayable()) response.cancelQuit();
+                                        else response.performQuit();
+                                    }));
+    }
+
+    public void startSession(boolean restore) {
+        sessions.start(restore);
+    }
+
+    private Path configReturnFolder;
+    Path projectDirectory() { return configReturnFolder == null ? explorer.directory() : configReturnFolder; }
+
+    void showConfigurationFolder() {
+        if(configReturnFolder==null)configReturnFolder=explorer.directory();
+        explorer.showFolder(Yaml.HOME,this::open);
+        actions.get("backToProject").setEnabled(configReturnFolder!=null);
+        visible=true;
+        layoutPanels();
+        status.setText("Configuration • Back to Project returns to your workspace.");
+    }
+
+    void backToProject() {
+        if(configReturnFolder==null)return;
+        Path target=configReturnFolder;
+        configReturnFolder=null;
+        actions.get("backToProject").setEnabled(false);
+        explorer.showFolder(Files.isDirectory(target)?target:Path.of(System.getProperty("user.home")),this::open);
+        visible=true;
+        layoutPanels();
+        views.refresh();
+        status.setText("Back to project");
+    }
+
+    void folder(Path path) {
+        if (!Files.isDirectory(path)) {
+            error(new IOException("Missing folder " + path));
+            return;
+        }
+        configReturnFolder=null;
+        actions.get("backToProject").setEnabled(false);
+        explorer.showFolder(path, this::open);
+        sessions.remember(explorer.directory());
+        servers.close();
+        documents.values().forEach(this::configure);
+        visible = true;
+        if (documents.isEmpty()) startScreen();
+        layoutPanels();
+        views.refresh();
+    }
+
+    void register() {
+        navigation.register();
+        views.register();
+        project.register();
+        code.register();
+        debugger.register();
+        actions.register("extensions", "Extensions", extensions::show);
+        actions.register("recent", "Recent projects…", sessions::choose);
+        actions.register("new", "New", () -> open(null));
+        actions.register(
+                "open",
+                "Open…",
+                () -> {
+                    NativeFolders.chooseFile(this, explorer.directory(), this::open, () -> {
+                        SwingUtilities.updateComponentTreeUI(chooser);
+                        chooser.setCurrentDirectory(explorer.directory().toFile());
+                        chooser.setFileSelectionMode(JFileChooser.FILES_ONLY);
+                        if (chooser.showOpenDialog(this) == 0) open(chooser.getSelectedFile().toPath());
+                    });
+                });
+        actions.register(
+                "folder",
+                "Open folder…",
+                () -> {
+                    NativeFolders.choose(this, explorer.directory(), this::folder, () -> {
+                        SwingUtilities.updateComponentTreeUI(chooser);
+                        chooser.setCurrentDirectory(explorer.directory().toFile());
+                        chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+                        if (chooser.showOpenDialog(this) == 0) folder(chooser.getSelectedFile().toPath());
+                    });
+                });
+        actions.register("run", "Run", this::runFile);
+        actions.register("stopRun", "Stop selected run", () -> terminals.stopSelected());
+        actions.get("stopRun").setEnabled(false);
+        actions.register("save", "Save", () -> save(current(), false));
+        actions.register("saveAs", "Save as…", () -> save(current(), true));
+        actions.register(
+                "close",
+                "Close tab",
+                () -> {
+                    var d = current();
+                    if (confirm(d)) {
+                        removeTab(d);
+                        if (documents.isEmpty()) startScreen();
+                    }
+                });
+        actions.register("closeProject", "Close Project", this::closeProject);
+        actions.register("exit", "Close Frame Editor", this::exit);
+        actions.register("undo", "Undo", () -> current().area.undoLastAction());
+        actions.register("redo", "Redo", () -> current().area.redoLastAction());
+        actions.register("cut", "Cut", () -> current().area.cut());
+        actions.register("copy", "Copy", () -> current().area.copy());
+        actions.register("paste", "Paste", () -> current().area.paste());
+        actions.register("selectAll", "Select all", () -> current().area.selectAll());
+        actions.register(
+                "complete", "Code completion", () -> current().completion.showSuggestions());
+        actions.register("find", "Find / replace", this::find);
+        actions.register(
+                "syntax",
+                "Choose syntax…",
+                () -> {
+                    var d = current();
+                    var options = new ArrayList<String>();
+                    options.add("Automatic");
+                    options.addAll(ch.framedev.syntax.Formats.options(config.languages));
+                    String chosen =
+                            (String)
+                                    showInputDialog(
+                                            this,
+                                            "Syntax for this tab (* = generic)",
+                                            "Choose syntax",
+                                            PLAIN_MESSAGE,
+                                            null,
+                                            options.toArray(),
+                                            d.override == null ? "Automatic" : d.override);
+                    if (chosen != null) {
+                        d.override = chosen.equals("Automatic") ? null : chosen;
+                        configure(d);
+                        status();
+                    }
+                });
+        actions.register(
+                "settings",
+                "Settings…",
+                () -> {
+                    try {
+                        new SettingsDialog(this).setVisible(true);
+                    } catch (Exception ex) {
+                        error(ex);
+                    }
+                });
+        actions.register("themes", "Themes…", () -> new ThemeEditor(this).setVisible(true));
+        actions.register(
+                "terminal",
+                "Toggle terminal",
+                () -> {
+                    if (terminals.getTabCount() == 0) terminals.open(terminalDirectory());
+                    else showTerminal(workspace.getBottomComponent() == null);
+                });
+        actions.register("newTerminal", "New terminal", () -> terminals.open(terminalDirectory()));
+        actions.register(
+                "resetZoom",
+                "Reset zoom",
+                () -> {
+                    if (explorer.getViewport().getView().isFocusOwner()) {
+                        explorer.resetZoom();
+                        return;
+                    }
+                    zoom.reset();
+                    refreshZoom();
+                });
+        actions.register(
+                "explorer",
+                "Toggle explorer",
+                () -> {
+                    visible = !visible;
+                    layoutPanels();
+                });
+        actions.register(
+                "wrap",
+                "Toggle word wrap",
+                () -> {
+                    wrap = !wrap;
+                    documents.values().forEach(d -> d.area.setLineWrap(wrap));
+                });
+        actions.register(
+                "config",
+                "Show configuration folder",
+                this::showConfigurationFolder);
+        actions.register("backToProject","Back to Project",this::backToProject);
+        actions.get("backToProject").setEnabled(false);
+        actions.register("reload", "Reload configuration", this::reload);
+    }
+
+    void reload() {
+        try {
+            Yaml.install();
+            var candidate = new Config(actions.keySet(), false);
+            candidate.backup();
+            config = candidate;
+        } catch (Exception e) {
+            if (config != null) {
+                error(e);
+                return;
+            }
+            try {
+                config = Config.recover(actions.keySet());
+            } catch (IOException ex) {
+                throw new UncheckedIOException(ex);
+            }
+            SwingUtilities.invokeLater(() -> error(e));
+        }
+        servers.close();
+        extensions.applyLanguages();
+        detectedLanguages.clear(); checkingLanguages.clear();
+        visible = config.layout.flag("explorer");
+        wrap = config.settings.flag("wordWrap");
+        setSize(
+                config.settings.number("width", 500, 10000),
+                config.settings.number("height", 350, 10000));
+        var keys = config.keys;
+        var input = getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW);
+        input.clear();
+        actions.forEach(
+                (id, action) -> {
+                    KeyStroke key =
+                            keys.data().containsKey(id) ? Platform.shortcut(keys.str(id)) : null;
+                    action.putValue(Action.ACCELERATOR_KEY, key);
+                    if (key != null) {
+                        input.put(key, id);
+                        getRootPane().getActionMap().put(id, action);
+                    }
+                });
+        views.settings();
+        setJMenuBar(Workspace.header(actions, config.layout));
+        if (documents.isEmpty()) startScreen();
+        layoutPanels();
+        apply(config.theme);
+        documents.values().forEach(this::configure);
+        status();
+    }
+
+    void layoutPanels() {
+        var l = config.layout;
+        var root = new JPanel(new BorderLayout());
+        if (visible) {
+            var sidebar = navigation.sidebar(Workspace.sidebar(explorer, actions));
+            boolean left = l.str("explorerSide").equals("left");
+            var split =
+                    new JSplitPane(
+                            JSplitPane.HORIZONTAL_SPLIT,
+                            left ? sidebar : center,
+                            left ? center : sidebar);
+            int width =
+                    Math.min(
+                            l.number("explorerWidth", 80, 2000),
+                            getWidth() - center.getMinimumSize().width - split.getDividerSize());
+            split.setResizeWeight(left ? 0 : 1);
+            split.setDividerLocation(left ? width : Math.max(100, getWidth() - width));
+            workspace.setTopComponent(split);
+        } else workspace.setTopComponent(center);
+        var rail = navigation.rail();
+        root.add(rail, BorderLayout.WEST);
+        root.add(workspace);
+        root.addComponentListener(
+                new ComponentAdapter() {
+                    public void componentResized(ComponentEvent event) {
+                        rail.setVisible(root.getWidth() >= 710);
+                    }
+                });
+        if (l.flag("status")) {
+            var strip = new JPanel(new BorderLayout());
+            strip.setBorder(
+                    BorderFactory.createCompoundBorder(
+                            BorderFactory.createMatteBorder(
+                                    1, 0, 0, 0, UIManager.getColor("Component.borderColor")),
+                            BorderFactory.createEmptyBorder(3, 0, 3, 0)));
+            location.setBorder(BorderFactory.createEmptyBorder(0, 14, 0, 0));
+            location.setIconTextGap(8);
+            location.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 12));
+            status.setFont(location.getFont());
+            strip.add(location);
+            var right=Box.createHorizontalBox(); languageSupport.setFocusable(false);right.add(languageSupport);right.add(status);strip.add(right,BorderLayout.EAST);
+            root.add(strip, BorderLayout.SOUTH);
+        }
+        setContentPane(root);
+        revalidate();
+        repaint();
+    }
+
+    private Path terminalDirectory() {
+        var d = current();
+        if (config.settings.flag("terminalUseFileDirectory") && d != null && d.path != null)
+            return d.path.getParent();
+        return projectDirectory();
+    }
+
+    void showTerminal(boolean show) {
+        if (show) {
+            if (workspace.getBottomComponent() == null) {
+                workspace.setDividerSize(5);
+                workspace.setBottomComponent(terminals);
+                int height = workspace.getHeight();
+                workspace.setDividerLocation(height - Math.min(terminalHeight, height / 2));
+            }
+            terminals.focusShell();
+        } else if (workspace.getBottomComponent() != null) {
+            if (terminals.getHeight() > 0) terminalHeight = terminals.getHeight();
+            workspace.setBottomComponent(null);
+            workspace.setDividerSize(0);
+            if (current() != null) current().area.requestFocusInWindow();
+        }
+    }
+
+    private void refreshZoom() {
+        var theme = config.theme;
+        int size = zoom.size(theme.fontSize());
+        for (var tab : documents.values()) {
+            // Keep the same text in view as the line height changes.
+            var viewport = tab.pane.getViewport();
+            Point position = viewport.getViewPosition();
+            int first = tab.area.viewToModel2D(position);
+            theme.paint(tab, size);
+            if (first < 0 || position.y == 0) continue;
+            try {
+                var line = tab.area.modelToView2D(first);
+                if (line != null) {
+                    position.y = (int) line.getY();
+                    viewport.setViewPosition(position);
+                }
+            } catch (javax.swing.text.BadLocationException ignored) {
+                // The view can be temporarily unavailable while a tab is being laid out.
+            }
+        }
+        status();
+    }
+
+    void apply(Theme t) {
+        t.install();
+        explorer.applyTheme(t);
+        navigation.applyTheme(t);
+        code.applyTheme(t);
+        debugger.applyTheme(t);
+        views.theme();
+        int p = t.padding();
+        status.setBorder(BorderFactory.createEmptyBorder(p, 12, p, 12));
+        documents.values().forEach(d -> {
+            t.paint(d, zoom.size(t.fontSize()));
+            d.completion.hideChildWindows();
+            bindShortcuts(d);
+        });
+        if (workspace.getBottomComponent() == null) SwingUtilities.updateComponentTreeUI(terminals);
+        terminals.apply(t);
+    }
+
+    private void bindShortcuts(DocumentTab d) {
+        var bindings = (InputMap) d.area.getClientProperty("editor.shortcuts");
+        if (bindings == null || d.area.getInputMap() != bindings) {
+            bindings = new InputMap();
+            bindings.setParent(d.area.getInputMap());
+            d.area.setInputMap(JComponent.WHEN_FOCUSED, bindings);
+            d.area.putClientProperty("editor.shortcuts", bindings);
+        }
+        // The editor owns the trigger shortcut, including when users clear it in Settings.
+        bindings.clear();
+        for (String id : config.keys.data().keySet()) {
+            bindings.put(Platform.shortcut(config.keys.str(id)), "editor." + id);
+            d.area.getActionMap().put("editor." + id, actions.get(id));
+        }
+        if (Platform.MAC) {
+            var clip =
+                    Map.of(
+                            "meta C",
+                            "copy",
+                            "meta X",
+                            "cut",
+                            "meta V",
+                            "paste",
+                            "meta A",
+                            "selectAll");
+            for (var entry : clip.entrySet()) {
+                String stroke = entry.getKey(), id = entry.getValue();
+                var key = KeyStroke.getKeyStroke(stroke);
+                if (!config.keys.data().containsKey(id)
+                        && !java.util.Arrays.asList(
+                                        bindings.keys() == null
+                                                ? new KeyStroke[0]
+                                                : bindings.keys())
+                                .contains(key)) {
+                    bindings.put(key, "editor." + id);
+                    d.area.getActionMap().put("editor." + id, actions.get(id));
+                }
+            }
+        }
+    }
+
+    void configure(DocumentTab d) {
+        d.completion.hideChildWindows();
+        if (d.completion.getTextComponent() == null) d.completion.install(d.area);
+        bindShortcuts(d);
+        d.syntax(config.languages);
+        d.server = languageExtensionEnabled(d.language) ? servers.connect(d.path, projectDirectory(), d.language, config.servers) : null;
+        d.completion.status = status::setText;
+        d.completion.configure(
+                config.completions.get(d.language),
+                d.keywords,
+                config.settings.flag("autoComplete"),
+                d.server);
+        code.attach(d);
+        views.style(d);
+        d.area.setLineWrap(wrap);
+        boolean javaFile = "text/java".equals(d.area.getSyntaxEditingStyle());
+        d.area.setTabSize(javaFile ? 4 : config.settings.number("tabSize", 1, 16));
+        d.area.setTabsEmulated(javaFile);
+        d.area.setCodeFoldingEnabled(config.settings.flag("folding"));
+        d.pane.setLineNumbersEnabled(config.settings.flag("lineNumbers"));
+        config.theme.paint(d, zoom.size(config.theme.fontSize()));
+    }
+
+    DocumentTab current() {
+        return documents.get(views.active.getSelectedComponent());
+    }
+
+    void removeTab(DocumentTab d) {
+        debugger.detach(d);
+        code.detach(d);
+        d.completion.uninstall();
+        views.group(d).remove(d.pane);
+        documents.remove(d.pane);
+        views.collapse();
+        status();
+    }
+
+    void select(DocumentTab d) {
+        views.active = views.group(d);
+        views.active.setSelectedComponent(d.pane);
+        status();
+    }
+
+    private void runFile() {
+        var d = current();
+        if (d == null || ((d.path == null || d.dirty) && !save(d, false))) return;
+        var runner = config.runners.forFile(d.path);
+        if (runner.isEmpty()) {
+            showMessageDialog(
+                    this,
+                    "Add a command for this extension in runners.yml.",
+                    "No runner configured",
+                    INFORMATION_MESSAGE);
+            return;
+        }
+        if (runner.equals(java.util.List.of("java"))
+                && d.path.getFileName().toString().endsWith(".java")) {
+            try {
+                var root = projectDirectory();
+                if (d.path.startsWith(root))
+                    for (var source : documents.values()) {
+                        if (source.path != null
+                                && source.dirty
+                                && source.path.startsWith(root.resolve("src/main/java"))
+                                && !save(source, false)) return;
+                    }
+                runner =
+                        java.util.List.of(
+                                "java", "--class-path", JavaProjects.classpath(root, d.path));
+            } catch (IOException ex) {
+                error(ex);
+                return;
+            }
+        }
+        terminals.run(d.path, runner);
+    }
+
+    void status() {
+        var d = current();
+        views.refresh();
+        navigation.changed();
+        debugger.updateControls();
+        actions.get("run")
+                .setEnabled(
+                        d != null && (d.path == null || !config.runners.forFile(d.path).isEmpty()));
+        suggestLanguage(d);
+        if (d == null) return;
+        location.setText(d.path == null ? "Untitled" : d.path.getFileName().toString());
+        location.setIcon(Glyph.file(location.getText()));
+        int line = d.area.getCaretLineNumber();
+        status.setText(
+                "  "
+                        + d.language
+                        + "     "
+                        + d.area.getFont().getSize()
+                        + " pt"
+                        + "     UTF-8     Ln "
+                        + (line + 1)
+                        + "    Col "
+                        + (d.area.getCaretPosition()
+                                - d.area.getLineStartOffsetOfCurrentLine()
+                                + 1));
+        setTitle((d.path == null ? d.title() : d.path.toString()) + " — Frame Editor");
+    }
+
+    boolean languageExtensionEnabled(String language) { return extensions.languageEnabled(language); }
+    void openExtensions() { extensions.show(); }
+    java.util.List<String> languageServerPackages(String language) { return extensions.languageServerPackages(language); }
+    void refreshLanguageSupport() {
+        detectedLanguages.clear(); checkingLanguages.clear();
+        if(config==null)return;
+        servers.close();
+        documents.values().forEach(this::configure);
+        status();
+    }
+    private void suggestLanguage(DocumentTab d) {
+        languageSupport.setVisible(false);
+        if(d==null||d.path==null||config==null||!config.settings.flag("languageServers"))return;
+        var pack=LanguagePacks.forLanguage(d.language).orElse(null);
+        if(pack==null)return;
+        if(!languageExtensionEnabled(pack.id())){
+            languageSupport.setText("Install "+pack.title()+" extension");
+            for(var listener:languageSupport.getActionListeners())languageSupport.removeActionListener(listener);
+            languageSupport.addActionListener(event->openExtensions());
+            languageSupport.setVisible(true);
+            return;
+        }
+        var cmd=config.servers.getOrDefault(pack.id(),pack.command());
+        String key=pack.id()+cmd;
+        Boolean installed=detectedLanguages.get(key);
+        if(installed==null){
+            if(checkingLanguages.add(key))ProjectTools.background(this,()->LanguagePacks.installed(cmd),found->{
+                checkingLanguages.remove(key);detectedLanguages.put(key,found);
+                suggestLanguage(current());
+            });
+            return;
+        }
+        if(!installed||!config.servers.containsKey(pack.id())){
+            languageSupport.setText((installed?"Enable ":"Install ")+pack.title()+" support");
+            for(var listener:languageSupport.getActionListeners())languageSupport.removeActionListener(listener);
+            languageSupport.addActionListener(event->ServerManager.show(this,pack.id()));
+            languageSupport.setVisible(true);
+        }
+    }
+
+    void editing(boolean enabled) {
+        for (String id :
+                java.util.List.of(
+                        "save",
+                        "saveAs",
+                        "close",
+                        "undo",
+                        "redo",
+                        "cut",
+                        "copy",
+                        "paste",
+                        "selectAll",
+                        "find",
+                        "complete",
+                        "definition",
+                        "references",
+                        "renameSymbol",
+                        "format",
+                        "quickFix",
+                        "breakpoint",
+                        "debug",
+                        "preview",
+                        "clearCarets",
+                        "splitRight",
+                        "splitDown",
+                        "syntax")) actions.get(id).setEnabled(enabled);
+    }
+
+    void startScreen() {
+        editing(false);
+        languageSupport.setVisible(false);
+        actions.get("run").setEnabled(false);
+        center.removeAll();
+        views.active = tabs;
+        center.add(Workspace.welcome(actions, sessions));
+        center.revalidate();
+        center.repaint();
+        location.setIcon(new Glyph("brand", 16));
+        location.setText("Frame Editor");
+        status.setText("Ready");
+        setTitle("Frame Editor");
+    }
+
+    void open(Path file) {
+        try {
+            if (file != null) {
+                file = file.toRealPath();
+                for (var d : documents.values())
+                    if (file.equals(d.path)) {
+                        select(d);
+                        return;
+                    }
+            }
+            var d =
+                    new DocumentTab(
+                            file,
+                            event -> {
+                                if (config.settings.flag("zoomWithCtrl")
+                                        && zoom.adjust(event, config.theme.fontSize()))
+                                    refreshZoom();
+                            });
+            configure(d);
+            if (documents.isEmpty()) {
+                editing(true);
+                center.removeAll();
+                center.add(views.container);
+                SwingUtilities.updateComponentTreeUI(views.container);
+                center.revalidate();
+                center.repaint();
+            }
+            documents.put(d.pane, d);
+            views.install(d);
+            views.active.addTab(
+                    d.title(),
+                    Glyph.file(d.title()),
+                    d.pane,
+                    file == null ? null : file.toString());
+            select(d);
+            d.area.getDocument()
+                    .addDocumentListener(
+                            new DocumentListener() {
+                                public void changedUpdate(DocumentEvent e) {}
+
+                                public void insertUpdate(DocumentEvent e) {
+                                    mark();
+                                }
+
+                                public void removeUpdate(DocumentEvent e) {
+                                    mark();
+                                }
+
+                                void mark() {
+                                    d.dirty = true;
+                                    var group = views.group(d);
+                                    if (group.indexOfComponent(d.pane) >= 0)
+                                        group.setTitleAt(group.indexOfComponent(d.pane), d.title());
+                                    d.revision++;
+                                    code.changed(d);
+                                    views.changed(d);
+                                    navigation.edited();
+                                }
+                            });
+            d.area.addCaretListener(e -> status());
+            bindShortcuts(d);
+            d.area.requestFocusInWindow();
+            status();
+        } catch (IOException e) {
+            error(e);
+        }
+    }
+
+    boolean save(DocumentTab d, boolean as) {
+        try {
+            Path target = d.path;
+            if (as || target == null) {
+                chooser.setFileSelectionMode(JFileChooser.FILES_ONLY);
+                chooser.setSelectedFile(d.path == null ? null : d.path.toFile());
+                if (chooser.showSaveDialog(this) != 0) return false;
+                target = chooser.getSelectedFile().toPath().toAbsolutePath().normalize();
+                if (Files.exists(target)) {
+                    target = target.toRealPath();
+                    for (var other : documents.values())
+                        if (other != d && target.equals(other.path))
+                            throw new IOException("Already open in another tab");
+                    if (showConfirmDialog(this, "Overwrite " + target + "?", "Save", YES_NO_OPTION)
+                            != YES_OPTION) return false;
+                }
+            }
+            boolean newPath = !target.equals(d.path);
+            if (!as && !newPath && d.externallyModified() && showConfirmDialog(this,
+                    "This file was changed or deleted outside Frame. Overwrite it with your current buffer?",
+                    "External file change", YES_NO_OPTION, WARNING_MESSAGE) != YES_OPTION) return false;
+            d.save(target);
+            if (newPath) updateTab(d);
+            else views.group(d).setTitleAt(views.group(d).indexOfComponent(d.pane), d.title());
+            if (newPath) explorer.refresh(target);
+            status();
+            return true;
+        } catch (IOException e) {
+            error(e);
+            return false;
+        }
+    }
+
+    private void updateTab(DocumentTab d) {
+        var tabs = views.group(d);
+        int index = tabs.indexOfComponent(d.pane);
+        tabs.setIconAt(index, Glyph.file(d.path == null ? "" : d.path.toString()));
+        tabs.setToolTipTextAt(index, d.path == null ? null : d.path.toString());
+        configure(d);
+        tabs.setTitleAt(index, d.title());
+    }
+
+    // Open documents use real paths. Moving a link itself leaves its target unchanged.
+    void relocateTabs(Path source, Path destination) {
+        for (var d : new ArrayList<>(documents.values())) {
+            if (d.path == null || !d.path.startsWith(source)) continue;
+            if (destination == null && !d.dirty) {
+                removeTab(d);
+            } else {
+                d.path =
+                        destination == null ? null : destination.resolve(source.relativize(d.path));
+                updateTab(d);
+            }
+        }
+        if (documents.isEmpty()) startScreen();
+        else status();
+    }
+
+    boolean confirm(DocumentTab d) {
+        if (!d.dirty) return true;
+        select(d);
+        return switch (showConfirmDialog(
+                this,
+                "Save changes to " + d.title() + "?",
+                "Unsaved changes",
+                YES_NO_CANCEL_OPTION)) {
+            case YES_OPTION -> save(d, false);
+            case NO_OPTION -> true;
+            default -> false;
+        };
+    }
+
+    void closeProject() {
+        if (terminals.hasActiveRuns() || actions.get("stopDebug").isEnabled()) {
+            showMessageDialog(this, "Stop the running build, program or debugger before closing this project.",
+                    "Close Project", INFORMATION_MESSAGE);
+            return;
+        }
+        var open = new ArrayList<>(documents.values());
+        for (var d : open) if (!confirm(d)) return;
+        if (terminals.getTabCount() > 0 && showConfirmDialog(this, "Close project terminal tabs as well?",
+                "Close Project", YES_NO_OPTION) != YES_OPTION) return;
+        terminals.closeAll();
+        for (var d : open) removeTab(d);
+        servers.close();
+        configReturnFolder=null;
+        actions.get("backToProject").setEnabled(false);
+        explorer.showFolder(Path.of(System.getProperty("user.home")), this::open);
+        visible = false;
+        startScreen();
+        layoutPanels();
+        views.refresh();
+    }
+
+    void exit() {
+        var active = current();
+        for (var d : documents.values()) if (!confirm(d)) return;
+        if (active != null) select(active);
+        sessions.finish();
+        dispose();
+    }
+
+    @Override
+    public void dispose() {
+        sessions.close();
+        extensions.close();
+        debugger.stop();
+        navigation.dispose();
+        views.close();
+        documents
+                .values()
+                .forEach(
+                        d -> {
+                            code.detach(d);
+                            d.completion.uninstall();
+                        });
+        servers.close();
+        terminals.closeAll();
+        super.dispose();
+    }
+
+    void error(Exception e) {
+        showMessageDialog(
+                this,
+                e.getMessage() == null ? e.toString() : e.getMessage(),
+                "Frame Editor",
+                ERROR_MESSAGE);
+    }
+
+    void find() {
+        var dialog = new JDialog(this, "Find and replace", false);
+        var query = new JTextField(current().area.getSelectedText(), 22);
+        var replacement = new JTextField();
+        var panel = new JPanel(new GridLayout(0, 2, 6, 6));
+        panel.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
+        panel.add(new JLabel("Find"));
+        panel.add(query);
+        panel.add(new JLabel("Replace with"));
+        panel.add(replacement);
+        var match = new JCheckBox("Match case");
+        panel.add(match);
+        for (String s : java.util.List.of("Next", "Replace", "Replace all")) {
+            var b = new JButton(s);
+            panel.add(b);
+            if (s.equals("Next")) dialog.getRootPane().setDefaultButton(b);
+            b.addActionListener(
+                    e -> {
+                        if (current() == null) {
+                            dialog.dispose();
+                            return;
+                        }
+                        if (query.getText().isEmpty()) return;
+                        var c = new SearchContext(query.getText(), match.isSelected());
+                        c.setReplaceWith(replacement.getText());
+                        c.setSearchWrap(true);
+                        var a = current().area;
+                        var result =
+                                switch (s) {
+                                    case "Next" -> SearchEngine.find(a, c);
+                                    case "Replace" -> SearchEngine.replace(a, c);
+                                    default -> SearchEngine.replaceAll(a, c);
+                                };
+                        dialog.setTitle(result.getCount() + " matches");
+                    });
+        }
+        dialog.setContentPane(panel);
+        dialog.pack();
+        dialog.setLocationRelativeTo(this);
+        dialog.setVisible(true);
+    }
+}

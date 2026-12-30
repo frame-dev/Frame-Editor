@@ -1,0 +1,13 @@
+package ch.framedev.extensions.cpp;
+import ch.framedev.extensions.*;
+import java.util.List;
+public final class LanguageExtension implements FrameExtension {
+    public String id(){return "frame.cpp";}
+    public String name(){return "Cpp Language Support";}
+    public void activate(ExtensionContext context) {
+        context.registerLanguageServer("c",List.of("clangd"));
+        context.registerCommand("install-c","Install or configure c server",()->context.openLanguageExtensions("c"));
+        context.registerLanguageServer("cpp",List.of("clangd"));
+        context.registerCommand("install-cpp","Install or configure cpp server",()->context.openLanguageExtensions("cpp"));
+    }
+}

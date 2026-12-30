@@ -1,0 +1,14 @@
+workbenchVersion: 3
+explorer: true
+explorerSide: left
+explorerWidth: 235
+status: true
+toolbar: [new, open, folder, save, undo, redo, find, run, runProject, stopRun, debug, stopDebug, terminal, themes, settings]
+menus:
+  File: [new, newJava, open, folder, save, saveAs, run, close, closeProject, settings, exit]
+  Edit: [undo, redo, cut, copy, paste, selectAll, find, complete]
+  View: [explorer, terminal, newTerminal, wrap, resetZoom, syntax, themes, extensions, config, backToProject, reload]
+  Navigate: [everywhere, palette, back, forward, goLine, structure, quickOpen, searchProject, definition, references, renameSymbol, breadcrumbs]
+  Code: [format, duplicate, quickFix, problems, servers, rainbow, guides, clearCarets]
+  Project: [newJava, addJars, runConfig, runProject, stopRun, build, gradle, git, breakpoint, debug, resume, step, stepInto, stopDebug, recent]
+  Window: [splitRight, splitDown, unsplit, minimap, preview, icons]

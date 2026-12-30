@@ -1,0 +1,29 @@
+name: Midnight
+base: dark
+colors:
+  background: '#161821'
+  foreground: '#D8DEE9'
+  sidebar: '#1E2130'
+  accent: '#82AAFF'
+  selection: '#334567'
+  caret: '#D8DEE9'
+font:
+  family: Monospaced
+  size: 15
+syntax:
+  keyword: '#C792EA'
+  string: '#C3E88D'
+  comment: '#8793AC'
+  number: '#F78C6C'
+  function: '#82AAFF'
+  type: '#72D5C6'
+  constant: '#FFB580'
+  property: '#96CBFF'
+  annotation: '#FFD580'
+  operator: '#BFA4EE'
+  punctuation: '#A7B3D0'
+  tag: '#FF8C9F'
+  error: '#FF728B'
+components:
+  cornerRadius: 8
+  padding: 8
