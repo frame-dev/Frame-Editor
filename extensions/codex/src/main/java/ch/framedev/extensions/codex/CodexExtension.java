@@ -33,7 +33,8 @@ public final class CodexExtension implements FrameExtension {
     public String name(){return "Codex";}
     public void activate(ExtensionContext context){
         this.context=context;
-        context.registerWorkbenchAction("open","Open Codex",Set.of(ExtensionContext.ActionPlacement.MENU,ExtensionContext.ActionPlacement.ACTIVITY),null,this::open);
+        context.registerWorkbenchAction("open","Codex Chat",Set.of(ExtensionContext.ActionPlacement.MENU,ExtensionContext.ActionPlacement.ACTIVITY,ExtensionContext.ActionPlacement.TOOLBAR),null,this::open);
+        context.onExplicitEnable(this::open);
     }
     private void open(){
         if(panel==null) build();

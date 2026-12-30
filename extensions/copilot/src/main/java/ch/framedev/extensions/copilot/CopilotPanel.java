@@ -32,7 +32,10 @@ final class CopilotPanel extends JPanel implements AutoCloseable {
         setBorder(BorderFactory.createEmptyBorder(8,8,8,8));
         JPanel top=new JPanel();top.setLayout(new BoxLayout(top,BoxLayout.Y_AXIS));
         status.setAlignmentX(LEFT_ALIGNMENT);top.add(status);
-        top.add(row(login,logout,device));
+        top.add(row(login,logout));
+        var checkConnection=new JButton("Check connection");
+        checkConnection.addActionListener(e->checkStatus());
+        top.add(row(checkConnection,device));
         JLabel disclosure=new JLabel("<html>Selected files and messages are sent to GitHub Copilot. Account access and usage limits apply.</html>");
         disclosure.setAlignmentX(LEFT_ALIGNMENT);top.add(disclosure);
         add(top,BorderLayout.NORTH);

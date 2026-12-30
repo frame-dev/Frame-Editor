@@ -13,10 +13,11 @@ public final class CopilotExtension implements FrameExtension {
         CopilotBackend backend=new CopilotBackend(context);
         panel=new CopilotPanel(context,backend);
         context.registerProvisioner("cli","GitHub Copilot CLI",backend::prepare);
-        context.registerWorkbenchAction("chat","GitHub Copilot: Open Chat",java.util.Set.of(ExtensionContext.ActionPlacement.MENU,ExtensionContext.ActionPlacement.ACTIVITY),null,()->{
-            context.showRightToolPanel("chat","Copilot",panel);
-            panel.checkStatus();
-        });
+        context.registerWorkbenchAction("chat","GitHub Copilot Chat",java.util.Set.of(ExtensionContext.ActionPlacement.MENU,ExtensionContext.ActionPlacement.ACTIVITY,ExtensionContext.ActionPlacement.TOOLBAR),null,this::open);
+        context.onExplicitEnable(this::open);
+    }
+    private void open(){
+        context.showRightToolPanel("chat","Copilot",panel);
     }
     @Override public void close(){
         if(panel!=null)panel.close();

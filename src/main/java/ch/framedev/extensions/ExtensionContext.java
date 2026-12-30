@@ -76,6 +76,9 @@ public interface ExtensionContext {
                                          String group,javax.swing.Icon icon,Runnable action) {
         registerWorkbenchAction(id,title,placements,shortcut,action);
     }
+    /** After the user explicitly enables this extension, invoke a lightweight EDT callback.
+     * Not invoked during editor startup, automatic updates or profile switching. Do not authenticate or send requests here. */
+    default void onExplicitEnable(Runnable action) {}
     enum WorkspaceEventType { PROJECT_CHANGED, ACTIVE_FILE_CHANGED, FILE_OPENED, FILE_CLOSED, FILE_SAVED }
     /** The active tab at dispatch time, and the specific file for a file lifecycle event. */
     record WorkspaceEvent(WorkspaceEventType type,java.nio.file.Path project,java.nio.file.Path activeFile,java.nio.file.Path file) {

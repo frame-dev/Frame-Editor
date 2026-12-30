@@ -143,7 +143,11 @@ final class DockManager {
     private void add(Component component,String title,Position position) {
         var pane=group(position);
         editor.config.theme.refreshScrollbars(component);
-        pane.addTab(title,component);
+        String label=title;
+        int identity=title.lastIndexOf(" [");
+        if(identity>0&&title.endsWith("]")&&title.substring(identity+2,title.length()-1).matches("[A-Za-z0-9_.-]+"))label=title.substring(0,identity);
+        pane.addTab(label,component);
+        if(!label.equals(title))pane.setToolTipTextAt(pane.indexOfComponent(component),title);
         pane.setSelectedComponent(component);
         if(position==Position.BOTTOM)editor.showTerminal(true); else reveal(position);
         rebuildIfNeeded();

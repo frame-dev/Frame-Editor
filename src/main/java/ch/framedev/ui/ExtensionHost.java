@@ -38,7 +38,7 @@ final class ExtensionHost implements AutoCloseable {
     private final Map<String,List<ExtensionSettings.Owner>> settingOwners = new LinkedHashMap<>();
     private final Map<String,List<FormatterEntry>> formatters = new LinkedHashMap<>();
     List<FormatterEntry> formatters(String language) { return formatters.values().stream().flatMap(List::stream).filter(f -> f.language().equalsIgnoreCase(language)).toList(); }
-    private record Loaded(URLClassLoader loader, Lifetime lifetime, List<FrameExtension> plugins, List<String> actions, List<ProvisionTask> provisioners, Map<String,String> panels, Map<String,ExtensionConsolePanel> consoles) {}
+    private record Loaded(URLClassLoader loader, Lifetime lifetime, List<FrameExtension> plugins, List<String> actions, List<ProvisionTask> provisioners, Map<String,String> panels, Map<String,ExtensionConsolePanel> consoles,List<Runnable> enableActions) {}
     private final Map<String,List<java.util.function.Consumer<ExtensionContext.WorkspaceEvent>>> workbenchEvents=new LinkedHashMap<>();
     private Path eventProject,eventFile;
     void workspaceChanged(){
@@ -304,6 +304,7 @@ final class ExtensionHost implements AutoCloseable {
         var installedThemes = new ArrayList<ThemeContribution>();
         var commands = new ArrayList<String>();
         var stagedEvents=new ArrayList<java.util.function.Consumer<ExtensionContext.WorkspaceEvent>>();
+        var stagedEnableActions=new ArrayList<Runnable>();
         var panels = new LinkedHashMap<String,String>();
         var consoles = new LinkedHashMap<String,ExtensionConsolePanel>();
         var contributed = new LinkedHashMap<String,List<String>>();
@@ -449,6 +450,10 @@ final class ExtensionHost implements AutoCloseable {
                         registered.putValue(Workspace.EXTENSION_ACTIVITY,locations.contains(ExtensionContext.ActionPlacement.ACTIVITY));
                         registered.putValue(Workspace.EXTENSION_CONTEXT,locations.contains(ExtensionContext.ActionPlacement.EDITOR_CONTEXT));
                         registered.putValue(Workspace.EXTENSION_SHORTCUT,stroke);
+                    }
+                    public void onExplicitEnable(Runnable action){
+                        requireUi();if(!lifetime.initializing)throw new IllegalStateException("Register enable actions during activation");
+                        stagedEnableActions.add(Objects.requireNonNull(action));
                     }
                     public void onWorkspaceEvent(java.util.function.Consumer<ExtensionContext.WorkspaceEvent> listener){
                         requireUi();if(!lifetime.initializing)throw new IllegalStateException("Register workspace events during activation");
@@ -618,7 +623,7 @@ final class ExtensionHost implements AutoCloseable {
                 editor.config.themes.put(item.theme().name(),item.theme());
             }
             lifetime.initializing = false;
-            loaded.put(name, new Loaded(loader, lifetime, plugins, commands,List.copyOf(stagedProvisioners),panels,consoles));
+            loaded.put(name, new Loaded(loader, lifetime, plugins, commands,List.copyOf(stagedProvisioners),panels,consoles,List.copyOf(stagedEnableActions)));
             languages.put(name,contributed);
             npmInstallers.put(name,npm);
             nativeInstallers.put(name,artifacts);
@@ -784,7 +789,14 @@ final class ExtensionHost implements AutoCloseable {
         failedHashes.remove(name);
         activationFailures.remove(name);
         reconcile();
-        if(!alreadyLoaded&&loaded.containsKey(name)) editor.notifyUser("Extension enabled",name,false);
+        if(!alreadyLoaded&&loaded.containsKey(name)){
+            editor.notifyUser("Extension enabled",name,false);
+            var enabled=loaded.get(name);
+            for(Runnable callback:enabled.enableActions()){
+                if(loaded.get(name)!=enabled||!enabled.lifetime().live)break;
+                try{callback.run();}catch(RuntimeException|LinkageError|AssertionError ex){rethrowFatal(ex);editor.error(new IOException("Extension enable action failed: "+name,ex));}
+            }
+        }
     }
     void disableExtension(String name) throws IOException { profiles.disable(name); failedHashes.remove(name); activationFailures.remove(name); reconcile(); }
     List<String> installedByIdentity(String id)throws IOException{
