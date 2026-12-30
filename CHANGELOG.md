@@ -1,6 +1,8 @@
 # Changelog
 
-## Current development build
+## Current development build (1.0.3)
+
+## Frame Editor 1.0.2 (Build 20)
 
 ### Application updates
 - Check stable GitHub releases on startup and report available native packages. Choose manual download or opt-in verified installation on restart. Portable installations keep the previous working app and recover when the updated app cannot start. Unsupported or protected installations use manual download.
