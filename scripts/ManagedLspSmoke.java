@@ -8,7 +8,7 @@ import org.eclipse.lsp4j.*;
 /** Native CI smoke tests: an isolated installation must provide real LSP completion. */
 public class ManagedLspSmoke {
     public static void main(String[] args) throws Exception {
-        Path home = Files.createTempDirectory("frame-managed-lsp-ci-");
+        Path home = Files.createTempDirectory("frame-managed-lsp-ci-").toRealPath();
         System.setProperty("user.home", home.toString());
         Yaml.install();
         verifyStructured(home,"json","vscode-json-language-server","vscode-langservers-extracted@4.10.0");
@@ -55,8 +55,7 @@ public class ManagedLspSmoke {
     /** A schema-only property/enum proves these are independent, real LSPs rather than syntax markers. */
     private static void verifyStructured(Path home,String id,String program,String pkg)throws Exception {
         var declared=List.of(program,"--stdio");
-        ManagedLanguageServers.update(id,declared,List.of(pkg));
-        var command=ManagedLanguageServers.command(id,declared);
+        var command=ensureIsolated(home,id,declared,pkg);
         if(command.equals(declared)||!Path.of(command.getFirst()).startsWith(home))throw new IllegalStateException("No isolated "+id+" install");
         Path project=Files.createTempDirectory(home,id+"-schema-");
         Path schema=Files.writeString(project.resolve("schema.json"),"""
@@ -84,10 +83,24 @@ public class ManagedLspSmoke {
             System.out.println("MANAGED "+id+" SCHEMA COMPLETION AND DIAGNOSTICS VERIFIED ("+doc.serverName()+")");
         }
     }
+    private static List<String> ensureIsolated(Path home,String id,List<String> declared,String pkg)throws Exception {
+        Path external=null;
+        try{external=Runners.executable(declared.getFirst());}catch(java.io.IOException missing){}
+        if(external!=null&&!external.toRealPath().startsWith(home)){
+            // Test the real managed repair path when a fixture PATH already contains a global server.
+            Path base=ManagedToolDownloads.toolsRoot().resolve("managed-lsp").resolve(id);
+            Files.createDirectories(base.resolve("server-repair-fixture"));
+            Files.writeString(base.resolve("active"),"server-repair-fixture");
+        }
+        ManagedLanguageServers.update(id,declared,List.of(pkg));
+        var command=ManagedLanguageServers.command(id,declared);
+        if(command.equals(declared)||!Path.of(command.getFirst()).toRealPath().startsWith(home))
+            throw new IllegalStateException("Expected isolated server "+id+": "+command);
+        return command;
+    }
     private static void verifyCase(Path home, String[] c) throws Exception {
         var declared = List.of(c[1], "--stdio");
-        ManagedLanguageServers.update(c[0], declared, List.of(c[2]));
-        var command = ManagedLanguageServers.command(c[0], declared);
+        var command = ensureIsolated(home,c[0],declared,c[2]);
         if (command.equals(declared)) throw new IllegalStateException("No isolated installation for " + c[0]);
         Path root = Files.createTempDirectory(home, c[0] + "-");
         if (c[0].equals("python")) Files.writeString(root.resolve("helper.py"),
