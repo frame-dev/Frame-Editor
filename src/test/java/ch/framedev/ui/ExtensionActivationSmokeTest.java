@@ -30,6 +30,11 @@ class ExtensionActivationSmokeTest {
         return task.get();
     }
 
+    private static void checkProvisioningError(Editor editor,String language) throws Exception {
+        String failure=edt(()->editor.notifications.history().stream().filter(n->n.error() && n.title().equals("Language server update failed: "+language)).map(Notifications.Notice::text).findFirst().orElse(null));
+        assertNull(failure,()->"Actual provisioning failure: "+failure);
+    }
+
     @Test void enablingPythonInOpenEditorInstallsAndConnectsRealServer(@TempDir Path project) throws Exception {
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
         var compiler=ToolProvider.getSystemJavaCompiler();
@@ -93,8 +98,10 @@ class ExtensionActivationSmokeTest {
             // PHP is prepared before opening any document. Python is deliberately
             // opened immediately after enable to exercise the cold-start race.
             edt(()->{editor.config.settings.data().put("autoUpdateLanguageServers",true);host.enableExtension("php.jar");return null;});
-            long phpDeadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(125);
-            while(System.nanoTime()<phpDeadline && !LanguagePacks.installed(ManagedLanguageServers.command("php",phpCommand)))Thread.sleep(200);
+            long phpDeadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(420);
+            while(System.nanoTime()<phpDeadline && !LanguagePacks.installed(ManagedLanguageServers.command("php",phpCommand))) {
+                checkProvisioningError(editor,"php"); Thread.sleep(200);
+            }
             assertTrue(LanguagePacks.installed(ManagedLanguageServers.command("php",phpCommand)),"PHP was not prepared on enable");
             assertNull(edt(()->editor.current()),"PHP provisioning required opening a file");
             edt(()->{
@@ -108,11 +115,12 @@ class ExtensionActivationSmokeTest {
             });
             assertTrue(edt(()->editor.languageExtensionEnabled("python")));
             assertEquals(List.of("pyright@1.1.414"),edt(()->editor.languageServerPackages("python")));
-            long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(125);
+            long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(420);
             boolean ready=false;
             while(System.nanoTime()<deadline){
                 ready=LanguagePacks.installed(ManagedLanguageServers.command("python",command))&&LanguagePacks.installed(ManagedLanguageServers.command("php",phpCommand));
                 if(ready)break;
+                checkProvisioningError(editor,"python");
                 Thread.sleep(400);
             }
             assertTrue(ready,"Missing Python/PHP servers were not installed/activated");

@@ -239,10 +239,12 @@ public final class ManagedLanguageServers {
             command.addAll(args);
             process = Platform.process(command).directory(root.toFile())
                     .redirectErrorStream(true).redirectOutput(log.toFile()).start();
-            if (!process.waitFor(90, TimeUnit.SECONDS)) {
+            long limit = args.getFirst().equals("install") ? 300 : 90; // Cold package extraction on Windows can be slow.
+            if (!process.waitFor(limit, TimeUnit.SECONDS)) {
                 process.descendants().forEach(ProcessHandle::destroyForcibly);
                 process.destroyForcibly();
-                throw new IOException("npm timed out");
+                String tail = Files.size(log) <= 16 * 1024 * 1024 ? Files.readString(log) : "";
+                throw new IOException("npm "+args.getFirst()+" timed out after "+limit+" seconds. "+tail.substring(Math.max(0,tail.length()-500)));
             }
             if (Files.size(log) > 16 * 1024 * 1024) throw new IOException("npm output exceeds safety limit");
             String output = Files.readString(log);
