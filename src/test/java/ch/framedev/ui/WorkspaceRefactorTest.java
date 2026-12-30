@@ -125,4 +125,51 @@ class WorkspaceRefactorTest {
             System.out.println("REAL JDT REFERENCES, METHOD RENAME AND CLASS FILE RENAME VERIFIED");
         } finally { LanguageServers.awaitShutdowns(); }
     }
+
+    @Test void javaTextOnlyRenameCompletesOnlyValidatedPublicTypeMove(@TempDir Path folder) throws Exception {
+        Path root=folder.toRealPath();
+        String original="package demo; public class One { One() {} }";
+        Path source=Files.writeString(root.resolve("One.java"),original);
+        Path usage=Files.writeString(root.resolve("Use.java"),"package demo; class Use { One field; }");
+
+        // Keep the actual declaration replacement ranges tied to the fixture text.
+        int decl=original.indexOf("One"), constructor=original.indexOf("One",decl+1);
+        String reference=Files.readString(usage);
+        int use=reference.indexOf("One");
+        var edit=new WorkspaceEdit(Map.of(source.toUri().toString(),List.of(
+                        new TextEdit(new Range(new Position(0,decl),new Position(0,decl+3)),"Other"),
+                        new TextEdit(new Range(new Position(0,constructor),new Position(0,constructor+3)),"Other")),
+                usage.toUri().toString(),List.of(new TextEdit(new Range(new Position(0,use),new Position(0,use+3)),"Other"))));
+        var raw=WorkspaceRefactor.plan(root,edit,Map.of(),Long.MAX_VALUE);
+        assertTrue(raw.moves().isEmpty());
+        var completed=WorkspaceRefactor.completeJavaTypeMove(root,raw,"One","Other");
+        assertEquals(List.of(new WorkspaceRefactor.Move(source,root.resolve("Other.java"))),completed.moves());
+        assertEquals(raw.targets(),completed.targets());
+        assertEquals(original,Files.readString(source));
+        assertFalse(Files.exists(root.resolve("Other.java")));
+        assertEquals(completed,WorkspaceRefactor.completeJavaTypeMove(root,completed,"One","Other"));
+        Files.writeString(root.resolve("Other.java"),"keep original destination");
+        assertThrows(java.io.IOException.class,()->WorkspaceRefactor.completeJavaTypeMove(root,raw,"One","Other"));
+        assertEquals("keep original destination",Files.readString(root.resolve("Other.java")));
+        assertThrows(java.io.IOException.class,()->WorkspaceRefactor.completeJavaTypeMove(root.resolve("unrelated"),raw,"One","Other"));
+    }
+
+    @Test void javaMoveFallbackDoesNotTreatNestedTypeMethodOrCommentAsPublicTopLevelRename(@TempDir Path folder) throws Exception {
+        Path root=folder.toRealPath();
+        Path path=Files.writeString(root.resolve("One.java"),"fixture");
+        for (String[] pair : new String[][]{
+                {"public class One { void One() {} }","public class One { void Other() {} }"},
+                {"class Owner { public static class One {} }","class Owner { public static class Other {} }"},
+                {"// public class One {}\nclass Owner {}","// public class Other {}\nclass Owner {}"},
+                {"class One {}","class Other {}"},
+                {"package x; public class One {}","package y; public class Other {}"},
+                {"public class One {}","public interface Other {}"},
+                {"public class One {}","public class Another {}"}}) {
+            var target=new WorkspaceRefactor.Target(path,null,pair[0],pair[1],1);
+            var plan=new WorkspaceRefactor.Plan(List.of(target),List.of());
+            assertTrue(WorkspaceRefactor.completeJavaTypeMove(root,plan,"One","Other").moves().isEmpty(),pair[0]);
+        }
+        assertEquals("fixture",Files.readString(path));
+    }
+
 }

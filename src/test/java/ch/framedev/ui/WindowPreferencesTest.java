@@ -84,6 +84,14 @@ class WindowPreferencesTest {
         assertEquals(new Rectangle(1070, 440, 850, 600), placement.bounds());
     }
 
+    @Test void nativeCascadeRepairIsLimitedToExactOffsetAndUnchangedDimensions() {
+        Rectangle saved = new Rectangle(3853, 489, 850, 620);
+        assertTrue(WindowPreferences.nativeCascade(saved, new Rectangle(3821, 457, 850, 620)));
+        assertFalse(WindowPreferences.nativeCascade(saved, new Rectangle(3853, 489, 850, 620)));
+        assertFalse(WindowPreferences.nativeCascade(saved, new Rectangle(3821, 457, 900, 620)));
+        assertFalse(WindowPreferences.nativeCascade(saved, new Rectangle(3821, 490, 850, 620)));
+        assertFalse(WindowPreferences.nativeCascade(saved, new Rectangle(3780, 433, 850, 620)));
+    }
     @Test void atomicPreferencesAndCorruptionFallback() throws Exception {
         Path file = temporary.resolve(WindowPreferences.FILE);
         var first = state(new Rectangle(-1450, 120, 900, 600), true, 6, -4, 300, LEFT);

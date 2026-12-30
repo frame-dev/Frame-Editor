@@ -551,6 +551,8 @@ final class CodeTools {
                             || !root.equals(WorkspaceRefactor.scope(e,d)) || revision != d.revision)
                         throw new IOException("Project or document changed during rename");
                     var plan = WorkspaceRefactor.plan(root, edit, snapshots, startedAt);
+                    if ("java".equalsIgnoreCase(d.language))
+                        plan = WorkspaceRefactor.completeJavaTypeMove(root, plan, originalName, name);
                     if (plan.targets().isEmpty()) { e.status.setText("No changes"); return; }
                     if (!WorkspaceRefactor.preview(e, root, plan, "Rename Symbol: " + name)) {
                         e.status.setText("Rename cancelled; no changes made");

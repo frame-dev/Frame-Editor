@@ -120,6 +120,67 @@ final class WorkspaceRefactor {
         return new Plan(List.copyOf(targets), List.copyOf(moves));
     }
 
+
+    /**
+     * Some Java servers omit the RenameFile resource operation for an unmanaged
+     * source root. Never invent symbol edits: only complete the filename move
+     * when the actual server edit renames the public top-level declaration
+     * that owns this filename. A parsed declaration, not a textual match,
+     * distinguishes a type from comments, methods and nested classes.
+     */
+    static Plan completeJavaTypeMove(Path scope, Plan plan, String originalName, String newName) throws IOException {
+        if (!plan.moves().isEmpty() || originalName.equals(newName)
+                || !javax.lang.model.SourceVersion.isIdentifier(originalName)
+                || !javax.lang.model.SourceVersion.isIdentifier(newName)
+                || javax.lang.model.SourceVersion.isKeyword(newName)) return plan;
+        var moves = new ArrayList<Move>();
+        for (Target target : plan.targets()) {
+            if (!target.path().getFileName().toString().equals(originalName + ".java")
+                    || target.before().equals(target.after())) continue;
+            var before = publicType(target.before());
+            var after = publicType(target.after());
+            if (before == null || after == null || !before.name().equals(originalName)
+                    || !after.name().equals(newName) || !before.kind().equals(after.kind())
+                    || !Objects.equals(before.packageName(), after.packageName())) continue;
+            Path from = checkedPath(scope, target.path().toUri().toString(), true);
+            Path destination = from.resolveSibling(newName + ".java");
+            Path to = checkedPath(scope, destination.toUri().toString(), false);
+            if (from.equals(to) || Files.exists(to, LinkOption.NOFOLLOW_LINKS) || !Files.isWritable(to.getParent()))
+                throw new IOException("Cannot rename to an existing or unwritable Java source file: " + to);
+            moves.add(new Move(from, to));
+        }
+        if (moves.size() > 1) throw new IOException("Ambiguous Java type rename; multiple source files require a move");
+        return moves.isEmpty() ? plan : new Plan(plan.targets(),List.copyOf(moves));
+    }
+
+    private record PublicType(String name, com.sun.source.tree.Tree.Kind kind, String packageName) {}
+
+    private static PublicType publicType(String source) throws IOException {
+        var compiler = javax.tools.ToolProvider.getSystemJavaCompiler();
+        if (compiler == null) throw new IOException("Java compiler unavailable; cannot validate a missing class file rename");
+        var diagnostics = new javax.tools.DiagnosticCollector<javax.tools.JavaFileObject>();
+        try (var manager = compiler.getStandardFileManager(diagnostics, Locale.ROOT, java.nio.charset.StandardCharsets.UTF_8)) {
+            var input = new javax.tools.SimpleJavaFileObject(URI.create("string:///FrameRenamePreview.java"),
+                    javax.tools.JavaFileObject.Kind.SOURCE) {
+                @Override public CharSequence getCharContent(boolean ignored) { return source; }
+            };
+            var task = (com.sun.source.util.JavacTask) compiler.getTask(null,manager,diagnostics,
+                    List.of("-proc:none"),null,List.of(input));
+            var unit = task.parse().iterator().next();
+            if (diagnostics.getDiagnostics().stream().anyMatch(d -> d.getKind() == javax.tools.Diagnostic.Kind.ERROR)) return null;
+            var declarations = unit.getTypeDecls().stream()
+                    .filter(t -> t instanceof com.sun.source.tree.ClassTree)
+                    .map(t -> (com.sun.source.tree.ClassTree)t)
+                    .filter(t -> t.getModifiers().getFlags().contains(javax.lang.model.element.Modifier.PUBLIC))
+                    .toList();
+            if (declarations.size() != 1) return null;
+            var declaration = declarations.getFirst();
+            return new PublicType(declaration.getSimpleName().toString(),declaration.getKind(),
+                    unit.getPackageName() == null ? "" : unit.getPackageName().toString());
+        }
+    }
+
+
     static String readSource(Path path) throws IOException {
         if (Files.size(path) > 10_000_000) throw new IOException("File too large for a safe preview: " + path);
         String text = Files.readString(path);

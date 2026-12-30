@@ -41,6 +41,8 @@ final class WindowPreferences {
     private final Editor editor;
     private final Path file;
     private Rectangle normalBounds;
+    private Rectangle initialNativeRestore;
+    private final Timer nativePlacement = new Timer(120, event -> finishNativeRestore());
     private boolean lastMaximized;
     private boolean restored, closed;
     private State lastSubmitted;
@@ -50,11 +52,15 @@ final class WindowPreferences {
         @Override public void componentResized(ComponentEvent event) { changed(); }
     };
     private final WindowStateListener windowState = event -> changed();
+    private final WindowAdapter shown = new WindowAdapter() {
+        @Override public void windowOpened(WindowEvent event) { changed(); }
+    };
 
     WindowPreferences(Editor editor, Path file) {
         this.editor = editor;
         this.file = file.toAbsolutePath().normalize();
         debounce.setRepeats(false);
+        nativePlacement.setRepeats(false);
     }
 
     void restore() {
@@ -77,10 +83,17 @@ final class WindowPreferences {
             if (previous.terminalHeight() > 0) editor.restoreTerminalHeight(previous.terminalHeight());
             lastMaximized = previous.maximized() && Toolkit.getDefaultToolkit().isFrameStateSupported(Frame.MAXIMIZED_BOTH);
         }
+        // WSLg RemoteApp can translate the saved normal bounds by one cascade step
+        // (-32 logical pixels on both axes) when a saved-maximized X11 window is mapped.
+        // Only retain a one-shot initial restore request; subsequent movement remains native.
+        if (lastMaximized && ch.framedev.config.Platform.LINUX
+                && (System.getenv("WSL_INTEROP") != null || System.getenv("WSL_DISTRO_NAME") != null))
+            initialNativeRestore = new Rectangle(bounds);
         if (lastMaximized) editor.setExtendedState(Frame.MAXIMIZED_BOTH);
         restored = true;
         editor.addComponentListener(geometry);
         editor.addWindowStateListener(windowState);
+        editor.addWindowListener(shown);
         // No disk mutation until the user moves, resizes, zooms or normally closes.
     }
 
@@ -98,8 +111,29 @@ final class WindowPreferences {
         int extension = editor.getExtendedState();
         if ((extension & Frame.ICONIFIED) != 0) return;
         lastMaximized = (extension & Frame.MAXIMIZED_BOTH) == Frame.MAXIMIZED_BOTH;
+        if (initialNativeRestore != null && !lastMaximized && (extension & Frame.MAXIMIZED_BOTH) == 0 && editor.isShowing()) {
+            if (!nativePlacement.isRunning()) nativePlacement.start();
+            return;
+        }
         if ((extension & Frame.MAXIMIZED_BOTH) == 0 && valid(editor.getBounds()))
             normalBounds = new Rectangle(editor.getBounds());
+    }
+
+    static boolean nativeCascade(Rectangle wanted, Rectangle actual) {
+        return wanted.getSize().equals(actual.getSize())
+                && wanted.x - actual.x == 32 && wanted.y - actual.y == 32;
+    }
+
+    private void finishNativeRestore() {
+        Rectangle wanted = initialNativeRestore;
+        initialNativeRestore = null;
+        if (wanted == null || closed || !editor.isShowing()
+                || (editor.getExtendedState() & (Frame.MAXIMIZED_BOTH | Frame.ICONIFIED)) != 0) return;
+        Rectangle actual = editor.getBounds();
+        // Never force arbitrary compositor positions or real user resizes/moves.
+        if (nativeCascade(wanted, actual)) editor.setBounds(wanted);
+        captureNormal();
+        debounce.restart();
     }
 
     private State capture() {
@@ -115,6 +149,8 @@ final class WindowPreferences {
             if (maximizedScreen != null && screen != null && !Objects.equals(maximizedScreen.id(), screen.id())) {
                 normal = relocate(normal, screen.workArea(), maximizedScreen.workArea(), editor.getMinimumSize());
                 normalBounds = new Rectangle(normal);
+                initialNativeRestore = null;
+                nativePlacement.stop();
                 screen = maximizedScreen;
             }
         }
@@ -154,8 +190,10 @@ final class WindowPreferences {
         }
         if (!restored || closed) return;
         debounce.stop();
+        nativePlacement.stop();
         editor.removeComponentListener(geometry);
         editor.removeWindowStateListener(windowState);
+        editor.removeWindowListener(shown);
         // Serialize final writes behind any previously submitted debounce write.
         // The writer never needs the EDT, so waiting briefly cannot deadlock it.
         try { save(true).get(3, TimeUnit.SECONDS); }

@@ -1478,12 +1478,18 @@ class EditorTest {
                             var options=findComponent(dialog,JOptionPane.class,null);
                             var files=findComponent(dialog,JList.class,"refactoringFiles");
                             assertEquals(2,files.getModel().getSize());
+                            assertTrue(java.util.stream.IntStream.range(0,files.getModel().getSize())
+                                    .mapToObj(i -> files.getModel().getElementAt(i).toString())
+                                    .anyMatch(label -> label.contains("Original.java") && label.contains("Renamed.java")),
+                                    "JDT class rename must include a file move: " + files.getModel());
                             var before=findComponent(dialog,JTextArea.class,"refactoringBefore");
                             var after=findComponent(dialog,JTextArea.class,"refactoringAfter");
                             assertTrue(before.getText().contains("Original"));
                             assertTrue(after.getText().contains("Renamed"));
                             assertTrue(Files.exists(first)); assertFalse(Files.exists(renamed));
-                            options.setValue(apply ? "Apply" : "Cancel");
+                            var button = renameButton(dialog, apply ? "Apply" : "Cancel");
+                            assertNotNull(button, "Expected actual preview action button");
+                            button.doClick(0);
                             return true;
                         }
                     return false;
@@ -1495,7 +1501,18 @@ class EditorTest {
                     assertEquals(declaration,onEdt(tab.area::getText));
                 }
             }
-            await(() -> Files.exists(renamed) && tab.area.getText().contains("class Renamed"));
+            await(() -> {
+                var errors = editor.notifications.history().stream()
+                        .filter(Notifications.Notice::error)
+                        .map(Notifications.Notice::text).toList();
+                if (!errors.isEmpty()) fail("Rename failed after preview: " + errors
+                        + "; source=" + Files.exists(first) + "; destination=" + Files.exists(renamed)
+                        + "; tab=" + tab.path + "; status=" + editor.status.getText());
+                return Files.exists(renamed) && tab.area.getText().contains("class Renamed");
+            },20,"Rename action did not finish after Apply: "
+                    + onEdt(() -> "source=" + Files.exists(first) + ", destination=" + Files.exists(renamed)
+                    + ", tab=" + tab.path + ", buffer=" + tab.area.getText() + ", status=" + editor.status.getText()
+                    + ", notices=" + editor.notifications.history()));
             onEdt(() -> {
                 assertFalse(Files.exists(first));
                 assertEquals(renamed, tab.path);
@@ -1511,6 +1528,16 @@ class EditorTest {
         } finally {
             onEdt(() -> { for(Window w:editor.getOwnedWindows()) w.dispose(); editor.dispose(); return null; });
         }
+    }
+
+
+    private static JButton renameButton(Component component, String label) {
+        if (component instanceof JButton button && label.equals(button.getText())) return button;
+        if (component instanceof Container container) for (Component child : container.getComponents()) {
+            JButton button = renameButton(child, label);
+            if (button != null) return button;
+        }
+        return null;
     }
 
 }
