@@ -58,6 +58,8 @@ jobs:
       matrix:
         os: [ubuntu-22.04, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      FRAME_REQUIRE_LSP_TESTS: 'true'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -68,6 +70,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned language servers for real completion tests
+        shell: bash
+        run: |
+          npm install --prefix "$HOME/.framedev/tools" --no-audit --no-fund \
+            pyright@1.1.414 typescript@5.9.3 typescript-language-server@6.1.0 \
+            vscode-langservers-extracted@4.10.0 intelephense@1.18.5 yaml-language-server@2.0.0
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update

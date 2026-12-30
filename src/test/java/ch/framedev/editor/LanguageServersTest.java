@@ -14,6 +14,20 @@ import java.util.concurrent.*;
 import javax.swing.SwingUtilities;
 
 class LanguageServersTest {
+    private static void requireServer(boolean available, String message) {
+        if ("true".equalsIgnoreCase(System.getenv("FRAME_REQUIRE_LSP_TESTS")))
+            assertTrue(available, message);
+        else assumeTrue(available, message);
+    }
+
+    private static void requireExecutable(String name) {
+        try {
+            ch.framedev.config.Runners.executable(name);
+        } catch (java.io.IOException missing) {
+            requireServer(false, "Install " + name + ": " + missing.getMessage());
+        }
+    }
+
     @Test
     void javaPackageInitialization(@TempDir Path project) throws Exception {
         Path folder = Files.createDirectories(project.resolve("src/main/java/ch/framedev"));
@@ -48,7 +62,7 @@ class LanguageServersTest {
 
     @Test
     void realJdtSuggestsProjectAndLibraryMethods(@TempDir Path root) throws Exception {
-        assumeTrue(BundledJdt.available() || LanguageServers.findJdtHome().isPresent(), "No installed JDT LS");
+        requireServer(BundledJdt.available() || LanguageServers.findJdtHome().isPresent(), "No installed JDT LS");
         var src = Files.createDirectories(root.resolve("src/demo"));
         Files.writeString(src.resolve("Helper.java"),
                 "package demo; public class Helper { public String customProjectMethod() { return \"ok\"; } }");
@@ -81,8 +95,7 @@ class LanguageServersTest {
         for (String[] example : new String[][] {
                 {"python", "pyright-langserver", "py", "value = 'abc'" + (char)10 + "value.uppe", "upper"},
                 {"javascript", "typescript-language-server", "js", "const value = 'abc'; value.subs", "substring"}}) {
-            try { ch.framedev.config.Runners.executable(example[1]); }
-            catch (java.io.IOException ex) { assumeTrue(false, "Install " + example[1]); }
+            requireExecutable(example[1]);
             Path project = Files.createDirectories(root.resolve(example[0]));
             String text = example[3];
             Path file = Files.writeString(project.resolve("main." + example[2]),text);
@@ -111,8 +124,7 @@ class LanguageServersTest {
             new String[]{"php","intelephense","php","<?php\nfunction customFrameMethod(): string { return 'ok'; }\ncustomFrameM","customFrameMethod"}
         );
         for (String[] example : cases) {
-            try { ch.framedev.config.Runners.executable(example[1]); }
-            catch (java.io.IOException ex) { assumeTrue(false, "Install " + example[1]); }
+            requireExecutable(example[1]);
             Path project = Files.createDirectories(root.resolve(example[0]));
             if (example[0].equals("python")) Files.writeString(project.resolve("helper.py"),
                 "class Helper:\n    def custom_frame_method(self) -> str:\n        return 'ok'\n");
@@ -137,8 +149,7 @@ class LanguageServersTest {
 
     @Test
     void realPyrightReturnsHierarchicalDocumentSymbols(@TempDir Path root) throws Exception {
-        try { ch.framedev.config.Runners.executable("pyright-langserver"); }
-        catch (java.io.IOException ex) { assumeTrue(false,"Install Pyright"); }
+        requireExecutable("pyright-langserver");
         String text="class Helper:\n    def custom_method(self) -> str:\n        return 'ok'\n";
         Path file=Files.writeString(root.resolve("main.py"),text);
         try (var servers=new LanguageServers();var doc=servers.connect(file,root,"python",Map.of("python",List.of("pyright-langserver","--stdio")))){
@@ -159,7 +170,10 @@ class LanguageServersTest {
     void completionUsesCurrentTextAndUtf16Positions(@TempDir Path root) throws Exception {
         Path python;
         try { python = ch.framedev.config.Runners.executable("python3"); }
-        catch (java.io.IOException ex) { assumeTrue(false, "Python not installed"); return; }
+        catch (java.io.IOException ex) {
+            try { python = ch.framedev.config.Runners.executable("python"); }
+            catch (java.io.IOException missing) { requireServer(false, "Python not installed"); return; }
+        }
         // A small stdio peer makes this test independent of the user's installed servers.
         var script =
                 Files.writeString(
