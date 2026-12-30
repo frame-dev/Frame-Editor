@@ -598,16 +598,19 @@ final class CodeTools {
         String language = d.language;
         int width = d.area.getTabSize();
         e.status.setText("Formatting " + language + "…");
+        record FormatResult(String text, Exception failure) {}
         ProjectTools.background(
                 e,
                 () -> {
                     try {
-                        return formatter == null ? SourceFormatter.format(language, source, width) : formatter.formatter().format(source,width);
+                        return new FormatResult(formatter == null ? SourceFormatter.format(language, source, width) : formatter.formatter().format(source,width),null);
                     } catch (NoSuchFileException missing) {
-                        return null;
+                        return new FormatResult(null,null);
+                    } catch (Exception failure) {
+                        return new FormatResult(null,failure);
                     }
                 },
-                result -> {
+                formatted -> {
                     if (!feedback.containsKey(d)
                             || d.revision != revision
                             || !language.equals(d.language)
@@ -615,6 +618,12 @@ final class CodeTools {
                         e.status.setText("Formatting skipped · document changed");
                         return;
                     }
+                    if (formatted.failure()!=null) {
+                        e.status.setText("Formatting failed: " + language);
+                        e.error(new IOException("Cannot format "+language+": "+Objects.toString(formatted.failure().getMessage(),formatted.failure().toString()),formatted.failure()));
+                        return;
+                    }
+                    String result=formatted.text();
                     if (result == null) {
                         fallback(d);
                         return;
@@ -642,21 +651,10 @@ final class CodeTools {
     }
 
     private void fallback(DocumentTab d) {
-        if (d.language.equalsIgnoreCase("json")) {
-            try {
-                String text =
-                        new GsonBuilder()
-                                .setPrettyPrinting()
-                                .disableHtmlEscaping()
-                                .serializeNulls()
-                                .create()
-                                .toJson(JsonParser.parseString(d.area.getText()));
-                int caret = d.area.getCaretPosition();
-                d.area.replaceRange(text, 0, d.area.getDocument().getLength());
-                d.area.setCaretPosition(Math.min(caret, text.length()));
-            } catch (JsonParseException ex) {
-                e.error(ex);
-            }
+        // JSON/XML/YAML always have built-in implementations; never route a failed
+        // parser through a lenient fallback that could modify invalid input.
+        if (Set.of("JSON","XML","YAML").contains(d.language.toUpperCase(Locale.ROOT))) {
+            e.status.setText("No applicable formatter for " + d.language);
             return;
         }
         int size = d.area.getTabSize();

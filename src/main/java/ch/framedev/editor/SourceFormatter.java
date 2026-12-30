@@ -34,9 +34,12 @@ public final class SourceFormatter {
 
     public static String format(String language, String source, int width) throws Exception {
         language = language.toUpperCase(Locale.ROOT);
-        if (language.equals("JSON")) return new com.google.gson.GsonBuilder().setPrettyPrinting().disableHtmlEscaping().serializeNulls().create().toJson(com.google.gson.JsonParser.parseString(source)) + "\n";
+        if (language.equals("JSON")) return jsonFormat(source,width);
         if (language.equals("YAML")) return yamlFormat(source, width);
-        if (language.equals("XML")) return xmlFormat(source, width);
+        if (language.equals("XML")) {
+            try { return xmlFormat(source,width); }
+            catch(StackOverflowError deep) { throw new IOException("XML nesting is too deep to format safely",deep); }
+        }
         if (language.equals("JAVA")) {
             try (var resource =
                     SourceFormatter.class.getResourceAsStream("/tools/java-format.jar")) {
@@ -90,24 +93,139 @@ public final class SourceFormatter {
         return run(command, source);
     }
 
-    static String yamlFormat(String source, int width) {
-        var load = org.snakeyaml.engine.v2.api.LoadSettings.builder().setParseComments(true).build();
-        var dump = org.snakeyaml.engine.v2.api.DumpSettings.builder().setDumpComments(true)
-                .setIndent(Math.clamp(width,2,9)).build();
-        var nodes = new ArrayList<org.snakeyaml.engine.v2.nodes.Node>();
-        new org.snakeyaml.engine.v2.api.lowlevel.Compose(load).composeAllFromString(source).forEach(nodes::add);
-        if (nodes.isEmpty()) return source;
-        var events = new org.snakeyaml.engine.v2.api.lowlevel.Serialize(dump).serializeAll(nodes);
-        return new org.snakeyaml.engine.v2.api.lowlevel.Present(dump).emitToString(events.iterator());
+
+    /** Strict JSON token streaming: no lenient syntax or duplicate-key collapse. */
+    static String jsonFormat(String source, int width) throws IOException {
+        try (var reader = new com.google.gson.stream.JsonReader(new StringReader(source))) {
+            reader.setStrictness(com.google.gson.Strictness.STRICT);
+            var output = new StringWriter();
+            try (var writer = new com.google.gson.stream.JsonWriter(output)) {
+                writer.setStrictness(com.google.gson.Strictness.STRICT);
+                writer.setIndent(" ".repeat(Math.clamp(width,1,16)));
+                writer.setHtmlSafe(false);
+                writer.setSerializeNulls(true);
+                jsonValue(reader,writer,0);
+                if(reader.peek()!=com.google.gson.stream.JsonToken.END_DOCUMENT)
+                    throw new IOException("Unexpected content after JSON document at "+reader.getPath());
+            }
+            return output + "\n";
+        } catch (IllegalStateException ex) {
+            throw new IOException("Invalid JSON: "+ex.getMessage(),ex);
+        }
+    }
+
+    private static void jsonValue(com.google.gson.stream.JsonReader in, com.google.gson.stream.JsonWriter out,
+                                  int depth) throws IOException {
+        if(depth>256)throw new IOException("JSON nesting exceeds 256 levels at "+in.getPath());
+        switch (in.peek()) {
+            case BEGIN_OBJECT -> {
+                in.beginObject();out.beginObject();
+                var names=new HashSet<String>();
+                while(in.hasNext()) {
+                    String name=in.nextName();
+                    if(!names.add(name))throw new IOException("Duplicate JSON property '"+name+"' at "+in.getPath());
+                    out.name(name);
+                    jsonValue(in,out,depth+1);
+                }
+                in.endObject();out.endObject();
+            }
+            case BEGIN_ARRAY -> {
+                in.beginArray();out.beginArray();
+                while(in.hasNext())jsonValue(in,out,depth+1);
+                in.endArray();out.endArray();
+            }
+            case STRING -> out.value(in.nextString());
+            // Keep the original lexical representation, including exponent and large precision.
+            case NUMBER -> out.jsonValue(in.nextString());
+            case BOOLEAN -> out.value(in.nextBoolean());
+            case NULL -> {in.nextNull();out.nullValue();}
+            default -> throw new IOException("Expected JSON value at "+in.getPath());
+        }
+    }
+
+    // Compare YAML's composed node graph instead of constructing Java objects;
+    // custom tags, quoted scalars, mapping order and alias sharing stay intact.
+    private static boolean sameYaml(org.snakeyaml.engine.v2.nodes.Node before,
+                                   org.snakeyaml.engine.v2.nodes.Node after,
+                                   Map<org.snakeyaml.engine.v2.nodes.Node,org.snakeyaml.engine.v2.nodes.Node> seen,
+                                   Set<org.snakeyaml.engine.v2.nodes.Node> targets) {
+        if (before instanceof org.snakeyaml.engine.v2.nodes.AnchorNode alias) before=alias.getRealNode();
+        if (after instanceof org.snakeyaml.engine.v2.nodes.AnchorNode alias) after=alias.getRealNode();
+        if(seen.containsKey(before))return seen.get(before)==after;
+        if(!targets.add(after))return false;
+        seen.put(before,after);
+        if(!before.getTag().equals(after.getTag()) || before.getNodeType()!=after.getNodeType()
+                || !before.getAnchor().equals(after.getAnchor())) return false;
+        if(before instanceof org.snakeyaml.engine.v2.nodes.ScalarNode a && after instanceof org.snakeyaml.engine.v2.nodes.ScalarNode b)
+            return a.getValue().equals(b.getValue()) && (a.isPlain() || a.getScalarStyle()==b.getScalarStyle());
+        if(before instanceof org.snakeyaml.engine.v2.nodes.SequenceNode a && after instanceof org.snakeyaml.engine.v2.nodes.SequenceNode b) {
+            if(a.getValue().size()!=b.getValue().size())return false;
+            for(int i=0;i<a.getValue().size();i++)
+                if(!sameYaml(a.getValue().get(i),b.getValue().get(i),seen,targets))return false;
+            return true;
+        }
+        if(before instanceof org.snakeyaml.engine.v2.nodes.MappingNode a && after instanceof org.snakeyaml.engine.v2.nodes.MappingNode b) {
+            if(a.getValue().size()!=b.getValue().size())return false;
+            for(int i=0;i<a.getValue().size();i++) {
+                var x=a.getValue().get(i);var y=b.getValue().get(i);
+                if(!sameYaml(x.getKeyNode(),y.getKeyNode(),seen,targets)
+                        || !sameYaml(x.getValueNode(),y.getValueNode(),seen,targets))return false;
+            }
+            return true;
+        }
+        return false;
+    }
+
+
+    static String yamlFormat(String source, int width) throws IOException {
+        try {
+            var load = org.snakeyaml.engine.v2.api.LoadSettings.builder().setParseComments(true).build();
+            var defaults = new org.snakeyaml.engine.v2.serializer.NumberAnchorGenerator(0);
+            var dump = org.snakeyaml.engine.v2.api.DumpSettings.builder().setDumpComments(true)
+                    .setAnchorGenerator(node -> node.getAnchor().orElseGet(() -> defaults.nextAnchor(node)))
+                    .setIndent(Math.clamp(width,2,9)).build();
+            var nodes = new ArrayList<org.snakeyaml.engine.v2.nodes.Node>();
+            new org.snakeyaml.engine.v2.api.lowlevel.Compose(load).composeAllFromString(source).forEach(nodes::add);
+            if (nodes.isEmpty()) return source;
+            var events = new org.snakeyaml.engine.v2.api.lowlevel.Serialize(dump).serializeAll(nodes);
+            String result = new org.snakeyaml.engine.v2.api.lowlevel.Present(dump).emitToString(events.iterator());
+            var after = new ArrayList<org.snakeyaml.engine.v2.nodes.Node>();
+            new org.snakeyaml.engine.v2.api.lowlevel.Compose(load).composeAllFromString(result).forEach(after::add);
+            if(nodes.size()!=after.size())throw new IOException("YAML document count would change; original preserved");
+            for(int i=0;i<nodes.size();i++)
+                if(!sameYaml(nodes.get(i),after.get(i),new IdentityHashMap<>(),
+                        Collections.newSetFromMap(new IdentityHashMap<>())))
+                    throw new IOException("YAML formatter would change values, tags, aliases or quoted/block scalars; original preserved");
+            return result;
+        } catch (RuntimeException ex) {
+            throw new IOException("Invalid or unsupported YAML: "+ex.getMessage(),ex);
+        } catch (StackOverflowError deep) {
+            throw new IOException("YAML nesting is too deep to format safely",deep);
+        }
     }
 
     static String xmlFormat(String source, int width) throws Exception {
         var factory = javax.xml.parsers.DocumentBuilderFactory.newInstance();
         factory.setNamespaceAware(true);
+        factory.setFeature(javax.xml.XMLConstants.FEATURE_SECURE_PROCESSING, true);
         factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
+        factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+        factory.setXIncludeAware(false);
+        factory.setExpandEntityReferences(false);
         factory.setAttribute(javax.xml.XMLConstants.ACCESS_EXTERNAL_DTD, "");
         factory.setAttribute(javax.xml.XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
-        var document = factory.newDocumentBuilder().parse(new org.xml.sax.InputSource(new StringReader(source)));
+        var builder = factory.newDocumentBuilder();
+        builder.setErrorHandler(new org.xml.sax.helpers.DefaultHandler() {
+            @Override public void error(org.xml.sax.SAXParseException failure) throws org.xml.sax.SAXException { throw failure; }
+            @Override public void fatalError(org.xml.sax.SAXParseException failure) throws org.xml.sax.SAXException { throw failure; }
+        });
+        org.w3c.dom.Document document;
+        try { document=builder.parse(new org.xml.sax.InputSource(new StringReader(source))); }
+        catch(org.xml.sax.SAXParseException failure) {
+            throw new IOException("Invalid or unsupported XML at line "+failure.getLineNumber()+", column "+failure.getColumnNumber()
+                    +": "+failure.getMessage(),failure);
+        }
         if (hasMixedContent(document.getDocumentElement())) return source;
         removeLayoutWhitespace(document.getDocumentElement());
         var transformerFactory = javax.xml.transform.TransformerFactory.newInstance();
@@ -115,24 +233,38 @@ public final class SourceFormatter {
         transformerFactory.setAttribute(javax.xml.XMLConstants.ACCESS_EXTERNAL_STYLESHEET, "");
         var transformer = transformerFactory.newTransformer();
         transformer.setOutputProperty(javax.xml.transform.OutputKeys.INDENT, "yes");
-        transformer.setOutputProperty(javax.xml.transform.OutputKeys.OMIT_XML_DECLARATION,
-                source.stripLeading().startsWith("<?xml") ? "no" : "yes");
-        transformer.setOutputProperty("{http://xml.apache.org/xslt}indent-amount", Integer.toString(Math.clamp(width,2,8)));
+        transformer.setOutputProperty(javax.xml.transform.OutputKeys.OMIT_XML_DECLARATION,"yes");
+        transformer.setOutputProperty(javax.xml.transform.OutputKeys.VERSION,document.getXmlVersion());
+        transformer.setOutputProperty("{http://xml.apache.org/xslt}indent-amount", Integer.toString(Math.clamp(width,1,16)));
         var result = new StringWriter();
         transformer.transform(new javax.xml.transform.dom.DOMSource(document), new javax.xml.transform.stream.StreamResult(result));
-        return result.toString();
+        String original=source.stripLeading();
+        String declaration=original.startsWith("<?xml") && original.length()>5 && Character.isWhitespace(original.charAt(5)) && original.contains("?>")
+                ? original.substring(0,original.indexOf("?>")+2)+"\n" : "";
+        return declaration+result.toString();
     }
 
     private static boolean hasMixedContent(org.w3c.dom.Element element) {
-        if ("preserve".equals(element.getAttribute("xml:space"))) return true;
+        if ("preserve".equals(element.getAttributeNS(javax.xml.XMLConstants.XML_NS_URI,"space"))) return true;
         boolean children=false, text=false;
         for (var node=element.getFirstChild(); node!=null; node=node.getNextSibling()) {
             if (node instanceof org.w3c.dom.Element child) {
                 children=true;
                 if (hasMixedContent(child)) return true;
-            } else if (node instanceof org.w3c.dom.Text value && !value.getData().isBlank()) text=true;
+            } else if(node instanceof org.w3c.dom.CDATASection) return true;
+            else if (node instanceof org.w3c.dom.Text value) {
+                String data=value.getData();
+                // Only XML's layout whitespace with a line break is an indentation candidate.
+                // An inline whitespace-only node can be the intentional space between siblings.
+                if (!data.isEmpty() && (!xmlWhitespace(data) || !data.contains("\n"))) text=true;
+            }
+            else if(node instanceof org.w3c.dom.Comment || node instanceof org.w3c.dom.ProcessingInstruction) children=true;
         }
         return children && text;
+    }
+
+    private static boolean xmlWhitespace(String text) {
+        return text.chars().allMatch(c -> c==' ' || c=='\t' || c=='\n' || c=='\r');
     }
 
     private static void removeLayoutWhitespace(org.w3c.dom.Element element) {
@@ -141,7 +273,7 @@ public final class SourceFormatter {
         for (var n=element.getFirstChild();n!=null;) {
             var next=n.getNextSibling();
             if (n instanceof org.w3c.dom.Element child) removeLayoutWhitespace(child);
-            else if (children && n instanceof org.w3c.dom.Text t && t.getData().isBlank()) element.removeChild(n);
+            else if (children && n instanceof org.w3c.dom.Text t && !(n instanceof org.w3c.dom.CDATASection) && xmlWhitespace(t.getData()) && t.getData().contains("\n")) element.removeChild(n);
             n=next;
         }
     }
