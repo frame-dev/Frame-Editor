@@ -67,8 +67,16 @@ public interface ExtensionContext {
     enum ActionPlacement { MENU, TOOLBAR, ACTIVITY, EDITOR_CONTEXT }
     /** Registration during activation. Desktop shortcut is optional and never overrides an existing binding. */
     default void registerWorkbenchAction(String id,String title,java.util.Set<ActionPlacement> placements,String shortcut,Runnable action) { registerCommand(id,title,action); }
-    enum WorkspaceEventType { PROJECT_CHANGED, ACTIVE_FILE_CHANGED }
-    record WorkspaceEvent(WorkspaceEventType type,java.nio.file.Path project,java.nio.file.Path activeFile) {}
+    /** Optional extension-local group and small Swing icon. Null or blank group keeps the ungrouped action. */
+    default void registerWorkbenchAction(String id,String title,java.util.Set<ActionPlacement> placements,String shortcut,
+                                         String group,javax.swing.Icon icon,Runnable action) {
+        registerWorkbenchAction(id,title,placements,shortcut,action);
+    }
+    enum WorkspaceEventType { PROJECT_CHANGED, ACTIVE_FILE_CHANGED, FILE_OPENED, FILE_CLOSED, FILE_SAVED }
+    /** The active tab at dispatch time, and the specific file for a file lifecycle event. */
+    record WorkspaceEvent(WorkspaceEventType type,java.nio.file.Path project,java.nio.file.Path activeFile,java.nio.file.Path file) {
+        public WorkspaceEvent(WorkspaceEventType type,java.nio.file.Path project,java.nio.file.Path activeFile){this(type,project,activeFile,activeFile);}
+    }
     /** Subscribe during activation; callbacks run on the EDT and cease when disabled. */
     default void onWorkspaceEvent(java.util.function.Consumer<WorkspaceEvent> listener) { throw new UnsupportedOperationException(); }
     /** Remove the extension-owned panel without affecting other tools. */

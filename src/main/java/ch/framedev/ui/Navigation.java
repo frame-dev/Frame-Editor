@@ -253,7 +253,7 @@ final class Navigation {
             var button=new JButton(action);
             String name=String.valueOf(action.getValue(Action.NAME));
             int colon=name.indexOf(':');String shortName=colon>=0?name.substring(colon+1).strip():name;
-            button.setText(shortName.isEmpty()?"E":shortName.substring(0,Math.min(2,shortName.length())));
+            button.setText(button.getIcon()!=null?"":shortName.isEmpty()?"E":shortName.substring(0,Math.min(2,shortName.length())));
             button.setToolTipText(name);button.getAccessibleContext().setAccessibleName(name);
             button.setPreferredSize(new Dimension(34,33));button.setMaximumSize(new Dimension(34,33));button.setFocusable(false);
             button.putClientProperty("JButton.buttonType","toolBarButton");box.add(button);box.add(Box.createVerticalStrut(3));

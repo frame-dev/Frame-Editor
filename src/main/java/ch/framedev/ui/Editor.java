@@ -646,10 +646,11 @@ public class Editor extends JFrame {
         code.detach(d);
         d.completion.uninstall();
         views.group(d).remove(d.pane);
-        documents.remove(d.pane);
+        boolean removed=documents.remove(d.pane)!=null;
         sessions.changed();
         views.collapse();
         status();
+        if(removed)extensions.fileEvent(ch.framedev.extensions.ExtensionContext.WorkspaceEventType.FILE_CLOSED,d.path);
     }
 
     void select(DocumentTab d) {
@@ -1043,6 +1044,7 @@ public class Editor extends JFrame {
         bindShortcuts(d);
         d.area.requestFocusInWindow();
         status();
+        extensions.fileEvent(ch.framedev.extensions.ExtensionContext.WorkspaceEventType.FILE_OPENED,d.path);
     }
 
     void cleanWorkspace() {
@@ -1109,6 +1111,7 @@ public class Editor extends JFrame {
             if (d.server != null) d.server.saved(d.area.getText());
             servers.fileSaved(d.path);
             status();
+            extensions.fileEvent(ch.framedev.extensions.ExtensionContext.WorkspaceEventType.FILE_SAVED,d.path);
             return true;
         } catch (IOException e) {
             error(e);

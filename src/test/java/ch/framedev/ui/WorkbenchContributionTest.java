@@ -42,7 +42,8 @@ class WorkbenchContributionTest {
                     public String id(){return "workbenchtst";}
                     public String name(){return "Workbench fixture";}
                     public void activate(ExtensionContext c){
-                        c.registerWorkbenchAction("panels","Open panels",EnumSet.allOf(ExtensionContext.ActionPlacement.class),"ctrl alt F11",()->{
+                        var icon=new ImageIcon(new java.awt.image.BufferedImage(16,16,java.awt.image.BufferedImage.TYPE_INT_ARGB));
+                        c.registerWorkbenchAction("panels","Open panels",EnumSet.allOf(ExtensionContext.ActionPlacement.class),"ctrl alt F11","Tools",icon,()->{
                             JPanel left=new JPanel();left.setName("fixtureLeft");
                             JPanel right=new JPanel();right.setName("fixtureRight");
                             JPanel bottom=new JPanel();bottom.setName("fixtureBottom");
@@ -50,7 +51,9 @@ class WorkbenchContributionTest {
                             c.showToolPanel("right","Right",right,ExtensionContext.DockPosition.RIGHT);
                             c.showToolPanel("bottom","Bottom",bottom,ExtensionContext.DockPosition.BOTTOM);
                         });
-                        c.onWorkspaceEvent(event->{try{c.writeSetting("event",event.type().name());}catch(Exception ex){throw new RuntimeException(ex);}});
+                        c.registerWorkbenchAction("second","Second action",EnumSet.of(ExtensionContext.ActionPlacement.MENU),"","Tools",icon,()->{});
+                        c.registerWorkbenchAction("legacy","Legacy action",EnumSet.of(ExtensionContext.ActionPlacement.MENU),null,()->{});
+                        c.onWorkspaceEvent(event->{try{c.writeSetting("event",c.readSetting("event").orElse("")+event.type().name()+":"+event.file()+";");}catch(Exception ex){throw new RuntimeException(ex);}});
                     }
                 }
                 """);
@@ -72,7 +75,13 @@ class WorkbenchContributionTest {
                 assertEquals(true,action.getValue(Workspace.EXTENSION_ACTIVITY));
                 assertNotNull(action.getValue(Action.ACCELERATOR_KEY));
                 var menu=Arrays.stream(editor.getJMenuBar().getComponents()).filter(c->c instanceof JMenu m&&m.getText().equals("Extension Actions")).map(c->(JMenu)c).findFirst().orElseThrow();
-                menu.getItem(0).doClick();
+                var group=Arrays.stream(menu.getMenuComponents()).filter(c->c instanceof JMenu m&&m.getText().equals("Workbench fixture / Tools")).map(c->(JMenu)c).findFirst().orElseThrow();
+                assertEquals(2,group.getItemCount());
+                assertNotNull(group.getItem(0).getIcon());
+                assertTrue(Arrays.stream(menu.getMenuComponents()).anyMatch(c->c instanceof JMenuItem item&&item.getText().contains("Legacy action")));
+                assertNotNull(Workspace.tool(editor.actions,"extension.workbenchtst.panels").getIcon());
+                assertTrue(Arrays.stream(editor.navigation.rail().getComponents()).anyMatch(c->c instanceof JButton b&&b.getAction()==action&&b.getIcon()!=null&&b.getText().isEmpty()));
+                group.getItem(0).doClick();
                 var docks=editor.terminals.docks;
                 Component left=named(editor,"fixtureLeft"),right=named(editor,"fixtureRight"),bottom=named(editor,"fixtureBottom");
                 assertEquals(DockManager.Position.LEFT,docks.position(left));assertEquals(DockManager.Position.RIGHT,docks.position(right));assertEquals(DockManager.Position.BOTTOM,docks.position(bottom));
@@ -84,11 +93,20 @@ class WorkbenchContributionTest {
                 var window=Arrays.stream(editor.getOwnedWindows()).filter(w->w instanceof JDialog&&w.isShowing()).map(w->(JDialog)w).filter(w->named(w,"fixtureLeft")!=null).findFirst().orElseThrow();
                 window.dispatchEvent(new java.awt.event.WindowEvent(window,java.awt.event.WindowEvent.WINDOW_CLOSING));
                 assertEquals(DockManager.Position.RIGHT,docks.position(named(editor,"fixtureLeft")));
-                editor.open(Files.writeString(root.resolve("probe.txt"),"fixture"));
+                Path file=Files.writeString(root.resolve("probe.txt"),"fixture").toRealPath();
+                editor.open(file);
+                var doc=editor.current();
+                var popup=doc.area.getPopupMenu();popup.show(doc.area,10,10);
+                var contextual=Arrays.stream(popup.getComponents()).filter(c->c instanceof JMenu m&&m.getText().equals("Extension Actions")).map(c->(JMenu)c).findFirst().orElseThrow();
+                var contextGroup=(JMenu)contextual.getItem(0);assertNotNull(contextGroup.getItem(0).getIcon());popup.setVisible(false);
+                doc.area.append(" saved");assertTrue(editor.save(doc,false));editor.removeTab(doc);
                 return null;
             });
             edt(()->null);
-            assertEquals("ACTIVE_FILE_CHANGED",Files.readString(Yaml.HOME.resolve("extension-data").resolve(UUID.nameUUIDFromBytes("workbenchtst".getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString()).resolve("event.txt")));
+            String events=Files.readString(Yaml.HOME.resolve("extension-data").resolve(UUID.nameUUIDFromBytes("workbenchtst".getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString()).resolve("event.txt"));
+            String path=root.resolve("probe.txt").toRealPath().toString();
+            int opened=events.indexOf("FILE_OPENED:"+path+";"),saved=events.indexOf("FILE_SAVED:"+path+";"),closed=events.indexOf("FILE_CLOSED:"+path+";");
+            assertTrue(opened>=0&&saved>opened&&closed>saved,events);
         }finally{edt(()->{editor.dispose();return null;});}
     }
 }

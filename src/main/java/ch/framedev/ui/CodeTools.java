@@ -401,10 +401,10 @@ final class CodeTools {
         popup.addPopupMenuListener(new javax.swing.event.PopupMenuListener() {
             public void popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent event) {
                 navigate.setEnabled(d.server != null);contributed.removeAll();
-                e.actions.forEach((id,action)->{
-                    if(!Boolean.TRUE.equals(action.getValue(Workspace.EXTENSION_CONTEXT)))return;
-                    var item=new JMenuItem(String.valueOf(action.getValue(Action.NAME)));item.setEnabled(action.isEnabled());
-                    item.addActionListener(click->{e.select(d);action.actionPerformed(click);});contributed.add(item);
+                Workspace.addExtensionActions(contributed,e.actions.values().stream()
+                        .filter(action->Boolean.TRUE.equals(action.getValue(Workspace.EXTENSION_CONTEXT))).toList(),action->{
+                    var item=new JMenuItem(String.valueOf(action.getValue(Action.NAME)),(Icon)action.getValue(Action.SMALL_ICON));item.setEnabled(action.isEnabled());
+                    item.addActionListener(click->{e.select(d);action.actionPerformed(click);});return item;
                 });
                 contributed.setVisible(contributed.getItemCount()>0);
             }

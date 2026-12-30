@@ -10,7 +10,7 @@ import java.util.List;
 import javax.swing.*;
 
 final class Workspace {
-    static final String EXTENSION_MENU="frame.extension.menu", EXTENSION_TOOLBAR="frame.extension.toolbar", EXTENSION_ACTIVITY="frame.extension.activity", EXTENSION_CONTEXT="frame.extension.context", EXTENSION_SHORTCUT="frame.extension.shortcut";
+    static final String EXTENSION_MENU="frame.extension.menu", EXTENSION_TOOLBAR="frame.extension.toolbar", EXTENSION_ACTIVITY="frame.extension.activity", EXTENSION_CONTEXT="frame.extension.context", EXTENSION_SHORTCUT="frame.extension.shortcut", EXTENSION_GROUP_KEY="frame.extension.group.key", EXTENSION_GROUP_TITLE="frame.extension.group.title";
     static JLabel label(String text, int size, int weight) {
         var label = new JLabel(text);
         label.setFont(new Font(Font.SANS_SERIF, weight, size));
@@ -127,7 +127,8 @@ final class Workspace {
         }
         if(!extensionIds.isEmpty()){
             var menu=new JMenu("Extension Actions");var copy=new JMenu("Extension Actions");
-            for(String id:extensionIds){menu.add(actions.get(id));copy.add(actions.get(id));}
+            var contributions=extensionIds.stream().map(actions::get).toList();
+            addExtensionActions(menu,contributions,JMenuItem::new);addExtensionActions(copy,contributions,JMenuItem::new);
             bar.add(menu);extras.add(menu);more.add(copy);
         }
         bar.add(more);
@@ -147,6 +148,19 @@ final class Workspace {
         bar.add(tools);
         bar.add(compact);
         return bar;
+    }
+
+    static void addExtensionActions(JMenu target,List<Action> actions,java.util.function.Function<Action,JMenuItem> item){
+        var groups=new java.util.LinkedHashMap<String,JMenu>();
+        for(Action action:actions){
+            Object key=action.getValue(EXTENSION_GROUP_KEY);
+            if(key==null){target.add(item.apply(action));continue;}
+            var group=groups.computeIfAbsent(key.toString(),ignored->{
+                var submenu=new JMenu(String.valueOf(action.getValue(EXTENSION_GROUP_TITLE)));
+                submenu.putClientProperty("html.disable",true);target.add(submenu);return submenu;
+            });
+            group.add(item.apply(action));
+        }
     }
 
     private static JComponent runGroup(Actions actions, List<String> ids, Editor editor) {

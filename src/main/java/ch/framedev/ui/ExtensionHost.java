@@ -46,9 +46,17 @@ final class ExtensionHost implements AutoCloseable {
         if(!Objects.equals(eventProject,project))events.add(new ExtensionContext.WorkspaceEvent(ExtensionContext.WorkspaceEventType.PROJECT_CHANGED,project,file));
         if(!Objects.equals(eventFile,file))events.add(new ExtensionContext.WorkspaceEvent(ExtensionContext.WorkspaceEventType.ACTIVE_FILE_CHANGED,project,file));
         eventProject=project;eventFile=file;
+        dispatchWorkspaceEvents(events);
+    }
+    void fileEvent(ExtensionContext.WorkspaceEventType type,Path file){
+        if(file==null)return;
+        dispatchWorkspaceEvents(List.of(new ExtensionContext.WorkspaceEvent(type,editor.projectDirectory(),
+                editor.current()==null?null:editor.current().path,file)));
+    }
+    private void dispatchWorkspaceEvents(List<ExtensionContext.WorkspaceEvent> events){
         if(!events.isEmpty()){
             var listeners=workbenchEvents.values().stream().flatMap(List::stream).toList();
-            SwingUtilities.invokeLater(()->events.forEach(event->listeners.forEach(listener->listener.accept(event))));
+            if(!listeners.isEmpty())SwingUtilities.invokeLater(()->events.forEach(event->listeners.forEach(listener->listener.accept(event))));
         }
     }
     private static final class ProvisionTask {
@@ -403,12 +411,23 @@ final class ExtensionHost implements AutoCloseable {
                         showToolPanel(id,title,panel);
                     }
                     public void registerWorkbenchAction(String id,String title,Set<ExtensionContext.ActionPlacement> placements,String shortcut,Runnable action){
+                        registerWorkbenchAction(id,title,placements,shortcut,null,null,action);
+                    }
+                    public void registerWorkbenchAction(String id,String title,Set<ExtensionContext.ActionPlacement> placements,String shortcut,String group,Icon icon,Runnable action){
                         requireUi();if(!lifetime.initializing)throw new IllegalStateException("Register workbench actions during activation");
                         var locations=Set.copyOf(placements);
                         KeyStroke stroke=shortcut==null||shortcut.isBlank()?null:ch.framedev.config.Platform.shortcut(shortcut);
                         if(shortcut!=null&&!shortcut.isBlank()&&stroke==null)throw new IllegalArgumentException("Invalid shortcut");
+                        String groupName=group==null?"":group.strip();
+                        if(groupName.length()>80||groupName.chars().anyMatch(Character::isISOControl))throw new IllegalArgumentException("Invalid extension menu group");
+                        if(icon!=null&&(icon.getIconWidth()<1||icon.getIconHeight()<1||icon.getIconWidth()>24||icon.getIconHeight()>24))throw new IllegalArgumentException("Extension action icon must be 1-24 pixels");
                         registerCommand(id,title,action);
                         var registered=editor.actions.get("extension."+plugin.id()+"."+id);
+                        if(!groupName.isEmpty()){
+                            registered.putValue(Workspace.EXTENSION_GROUP_KEY,plugin.id()+":"+groupName);
+                            registered.putValue(Workspace.EXTENSION_GROUP_TITLE,plugin.name()+" / "+groupName);
+                        }
+                        if(icon!=null)registered.putValue(Action.SMALL_ICON,icon);
                         registered.putValue(Workspace.EXTENSION_MENU,locations.contains(ExtensionContext.ActionPlacement.MENU));
                         registered.putValue(Workspace.EXTENSION_TOOLBAR,locations.contains(ExtensionContext.ActionPlacement.TOOLBAR));
                         registered.putValue(Workspace.EXTENSION_ACTIVITY,locations.contains(ExtensionContext.ActionPlacement.ACTIVITY));
