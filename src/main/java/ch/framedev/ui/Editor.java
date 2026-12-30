@@ -461,6 +461,17 @@ public class Editor extends JFrame {
             bindings.put(Platform.shortcut(config.keys.str(id)), "editor." + id);
             d.area.getActionMap().put("editor." + id, actions.get(id));
         }
+        // Some Linux input methods reserve Ctrl+Space before Swing can see it.
+        // Keep the configured key and offer an unassigned fallback only in editor focus.
+        if (Platform.LINUX && config.keys.data().containsKey("complete")) {
+            var fallback = KeyStroke.getKeyStroke("ctrl shift SPACE");
+            boolean assigned = config.keys.data().keySet().stream()
+                    .anyMatch(id -> fallback.equals(Platform.shortcut(config.keys.str(id))));
+            if (!assigned) {
+                bindings.put(fallback, "editor.complete");
+                d.area.getActionMap().put("editor.complete", actions.get("complete"));
+            }
+        }
         if (Platform.MAC) {
             var clip =
                     Map.of(
@@ -509,6 +520,8 @@ public class Editor extends JFrame {
         d.area.setCodeFoldingEnabled(config.settings.flag("folding"));
         d.pane.setLineNumbersEnabled(config.settings.flag("lineNumbers"));
         config.theme.paint(d, zoom.size(config.theme.fontSize()));
+        // Syntax and look-and-feel changes can replace the focused input map.
+        bindShortcuts(d);
     }
 
     DocumentTab current() {

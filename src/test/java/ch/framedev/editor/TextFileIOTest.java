@@ -16,4 +16,21 @@ class TextFileIOTest {
         TextFileIO.write(file, "new");
         assertEquals("new", Files.readString(file));
     }
+    @Test void detectsExternalEditsWithIdenticalTimestamp(@TempDir Path root) throws Exception {
+        Path file = Files.writeString(root.resolve("file.txt"), "\uFEFFbefore\r\n");
+        javax.swing.SwingUtilities.invokeAndWait(() -> {
+            try {
+                var tab = new DocumentTab(file);
+                assertFalse(tab.externallyModified());
+                var stamp = Files.getLastModifiedTime(file);
+                Files.writeString(file, "\uFEFFchange\r\n");
+                Files.setLastModifiedTime(file, stamp);
+                assertTrue(tab.externallyModified());
+                tab.area.setText("saved\n");
+                tab.save(file);
+                assertFalse(tab.externallyModified());
+                assertEquals("\uFEFFsaved\r\n", Files.readString(file));
+            } catch (java.io.IOException ex) { throw new java.io.UncheckedIOException(ex); }
+        });
+    }
 }

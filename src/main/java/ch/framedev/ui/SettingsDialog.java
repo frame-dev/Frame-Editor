@@ -88,7 +88,9 @@ final class SettingsDialog extends JDialog {
         row("New terminals start in", folder);
         number("Font size", prefs, "terminalFontSize", 8, 72);
 
-        page("Shortcuts", "Select a field and press a shortcut. Backspace clears it.");
+        page("Shortcuts", Platform.LINUX
+                ? "Select a field and press a shortcut. Backspace clears it. Ctrl+Shift+Space is an optional completion fallback if unassigned."
+                : "Select a field and press a shortcut. Backspace clears it.");
         editor.actions.forEach(
                 (id, action) -> row(action.getValue(Action.NAME).toString(), shortcut(id)));
 

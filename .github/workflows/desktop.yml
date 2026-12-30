@@ -8,6 +8,7 @@ on:
         options:
           - release
           - artifact
+          - validate-linux
         default: release
         required: true
 
@@ -56,7 +57,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, macos-latest, windows-latest]
+        os: ${{ fromJSON(inputs.distribution == 'validate-linux' && '["ubuntu-22.04"]' || '["ubuntu-22.04","macos-latest","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     env:
       FRAME_REQUIRE_LSP_TESTS: 'true'
@@ -80,10 +81,12 @@ jobs:
             pyright@1.1.414 typescript@5.9.3 typescript-language-server@6.1.0 \
             vscode-langservers-extracted@4.10.0 intelephense@1.18.5 yaml-language-server@2.0.0
       - if: runner.os == 'Linux'
+        env:
+          FRAME_REQUIRE_NATIVE_KEYS: 'true'
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth zip
-          xvfb-run -a mvn -B -Pdesktop install
+          sudo apt-get install -y xvfb xauth zip openbox
+          xvfb-run -a -s '-screen 0 1440x1000x24' sh -c 'openbox >/tmp/frame-openbox.log 2>&1 & exec mvn -B -Pdesktop install'
       - if: runner.os != 'Linux'
         run: mvn -B -Pdesktop install
       - name: Windows locked-file regression

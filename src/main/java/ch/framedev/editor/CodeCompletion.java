@@ -20,6 +20,12 @@ import javax.swing.text.*;
 public final class CodeCompletion extends AutoCompletion {
     private LanguageServers.Document server;
     private SnippetNavigation snippet;
+    private long requestGeneration;
+    private final java.awt.event.KeyAdapter inputGuard = new java.awt.event.KeyAdapter() {
+        @Override public void keyPressed(java.awt.event.KeyEvent e) {
+            if (e.getKeyCode() == java.awt.event.KeyEvent.VK_ESCAPE) requestGeneration++;
+        }
+    };
     public java.util.function.Consumer<CompletionItem> accepted;
     public java.util.function.Consumer<String> status = ignored -> {};
 
@@ -53,6 +59,12 @@ public final class CodeCompletion extends AutoCompletion {
                 });
     }
 
+    @Override
+    public void install(JTextComponent component) {
+        super.install(component);
+        component.addKeyListener(inputGuard);
+    }
+
     public void configure(
             Vocabulary vocabulary,
             Set<String> keywords,
@@ -60,12 +72,15 @@ public final class CodeCompletion extends AutoCompletion {
             LanguageServers.Document server) {
         if (snippet != null) { snippet.close(); snippet = null; }
         if (this.server != null) this.server.close();
+        requestGeneration++;
         this.server = server;
         Provider provider = (Provider) getCompletionProvider();
         provider.vocabulary = vocabulary;
         provider.keywords = keywords;
+        provider.hasServer = server != null;
         provider.serverItems = List.of();
         setAutoActivationEnabled(automatic);
+        hideChildWindows();
     }
 
     // Only the timer uses this entry point. The explicit command also works in comments and
@@ -83,7 +98,9 @@ public final class CodeCompletion extends AutoCompletion {
                 && (token.isComment()
                         || token.getType() == TokenTypes.LITERAL_STRING_DOUBLE_QUOTE
                         || token.getType() == TokenTypes.LITERAL_CHAR
-                        || token.getType() == TokenTypes.LITERAL_BACKQUOTE)) return;
+                        || token.getType() == TokenTypes.LITERAL_BACKQUOTE
+                        || token.getType() == TokenTypes.MARKUP_TAG_ATTRIBUTE_VALUE
+                        || token.getType() == TokenTypes.MARKUP_CDATA)) return;
         String prefix = getCompletionProvider().getAlreadyEnteredText(area);
         try {
             int start = caret - prefix.length();
@@ -111,15 +128,14 @@ public final class CodeCompletion extends AutoCompletion {
         var position =
                 new Position(
                         area.getCaretLineNumber(), caret - area.getLineStartOffsetOfCurrentLine());
-        boolean visible = isPopupVisible();
+        long ticket = ++requestGeneration;
         status.accept("Language server: requesting suggestions...");
         server.request(
                 snapshot,
                 position,
                 items -> {
-                    if (!area.isFocusOwner()
+                    if (ticket != requestGeneration || !area.isFocusOwner()
                             || caret != area.getCaretPosition()
-                            || (visible && !isPopupVisible())
                             || !snapshot.equals(area.getText())) return;
                     if (items.isEmpty()) { status.accept("Language server: no matching suggestions"); return; }
                     provider.serverItems = items;
@@ -136,7 +152,7 @@ public final class CodeCompletion extends AutoCompletion {
                         setHideOnNoText(true);
                     }
                 }, error -> {
-                    if (area.isFocusOwner() && caret == area.getCaretPosition())
+                    if (ticket == requestGeneration && area.isFocusOwner() && caret == area.getCaretPosition())
                         status.accept("Language server not ready: " + (error.getCause() == null ? error.getMessage() : error.getCause().getMessage()));
                 });
     }
@@ -166,6 +182,8 @@ public final class CodeCompletion extends AutoCompletion {
         if (snippet != null) { snippet.close(); snippet = null; }
         if (server != null) server.close();
         server = null;
+        requestGeneration++;
+        if (getTextComponent() != null) getTextComponent().removeKeyListener(inputGuard);
         super.uninstall();
     }
 
@@ -252,6 +270,7 @@ public final class CodeCompletion extends AutoCompletion {
         private Position serverPosition;
         private Vocabulary vocabulary;
         private Set<String> keywords;
+        private boolean hasServer;
 
         Provider() {
             setAutoActivationRules(true, "._$");
@@ -270,7 +289,8 @@ public final class CodeCompletion extends AutoCompletion {
             Map<String, Completion> results = new LinkedHashMap<>();
             try {
                 String before = area.getText(Math.max(0, start - 128), Math.min(start, 128));
-                if (!serverItems.isEmpty() && !area.getText().equals(snapshot)) serverItems = List.of();
+                if (!serverItems.isEmpty() && (!area.getText().equals(snapshot) || caret != serverCaret))
+                    serverItems = List.of();
                 addServerItems(results, prefix, start, before);
                 var receiver = RECEIVER.matcher(before);
                 if (receiver.find()) {
@@ -287,8 +307,11 @@ public final class CodeCompletion extends AutoCompletion {
                         }
                         return new ArrayList<>(results.values());
                     }
-                    if (prefix.isEmpty()) return new ArrayList<>(results.values());
+                    // Never mix unrelated document words into a language-server member query.
+                    if (hasServer || prefix.isEmpty()) return new ArrayList<>(results.values());
                 } else {
+                    if (hasServer && (before.endsWith(".") || before.endsWith("::")))
+                        return new ArrayList<>(results.values());
                     String indent = before.substring(before.lastIndexOf('\n') + 1);
                     indent = indent.substring(0, indent.length() - indent.stripLeading().length());
                     for (var entry : vocabulary.snippets().entrySet()) {

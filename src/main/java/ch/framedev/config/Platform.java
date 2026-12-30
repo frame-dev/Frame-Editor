@@ -10,6 +10,7 @@ import javax.swing.KeyStroke;
 
 public final class Platform {
     public static final boolean MAC = System.getProperty("os.name", "").startsWith("Mac");
+    public static final boolean LINUX = System.getProperty("os.name", "").startsWith("Linux");
 
     private Platform() {}
 

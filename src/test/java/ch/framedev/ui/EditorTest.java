@@ -1134,4 +1134,91 @@ class EditorTest {
                 java.util.List.of("sh", project.resolve("gradlew").toString(), "test"),
                 ProjectTools.buildCommand(project, true, "test"));
     }
+    @Test
+    void nativeLinuxCompletionAndTyping(@TempDir Path project) throws Exception {
+        Assumptions.assumeTrue(Platform.LINUX && "true".equals(System.getenv("FRAME_REQUIRE_NATIVE_KEYS")));
+        assertFalse(GraphicsEnvironment.isHeadless(), "Linux keyboard test requires Xvfb");
+        Files.writeString(project.resolve("Helper.java"),
+                "class Helper { public String frameUniqueMethod() { return \"ok\"; } }");
+        String source = "class Main { void run() { new Helper().frameUniqueM; } }";
+        Path file = Files.writeString(project.resolve("Main.java"), source);
+        Editor editor = onEdt(() -> {
+            var e = new Editor(new String[0]);
+            e.folder(project);
+            e.config.settings.data().put("autoComplete", false);
+            e.open(file);
+            e.setVisible(true);
+            e.toFront();
+            e.current().area.requestFocusInWindow();
+            return e;
+        });
+        try {
+            var tab = onEdt(editor::current);
+            Robot robot = new Robot();
+            robot.setAutoDelay(35);
+            await(() -> tab.area.isFocusOwner());
+            onEdt(() -> {
+                assertNotNull(tab.server, "Bundled Java language server");
+                tab.area.setCaretPosition(source.indexOf("frameUniqueM") + "frameUniqueM".length());
+                return null;
+            });
+            tap(robot, KeyEvent.VK_E);
+            robot.waitForIdle();
+            assertEquals(source.replace("frameUniqueM", "frameUniqueMe"), onEdt(tab.area::getText));
+            Thread.sleep(400);
+            assertFalse(onEdt(tab.completion::isPopupVisible));
+            chord(robot, false);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(90);
+            while (!onEdt(() -> tab.completion.isPopupVisible() &&
+                    tab.completion.getCompletionProvider().getCompletions(tab.area).stream()
+                            .anyMatch(c -> c.getInputText().contains("frameUniqueMethod")))) {
+                if (System.nanoTime() >= deadline) fail("JDT completion did not appear: " + onEdt(() -> editor.status.getText()));
+                Thread.sleep(500);
+                if (onEdt(() -> editor.status.getText().equals("Language server: no matching suggestions"))) chord(robot, false);
+            }
+            tap(robot, KeyEvent.VK_T);
+            robot.waitForIdle();
+            assertEquals(source.replace("frameUniqueM", "frameUniqueMet"), onEdt(tab.area::getText));
+            tap(robot, KeyEvent.VK_ESCAPE);
+            robot.waitForIdle();
+            assertFalse(onEdt(tab.completion::isPopupVisible));
+            chord(robot, true);
+            await(() -> tab.completion.isPopupVisible() &&
+                    tab.completion.getCompletionProvider().getCompletions(tab.area).stream()
+                            .anyMatch(c -> c.getInputText().contains("frameUniqueMethod")));
+            tap(robot, KeyEvent.VK_ENTER);
+            robot.waitForIdle();
+            String completed = onEdt(tab.area::getText);
+            assertTrue(completed.contains("frameUniqueMethod("), completed);
+            assertTrue(onEdt(tab.area::isFocusOwner));
+            // Automatic popup: character input still belongs to the editor.
+            onEdt(() -> {
+                tab.completion.hideChildWindows();
+                tab.completion.setAutoActivationEnabled(true);
+                tab.area.setText("System.out.print");
+                tab.area.setCaretPosition(tab.area.getDocument().getLength());
+                return null;
+            });
+            tap(robot, KeyEvent.VK_L);
+            await(() -> tab.completion.isPopupVisible());
+            tap(robot, KeyEvent.VK_N);
+            robot.waitForIdle();
+            assertEquals("System.out.println", onEdt(tab.area::getText));
+            System.out.println("NATIVE LINUX KEYS VERIFIED: normal typing, automatic popup, Ctrl+Space, Ctrl+Shift+Space, LSP insertion");
+        } finally { onEdt(() -> { editor.dispose(); return null; }); }
+    }
+
+    private static void tap(Robot robot, int key) {
+        robot.keyPress(key);
+        robot.keyRelease(key);
+    }
+
+    private static void chord(Robot robot, boolean shift) {
+        robot.keyPress(KeyEvent.VK_CONTROL);
+        if (shift) robot.keyPress(KeyEvent.VK_SHIFT);
+        tap(robot, KeyEvent.VK_SPACE);
+        if (shift) robot.keyRelease(KeyEvent.VK_SHIFT);
+        robot.keyRelease(KeyEvent.VK_CONTROL);
+        robot.waitForIdle();
+    }
 }

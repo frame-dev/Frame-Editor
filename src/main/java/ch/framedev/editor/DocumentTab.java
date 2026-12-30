@@ -28,6 +28,27 @@ public class DocumentTab {
     public String override;
     private String newline = "\n";
     private boolean bom;
+    private byte[] savedDigest;
+
+    private static byte[] digest(String text) {
+        try {
+            return java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new AssertionError(impossible);
+        }
+    }
+
+    private static byte[] digest(Path file) throws IOException {
+        try (var in = Files.newInputStream(file)) {
+            var md = java.security.MessageDigest.getInstance("SHA-256");
+            var buffer = new byte[8192];
+            for (int read; (read = in.read(buffer)) != -1; ) md.update(buffer, 0, read);
+            return md.digest();
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new AssertionError(impossible);
+        }
+    }
 
     public DocumentTab(Path file) throws IOException {
         this(file, null);
@@ -48,6 +69,7 @@ public class DocumentTab {
             String text = Files.readString(file);
             if (text.indexOf(0) >= 0) throw new IOException("Binary file cannot be opened as text: " + file);
             stamp = Files.getLastModifiedTime(file).toMillis();
+            savedDigest = digest(text);
             bom = text.startsWith("\uFEFF");
             newline = text.contains("\r\n") ? "\r\n" : text.contains("\r") ? "\r" : "\n";
             area.setText(text.substring(bom ? 1 : 0).replace("\r\n", "\n").replace('\r', '\n'));
@@ -62,12 +84,16 @@ public class DocumentTab {
     }
 
     public boolean externallyModified() throws IOException {
-        return path != null && (!Files.isRegularFile(path) || Files.getLastModifiedTime(path).toMillis() != stamp);
+        return path != null && (!Files.isRegularFile(path)
+                || Files.getLastModifiedTime(path).toMillis() != stamp
+                || savedDigest == null || !Arrays.equals(savedDigest, digest(path)));
     }
 
     public void save(Path target) throws IOException {
-        TextFileIO.write(target, (bom ? "\uFEFF" : "") + area.getText().replace("\n", newline));
-        path = target;
+        String text = (bom ? "\uFEFF" : "") + area.getText().replace("\n", newline);
+        TextFileIO.write(target, text);
+        savedDigest = digest(text);
+        path = target.toRealPath();
         stamp = Files.getLastModifiedTime(target).toMillis();
         dirty = false;
     }

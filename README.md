@@ -152,6 +152,10 @@ XML files (including Maven `pom.xml`, XSD, SVG, FXML and IntelliJ `.iml`) use th
 
 Gradle Groovy (`build.gradle`, `settings.gradle`, or any `*.gradle`) and Gradle Kotlin DSL (`*.gradle.kts`) use their respective language lexers with extra coloring for Gradle blocks (e.g. `plugins`, `dependencies`), properties, repository functions and dependency configurations. Ordinary `.groovy` and `.kts` files keep their normal syntax. `gradle.properties` and wrapper properties use properties-file highlighting. No language server or extension is needed for syntax coloring.
 
+### Linux keyboard shortcuts
+
+Ctrl+Space invokes completion on Linux, macOS and Windows. Some Linux desktop environments and input methods intercept Ctrl+Space globally before an application receives it. Frame also supports **Ctrl+Shift+Space** in the Linux editor when the completion shortcut is assigned and that alternative is not already assigned to another action. Alternatively use Code > Code completion or change the shortcut in Settings > Shortcuts. Frame does not change desktop or input-method settings. To run Linux-only build and GUI validation without uploading release assets, select `validate-linux` in the Desktop packages Action; it uses Xvfb and tests actual keyboard events, including typing with the LSP popup open.
+
 ## Custom syntax
 
 For example, save this as `languages/tasks.yml`.
