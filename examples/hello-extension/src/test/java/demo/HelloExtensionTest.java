@@ -29,6 +29,8 @@ class HelloExtensionTest {
             assertEquals("Hello extension ran.",context.status);
             assertTrue(context.actionPlacements.contains(ExtensionContext.ActionPlacement.TOOLBAR));
             assertTrue(context.actionPlacements.contains(ExtensionContext.ActionPlacement.MENU));
+            assertEquals("Greetings",context.actionGroup);
+            assertEquals(16,context.actionIcon.getIconWidth());assertEquals(16,context.actionIcon.getIconHeight());
         }
     }
 
@@ -65,5 +67,24 @@ class HelloExtensionTest {
             assertTrue(context.console.output.toString().contains("You entered: test"));
         });
         extension.close();assertTrue(context.console.closed);assertNull(context.console.listener);
+    }
+    @Test void typedSettingControlsFileLifecycleOutput()throws Exception{
+        var extension=new HelloExtension();var context=new TestContext();extension.activate(context);
+        assertSame(HelloExtension.LOG_FILE_EVENTS,context.schemas.get("logFileEvents"));
+        assertTrue(context.settingValue(HelloExtension.LOG_FILE_EVENTS));
+        SwingUtilities.invokeAndWait(()->{
+            context.commands.get("console").run();
+            var project=java.nio.file.Path.of("project");var active=project.resolve("active.java");var file=project.resolve("other.java");
+            for(var type:java.util.List.of(ExtensionContext.WorkspaceEventType.FILE_OPENED,ExtensionContext.WorkspaceEventType.FILE_SAVED,ExtensionContext.WorkspaceEventType.FILE_CLOSED)){
+                context.workspaceListener.accept(new ExtensionContext.WorkspaceEvent(type,project,active,file));
+                assertTrue(context.console.output.toString().contains(type+": other.java"));
+            }
+            String before=context.console.output.toString();context.structuredValues.put("logFileEvents","false");
+            context.workspaceListener.accept(new ExtensionContext.WorkspaceEvent(ExtensionContext.WorkspaceEventType.FILE_SAVED,project,active,file));
+            assertEquals(before,context.console.output.toString());
+            // Legacy custom panel settings remain independent of the structured schema.
+            context.settings.put("greeting","legacy setting");assertEquals("legacy setting",context.readSetting("greeting").orElseThrow());
+        });
+        extension.close();
     }
 }

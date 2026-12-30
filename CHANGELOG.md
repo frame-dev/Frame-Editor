@@ -2,6 +2,18 @@
 
 ## Current development build (1.0.3)
 
+### Extension discovery and workbench
+- Add a verified official Extension Browser with searching, compatibility and installation status filters, separate Install / Enable in profile actions, and confirmed uninstall.
+- Let trusted extensions contribute left/right/bottom tool panels and consoles with persisted dock preferences, floating/redocking, extension-local action groups and small themed icons, menu/toolbar/activity/context placements and non-conflicting optional shortcuts.
+- Provide bounded extension-owned text consoles with progress, input, explicit process launch and Stop; release owned resources on disable/profile switching.
+- Expose immutable workspace events including project/active tab changes and specific file open/save/close events, revision-checked document access, and typed string, boolean, integer and choice settings with validated persistent forms.
+
+### Project runners, formatting and samples
+- Extend ProjectRunner with advisory project detection markers, user-selectable configuration templates, managed tool provisioning during launch, bounded lifecycle/output callbacks and source diagnostics. Keep the existing 1.0.2 functional runner contract compatible.
+- Update official language runner descriptors, action contributions and formatter integrations. Preserve XML mixed content and JSON/YAML scalar semantics during formatting.
+- Expand the extension API reference, quick start and recipes; independently version the tested standalone Hello 1.2.0 and Lua Runner 1.1.0 examples against Frame 1.0.3. They demonstrate docked consoles, typed settings, file events, grouped actions, runner templates and diagnostics.
+
+
 ## Frame Editor 1.0.2 (Build 20)
 
 ### Application updates

@@ -34,6 +34,17 @@ final class TestContext implements ExtensionContext {
     @Override public void registerProjectRunner(String language,String title,Set<ProjectRunner.Mode> modes,ProjectRunner runner){
         this.language=language;runnerTitle=title;this.modes=Set.copyOf(modes);this.runner=runner;
     }
+    final Map<String,ch.framedev.extensions.ExtensionSetting<?>> schemas=new LinkedHashMap<>();
+    final Map<String,String> structuredValues=new HashMap<>();
+    @Override public void registerSetting(ch.framedev.extensions.ExtensionSetting<?> schema){schemas.put(schema.id(),schema);}
+    @Override public <T>T settingValue(ch.framedev.extensions.ExtensionSetting<T> schema){
+        if(schemas.get(schema.id())!=schema)throw new IllegalArgumentException("Unregistered schema");
+        var saved=structuredValues.get(schema.id()); return saved==null?schema.defaultValue():schema.parse(saved);
+    }
+    String actionGroup;javax.swing.Icon actionIcon;
+    @Override public void registerWorkbenchAction(String id,String title,Set<ExtensionContext.ActionPlacement> placements,String shortcut,String group,javax.swing.Icon icon,Runnable action){
+        actionGroup=group;actionIcon=icon;registerWorkbenchAction(id,title,placements,shortcut,action);
+    }
     String consoleId;
     final FakeConsole console=new FakeConsole();
     @Override public ch.framedev.extensions.ExtensionConsole openConsole(String id,String title){consoleId=id;return console;}

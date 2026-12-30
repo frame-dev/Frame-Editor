@@ -443,9 +443,9 @@ context, not private editor classes.
 | `openConsole(String id,String title,DockPosition position)` | Open/reveal a managed console with an initial preferred dock. |
 | `hideToolPanel(String id)` | Remove the named panel (and stop an owned console), without touching other tools. |
 | `registerWorkbenchAction(String id,String title,Set<ActionPlacement> placements,String shortcut,Runnable action)` | Register during activation, with MENU, TOOLBAR, ACTIVITY, EDITOR_CONTEXT placements. It also registers the command; optional desktop shortcut must not override an existing binding. |
-| `onWorkspaceEvent(Consumer<WorkspaceEvent> listener)` | Register during activation; PROJECT_CHANGED and ACTIVE_FILE_CHANGED callbacks on the EDT. Listener removed when disabled/profile changes. |
+| `onWorkspaceEvent(Consumer<WorkspaceEvent> listener)` | Register during activation; PROJECT_CHANGED, ACTIVE_FILE_CHANGED, FILE_OPENED, FILE_SAVED and FILE_CLOSED callbacks on the EDT. Listener removed when disabled/profile changes. |
 
-`WorkspaceEvent(type, project, activeFile)` supplies paths; an untitled or absent
+`WorkspaceEvent(type, project, activeFile, file)` supplies paths; an untitled or absent
 active file may be null. Use the document snapshot API when you need a revision,
 text or read-only state. The callbacks execute on the EDT: read the event and
 schedule lengthy work on a worker thread. A panel may be moved, floated,
@@ -473,3 +473,60 @@ console, workspace events and explicit subscription/console cleanup.
 - Stop custom tasks and close process/input registrations in `close()`; the host
   removes its owned contributions and stops its owned consoles. Do not close
   another extension's panels or the user's terminal.
+
+### Structured extension settings (1.0.3)
+
+Register each `ExtensionSetting<T>` once during activation. The Extension Manager
+renders a generated form under **Extension settings** for an enabled extension.
+Changes are validated and written only on **Save**; **Cancel** keeps persisted
+values. The schema ID is extension-local; duplicate IDs or more than 64 fields
+are rejected. Use stable IDs and keep defaults valid when evolving the schema.
+
+| Factory | Result |
+| --- | --- |
+| `ExtensionSetting.string(id,label,defaultValue)` | Single-line text, `ExtensionSetting<String>`. |
+| `ExtensionSetting.bool(id,label,booleanDefault)` | Checkbox, `ExtensionSetting<Boolean>`. |
+| `ExtensionSetting.integer(id,label,defaultValue,min,max)` | Range-validated integer, `ExtensionSetting<Integer>`. |
+| `ExtensionSetting.choice(id,label,defaultValue,List<ExtensionSetting.Choice>)` | Select one of the declared string values; each choice carries a value and display label. |
+
+```java
+private static final ExtensionSetting<Boolean> LOG =
+    ExtensionSetting.bool("logFileEvents", "Log file events", true);
+
+// Within activate(context):
+context.registerSetting(LOG);
+
+// From a later command or workspace event:
+boolean enabled = context.settingValue(LOG);
+```
+
+`registerSetting(ExtensionSetting<?> setting)` must run during activation;
+`<T> T settingValue(ExtensionSetting<T> setting) throws IOException` reads
+the registered schema object (reuse that exact object). An absent or invalid
+old persisted value falls back to its declared default. Read when performing
+the action rather than caching the value across user changes. Structured values
+are stored per extension owner independently from legacy `readSetting` /
+`writeSetting` values and survive deactivate/reactivate/profile switching.
+They are not intended for secrets. The host does not expose a programmatic
+write method for typed settings; the generated settings UI owns user changes.
+
+### Action grouping, icons and file lifecycle events
+
+The additional overload
+`registerWorkbenchAction(id,title,placements,shortcut,group,icon,action)`
+supports an extension-local menu group and optional small Swing `Icon`.
+The group label is limited to 80 characters; null/blank remains ungrouped.
+Icons must be 1–24 pixels in each dimension. Draw using the component's colors
+to respect themes. Group identity is scoped by the extension, so similarly
+named groups from unrelated extensions do not merge. The same registered
+action can still be discovered in the command palette and any enabled placement.
+
+`WorkspaceEvent` now contains `type()`, `project()`, `activeFile()` and
+`file()`. FILE_OPENED, FILE_SAVED and FILE_CLOSED identify the specific
+affected file via `file()`; `activeFile()` is the active tab at dispatch time
+and may differ. Null paths are possible for untitled or missing tabs. The
+three-argument constructor remains available for older code. Existing
+PROJECT_CHANGED and ACTIVE_FILE_CHANGED behavior remains. All listeners run on
+the EDT and are removed by the host when their extension is disabled.
+The Hello sample demonstrates all three lifecycle events, grouped actions,
+a theme-friendly icon and a typed boolean controlling event output.
