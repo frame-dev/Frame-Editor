@@ -217,8 +217,10 @@ On Windows, native packaging runs directly from Java using JDK `jpackage` and ZI
 | Build host | Output under `target/desktop/` | How to launch |
 | --- | --- | --- |
 | Windows | Windows ZIP with `FrameEditor.exe` and bundled Java runtime | Extract the entire ZIP, double-click `FrameEditor.exe` |
-| macOS | ZIP containing `FrameEditor.app` and bundled Java runtime | Extract and open the app |
+| macOS | ZIP containing `Frame Editor.app` and bundled Java runtime | Extract and open the app |
 | Linux | Runnable `.tar.gz` and ZIP with Java runtime | Extract and execute the included launcher |
+
+**macOS signing:** the packager includes notices before the application is signed, checks the complete app signature, then extracts the ZIP and checks its signature and Java runtime again. The private CI build does not use an Apple Developer ID certificate or Apple notarization. A production distribution that opens without Gatekeeper developer warnings requires both. If macOS reports a damaged app, do not disable Gatekeeper; download the corrected package and report the exact warning if it persists.
 
 Each native executable is generated on its own target OS and architecture. The Windows command does not cross-build macOS or Linux executables. An optional `FRAME_PACKAGE_RUNTIME` selects an alternative compatible Windows Java runtime. The bundled Eclipse JDT LS is included and verified; see [third-party notices](THIRD-PARTY-NOTICES.txt).
 

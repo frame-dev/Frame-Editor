@@ -30,6 +30,9 @@ if [[ "$os" == Darwin ]]; then
     done
     iconutil -c icns "$icons" -o "$stage/Frame.icns"
     image="$stage/$name.app"
+    # Include notices before jpackage signs the app. Any later modification
+    # inside the signed bundle invalidates the sealed resources.
+    cp THIRD-PARTY-NOTICES.txt "$stage/input/"
     options=(--icon "$stage/Frame.icns" --mac-package-identifier ch.framedev.editor)
     extra=(--mac-package-identifier ch.framedev.editor)
 else
@@ -46,8 +49,18 @@ jpackage --type app-image --name "$name" --vendor FrameDev --app-version 1.0.0 \
     --jlink-options "--strip-debug --no-man-pages --no-header-files" "${options[@]}"
 if [[ "$os" == Darwin ]]; then
     test -x "$image/Contents/runtime/Contents/Home/bin/java"
-    cp THIRD-PARTY-NOTICES.txt "$image/Contents/Resources/"
-    ditto -c -k --keepParent "$image" "$out/FrameEditor-macOS-$(uname -m).zip"
+    test -f "$image/Contents/app/THIRD-PARTY-NOTICES.txt"
+    codesign --verify --deep --strict --verbose=2 "$image"
+    archive="$out/FrameEditor-macOS-$(uname -m).zip"
+    ditto -c -k --keepParent "$image" "$archive"
+    # Validate the actual distributable, not just the staging app.
+    unpack="$stage/verify-archive"
+    mkdir "$unpack"
+    ditto -x -k "$archive" "$unpack"
+    restored="$unpack/$name.app"
+    test -x "$restored/Contents/MacOS/$name"
+    codesign --verify --deep --strict --verbose=2 "$restored"
+    "$restored/Contents/runtime/Contents/Home/bin/java" -version
 else
     test -x "$image/lib/runtime/bin/java"
     cp THIRD-PARTY-NOTICES.txt "$image/"
