@@ -48,16 +48,16 @@ def verify_archive(path):
     if path.name.startswith("FrameEditor-Windows-"):
         needed = {"FrameEditor/FrameEditor.exe", "FrameEditor/runtime/bin/java.exe",
                   "FrameEditor/runtime/bin/javac.exe", "FrameEditor/app/FrameEditor.jar",
-                  "FrameEditor/THIRD-PARTY-NOTICES.txt"}
+                  "FrameEditor/THIRD-PARTY-NOTICES.txt", "FrameEditor/LICENSE.txt"}
     elif path.name.startswith("FrameEditor-macOS-"):
         base = "Frame Editor.app/Contents/"
         needed = {base + "MacOS/Frame Editor", base + "runtime/Contents/Home/bin/java",
                   base + "runtime/Contents/Home/bin/javac", base + "app/FrameEditor.jar",
-                  base + "app/THIRD-PARTY-NOTICES.txt"}
+                  base + "app/THIRD-PARTY-NOTICES.txt", base + "app/LICENSE.txt"}
     elif path.name.startswith("FrameEditor-Linux-"):
         needed = {"FrameEditor/bin/FrameEditor", "FrameEditor/lib/runtime/bin/java",
                   "FrameEditor/lib/runtime/bin/javac", "FrameEditor/lib/app/FrameEditor.jar",
-                  "FrameEditor/THIRD-PARTY-NOTICES.txt"}
+                  "FrameEditor/THIRD-PARTY-NOTICES.txt", "FrameEditor/LICENSE.txt"}
     else:
         raise ValueError(f"Unexpected archive: {path}")
     if path.suffix == ".zip":
@@ -127,6 +127,11 @@ def notes(assets, version, build, sha, repo, run_url):
         "",
         "## Changes in recent commits",
     ]
+    changelog = ROOT / "CHANGELOG.md"
+    if changelog.is_file():
+        body = changelog.read_text(encoding="utf-8").partition("## Current development build")[2].strip()
+        if body:
+            lines[-1:] = ["## What's new", "", body, "", "## Changes in recent commits"]
     # Commit subjects are data only; use a simple bullet list, not a shell command.
     history = subprocess.run(["git", "log", "-n", "8", "--format=%h %s", sha],
                              cwd=ROOT, check=True, capture_output=True, text=True, encoding="utf-8").stdout

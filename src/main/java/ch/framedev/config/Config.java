@@ -125,6 +125,7 @@ public class Config {
                         "guides",
                         "breadcrumbs",
                         "languageServers",
+                        "autoUpdateLanguageServers",
                         "autoComplete",
                         "zoomWithCtrl",
                         "terminalUseFileDirectory",
@@ -184,6 +185,7 @@ public class Config {
                 projectItems.add("runProject");
             }
             if (!projectItems.contains("stopRun")) projectItems.add("stopRun");
+            if (!projectItems.contains("refreshDependencies")) projectItems.add("refreshDependencies");
             menus.data().put("Project", projectItems);
         }
         if (!keys.data().containsKey("runProject") &&

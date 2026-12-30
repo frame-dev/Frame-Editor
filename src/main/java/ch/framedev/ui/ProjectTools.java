@@ -34,6 +34,7 @@ final class ProjectTools {
         a.register("git", "Git changes…", () -> new Git(e).show());
         a.register("runConfig", "Run configurations…", this::configurations);
         a.register("build", "Maven / Gradle tasks…", this::build);
+        a.register("refreshDependencies", "Refresh Maven / Gradle dependencies", this::refreshDependencies);
         a.register("runProject", "Run Project", this::runProject);
         a.register("servers", "Language server manager…", () -> ServerManager.show(e));
     }
@@ -455,7 +456,34 @@ final class ProjectTools {
         if (chosen != null) launchBuild(root, tool.getSelectedIndex() == 1, chosen.toString());
     }
 
+    static String refreshTask(boolean gradle) {
+        return gradle ? "--refresh-dependencies dependencies" : "-U dependency:resolve";
+    }
+
+    void refreshDependencies() {
+        var current = e.current();
+        var root = buildRoot(e.projectDirectory(), current == null ? null : current.path);
+        boolean maven = Files.isRegularFile(root.resolve("pom.xml"));
+        boolean gradle = JavaProjects.gradle(root);
+        if (!maven && !gradle) {
+            e.status.setText("No Maven or Gradle project found.");
+            return;
+        }
+        if (maven && gradle) {
+            int choice = JOptionPane.showOptionDialog(e, "Which build tool should refresh dependencies?",
+                    "Refresh dependencies", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE,
+                    null, new String[]{"Maven", "Gradle", "Cancel"}, "Maven");
+            if (choice != 0 && choice != 1) return;
+            gradle = choice == 1;
+        }
+        launchBuild(root, gradle, refreshTask(gradle), () -> e.refreshJavaProject(root));
+    }
+
     void launchBuild(Path root, boolean gradle, String task) {
+        launchBuild(root, gradle, task, null);
+    }
+
+    void launchBuild(Path root, boolean gradle, String task, Runnable onSuccess) {
         if (task.isBlank()) return;
         for (var d : e.documents.values())
             if (d.path != null && d.path.startsWith(root) && d.dirty && !e.save(d, false)) return;
@@ -478,6 +506,6 @@ final class ProjectTools {
                 root,
                 (gradle ? "Gradle" : "Maven") + " · " + task,
                 command,
-                env);
+                env, onSuccess);
     }
 }

@@ -194,6 +194,12 @@ final class Workspace {
         var cards = new GridLayout(0, 2, 12, 12);
         var grid = new JPanel(cards);
         grid.setOpaque(false);
+        var scroll = new JScrollPane(grid);
+        scroll.setBorder(BorderFactory.createEmptyBorder());
+        scroll.setOpaque(false);
+        scroll.getViewport().setOpaque(false);
+        scroll.getVerticalScrollBar().setUnitIncrement(28);
+        scroll.getHorizontalScrollBar().setUnitIncrement(28);
         var panel =
                 new JPanel(null) {
                     @Override
@@ -212,6 +218,7 @@ final class Workspace {
                           cards.setColumns(width >= Math.max(456, minimumCardWidth * 2 + 24) ? 2 : 1);
                         cards.setVgap(height < 300 ? 5 : 12);
                         var size = cards.preferredLayoutSize(grid);
+                        var minimum = cards.minimumLayoutSize(grid);
                         int w = Math.min(size.width, Math.max(0, width - 12));
                         int h = Math.min(size.height, Math.max(0, height - 12));
                         var logo = title.getPreferredSize();
@@ -226,7 +233,14 @@ final class Workspace {
                         int y = (height - h - header - footer) / 2;
                         recent.setBounds((width - w) / 2, y + header + h + 12, w, footer);
                         title.setBounds((width - logo.width) / 2, y, logo.width, logo.height);
-                        grid.setBounds((width - w) / 2, y + header, w, h);
+                        // A narrow workbench may not fit all four cards vertically.
+                        // Keep their actual minimum sizes and scroll instead of squeezing them.
+                        int contentWidth = Math.max(minimum.width,
+                                w - (minimum.height > h ? scroll.getVerticalScrollBar().getPreferredSize().width : 0));
+                        int contentHeight = Math.max(minimum.height, h);
+                        Dimension content = new Dimension(contentWidth, contentHeight);
+                        if (!content.equals(grid.getPreferredSize())) grid.setPreferredSize(content);
+                        scroll.setBounds((width - w) / 2, y + header, w, h);
                     }
 
                     @Override
@@ -234,6 +248,7 @@ final class Workspace {
                         var g = (Graphics2D) graphics.create();
                         Color bg = UIManager.getColor("Frame.canvas"), a = Glyph.accent();
                         int w = getWidth(), h = getHeight();
+                        if (w <= 0 || h <= 0) { g.dispose(); return; }
                         g.setColor(bg);
                         g.fillRect(0, 0, w, h);
                         g.setPaint(
@@ -314,7 +329,7 @@ final class Workspace {
             grid.add(button);
         }
         panel.add(title);
-        panel.add(grid);
+        panel.add(scroll);
         panel.add(recent);
         return panel;
     }

@@ -41,6 +41,7 @@ final class SettingsDialog extends JDialog {
         toggle("Code folding", prefs, "folding");
         toggle("Suggest as you type", prefs, "autoComplete");
         toggle("Use local language servers", prefs, "languageServers");
+        toggle("Automatically install and update enabled language servers", prefs, "autoUpdateLanguageServers");
         toggle("Ctrl + wheel zoom", prefs, "zoomWithCtrl");
 
         page("Display", "Choose what appears alongside your code.");

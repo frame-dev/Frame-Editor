@@ -36,13 +36,22 @@ class EditorTest {
         }
     }
 
+    @AfterAll
+    static void awaitServerShutdown() throws Exception {
+        ch.framedev.editor.LanguageServers.awaitShutdowns();
+    }
+
     @BeforeEach
     void resetFixturePreferences() throws Exception {
         // Each test owns its configuration. Never let a shortcut/palette edit leak
         // into the next Editor instance (especially the native keyboard test).
         for (String name : java.util.List.of("settings", "layout", "keybindings")) {
             try (var in = Yaml.openResource(name + ".yml")) {
-                Files.copy(in, Yaml.HOME.resolve(name + ".yml"), StandardCopyOption.REPLACE_EXISTING);
+                Path target = Yaml.HOME.resolve(name + ".yml");
+                Files.copy(in, target, StandardCopyOption.REPLACE_EXISTING);
+                // UI regression fixtures must not initiate downloads in the background.
+                if (name.equals("settings")) Files.writeString(target,
+                        Files.readString(target).replace("autoUpdateLanguageServers: true", "autoUpdateLanguageServers: false"));
             }
         }
     }
@@ -378,8 +387,19 @@ class EditorTest {
         editor.validate();
         checkExplorer(editor);
         var welcome = (JPanel) editor.center.getComponent(0);
-        var grid = (JPanel) welcome.getComponent(1);
-        assertTrue(welcome.getVisibleRect().contains(grid.getBounds()));
+        var scroll = (JScrollPane) welcome.getComponent(1);
+        assertTrue(welcome.getVisibleRect().contains(scroll.getBounds()));
+        scroll.doLayout();
+        var grid = (JPanel) scroll.getViewport().getView();
+        scroll.getViewport().doLayout();
+        grid.doLayout();
+        // Overflow must be reachable by scrolling, never clipped to undersized cards.
+        if (grid.getHeight() > scroll.getViewport().getExtentSize().height) {
+            assertTrue(scroll.getVerticalScrollBar().isVisible());
+            scroll.getVerticalScrollBar().setValue(scroll.getVerticalScrollBar().getMaximum());
+            assertTrue(scroll.getViewport().getViewRect().intersects(grid.getComponent(3).getBounds()));
+            scroll.getVerticalScrollBar().setValue(0);
+        }
         assertEquals(4, grid.getComponentCount());
         for (var card : grid.getComponents()) {
             assertTrue(card.isShowing());
@@ -1203,6 +1223,12 @@ class EditorTest {
                 if (completionStatus.get().equals("Language server: no matching suggestions")
                         || completionStatus.get().startsWith("Language server not ready:")) chord(robot, false);
             }
+            onEdt(() -> {
+                assertTrue(tab.area.isFocusOwner(), "Popup must retain editor focus");
+                assertTrue(editor.getLayeredPane().getComponentsInLayer(JLayeredPane.POPUP_LAYER).length > 0,
+                           "Completion must be an inline overlay");
+                return null;
+            });
             tap(robot, KeyEvent.VK_T);
             robot.waitForIdle();
             assertEquals(source.replace("frameUniqueM", "frameUniqueMet"), onEdt(tab.area::getText));

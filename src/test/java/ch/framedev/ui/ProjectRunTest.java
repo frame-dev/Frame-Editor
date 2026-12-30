@@ -23,6 +23,8 @@ class ProjectRunTest {
         assertTrue(ProjectTools.buildCommand(root, false, "package exec:java").contains(mvn.toString()));
         assertTrue(ProjectTools.buildCommand(root, true, "build run").contains(gradle.toString()));
         assertEquals("run", ProjectTools.buildCommand(root, true, "build run").getLast());
+        assertTrue(ProjectTools.buildCommand(root, false, ProjectTools.refreshTask(false)).contains("dependency:resolve"));
+        assertTrue(ProjectTools.buildCommand(root, true, ProjectTools.refreshTask(true)).contains("--refresh-dependencies"));
     }
 
     @Test void nativePickerResultsAndRunTemplates(@TempDir Path root) {

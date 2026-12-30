@@ -131,12 +131,12 @@ final class TerminalDock extends JTabbedPane {
 
     void execute(
             Path directory, String title, List<String> args, java.util.Map<String, String> env) {
-        start(
-                directory,
-                title,
-                true,
-                () -> Runners.launchCommand(args),
-                env);
+        execute(directory, title, args, env, null);
+    }
+
+    void execute(Path directory, String title, List<String> args, java.util.Map<String, String> env,
+                 Runnable onSuccess) {
+        start(directory, title, true, () -> Runners.launchCommand(args), env, onSuccess);
     }
 
     private interface Command {
@@ -153,6 +153,11 @@ final class TerminalDock extends JTabbedPane {
             boolean run,
             Command command,
             java.util.Map<String, String> environment) {
+        start(path, title, run, command, environment, null);
+    }
+
+    private void start(Path path, String title, boolean run, Command command,
+                       java.util.Map<String, String> environment, Runnable onSuccess) {
         var pending =
                 new JLabel(run ? "Starting program…" : "Starting shell…", SwingConstants.CENTER);
         addTab(title, new Glyph(run ? "run" : "terminal", 16), pending, path.toString());
@@ -187,6 +192,7 @@ final class TerminalDock extends JTabbedPane {
                                         process -> {
                                             int tab = indexOfComponent(session);
                                             if (!stopping.contains(session)) {
+                                                if (tab >= 0 && process.exitValue() == 0 && onSuccess != null) onSuccess.run();
                                                 runs.remove(session);
                                                 updateStop();
                                                 if (tab >= 0)

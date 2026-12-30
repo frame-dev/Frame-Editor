@@ -528,7 +528,10 @@ public class Editor extends JFrame {
         if (d.completion.getTextComponent() == null) d.completion.install(d.area);
         bindShortcuts(d);
         d.syntax(config.languages);
-        d.server = languageExtensionEnabled(d.language) ? servers.connect(d.path, projectDirectory(), d.language, config.servers) : null;
+        var commands = new java.util.HashMap<>(config.servers);
+        String id = LanguagePacks.id(d.language);
+        if (commands.containsKey(id)) commands.put(id, ManagedLanguageServers.command(id, commands.get(id)));
+        d.server = languageExtensionEnabled(d.language) ? servers.connect(d.path, projectDirectory(), d.language, commands) : null;
         d.completion.status = status::setText;
         d.completion.configure(
                 config.completions.get(d.language),
@@ -653,10 +656,34 @@ public class Editor extends JFrame {
             return;
         }
         var cmd=config.servers.getOrDefault(pack.id(),pack.command());
-        String key=pack.id()+cmd;
+        if (config.settings.flag("autoUpdateLanguageServers") && config.servers.containsKey(pack.id())) {
+            var packages = languageServerPackages(pack.id());
+            if (ManagedLanguageServers.due(pack.id(), cmd, packages)) {
+                String id = pack.id();
+                Thread.startVirtualThread(() -> {
+                    try {
+                        if (ManagedLanguageServers.update(id, cmd, packages))
+                            SwingUtilities.invokeLater(() -> {
+                                if (isDisplayable()) {
+                                    detectedLanguages.clear(); checkingLanguages.clear();
+                                    documents.values().stream().filter(doc -> LanguagePacks.id(doc.language).equals(id)).forEach(this::configure);
+                                    status();
+                                    status.setText("Language server ready: " + id);
+                                }
+                            });
+                    } catch (Exception ex) {
+                        SwingUtilities.invokeLater(() -> {
+                            if (isDisplayable()) status.setText("Language server update failed: " + id + " (" + ex.getMessage() + ")");
+                        });
+                    }
+                });
+            }
+        }
+        var resolved = ManagedLanguageServers.command(pack.id(), cmd);
+        String key=pack.id()+resolved;
         Boolean installed=detectedLanguages.get(key);
         if(installed==null){
-            if(checkingLanguages.add(key))ProjectTools.background(this,()->LanguagePacks.installed(cmd),found->{
+            if(checkingLanguages.add(key))ProjectTools.background(this,()->LanguagePacks.installed(resolved),found->{
                 checkingLanguages.remove(key);detectedLanguages.put(key,found);
                 suggestLanguage(current());
             });
@@ -781,6 +808,11 @@ public class Editor extends JFrame {
         }
     }
 
+    void refreshJavaProject(Path root) {
+        servers.refreshProject(root);
+        status.setText("Dependencies resolved. Java workspace reloading...");
+    }
+
     boolean save(DocumentTab d, boolean as) {
         try {
             Path target = d.path;
@@ -806,6 +838,8 @@ public class Editor extends JFrame {
             if (newPath) updateTab(d);
             else views.group(d).setTitleAt(views.group(d).indexOfComponent(d.pane), d.title());
             if (newPath) explorer.refresh(target);
+            if (d.server != null) d.server.saved(d.area.getText());
+            servers.fileSaved(d.path);
             status();
             return true;
         } catch (IOException e) {

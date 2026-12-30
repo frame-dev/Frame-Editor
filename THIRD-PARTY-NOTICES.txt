@@ -1,6 +1,6 @@
 Frame Editor - third-party distribution notices
 
-Frame Editor is a FrameDev project; no separate application license was provided.
+Frame Editor is a FrameDev project; see LICENSE.txt for original Frame Editor materials. Third-party licenses remain unchanged.
 Bundled Eclipse JDT Language Server 1.64.0: Eclipse Public License 2.0.
 Official source: https://github.com/eclipse-jdtls/eclipse.jdt.ls
 Distribution: https://download.eclipse.org/jdtls/milestones/1.64.0/

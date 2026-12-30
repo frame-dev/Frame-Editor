@@ -34,7 +34,7 @@ if [[ "$os" == Darwin ]]; then
     image="$stage/$name.app"
     # Include notices before jpackage signs the app. Any later modification
     # inside the signed bundle invalidates the sealed resources.
-    cp THIRD-PARTY-NOTICES.txt "$stage/input/"
+    cp THIRD-PARTY-NOTICES.txt LICENSE.txt "$stage/input/"
     options=(--icon "$stage/Frame.icns" --mac-package-identifier ch.framedev.editor)
     extra=(--mac-package-identifier ch.framedev.editor)
 else
@@ -66,7 +66,7 @@ if [[ "$os" == Darwin ]]; then
         -jar "$restored/Contents/app/FrameEditor.jar" --self-test
 else
     test -x "$image/lib/runtime/bin/java"
-    cp THIRD-PARTY-NOTICES.txt "$image/"
+    cp THIRD-PARTY-NOTICES.txt LICENSE.txt "$image/"
     "$image/lib/runtime/bin/java" -Djava.awt.headless=true -jar "$image/lib/app/FrameEditor.jar" --self-test
     tar -C "$stage" -czf "$out/FrameEditor-Linux-$(uname -m).tar.gz" "$name"
     (cd "$stage" && zip -qr "$out/FrameEditor-Linux-$(uname -m).zip" "$name")

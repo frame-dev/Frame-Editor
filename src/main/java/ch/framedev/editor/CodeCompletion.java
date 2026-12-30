@@ -20,6 +20,7 @@ import javax.swing.text.*;
 public final class CodeCompletion extends AutoCompletion {
     private LanguageServers.Document server;
     private SnippetNavigation snippet;
+    private InlineCompletionPopup inline;
     private long requestGeneration;
     private final java.awt.event.KeyAdapter inputGuard = new java.awt.event.KeyAdapter() {
         @Override public void keyPressed(java.awt.event.KeyEvent e) {
@@ -63,6 +64,10 @@ public final class CodeCompletion extends AutoCompletion {
     public void install(JTextComponent component) {
         super.install(component);
         component.addKeyListener(inputGuard);
+        if (ch.framedev.config.Platform.LINUX && component instanceof RSyntaxTextArea area) {
+            inline = new InlineCompletionPopup(area, getListCellRenderer(),
+                    () -> getCompletionProvider().getCompletions(area), this::insertCompletion);
+        }
     }
 
     public void configure(
@@ -116,8 +121,7 @@ public final class CodeCompletion extends AutoCompletion {
         var provider = (Provider) getCompletionProvider();
         if (!isPopupVisible()) {
             provider.serverItems = List.of();
-            super.doCompletion();
-            ensurePopupBindings(area);
+            displaySuggestions(area);
         }
         if (server == null || !server.available() || area.getDocument().getLength() > 1_000_000) {
             if (server != null && !server.available()) status.accept("Language server unavailable; see Code > Language server manager");
@@ -146,8 +150,7 @@ public final class CodeCompletion extends AutoCompletion {
                     provider.serverPosition = position;
                     setHideOnNoText(false);
                     try {
-                        super.doCompletion();
-                        ensurePopupBindings(area);
+                        displaySuggestions(area);
                     } finally {
                         setHideOnNoText(true);
                     }
@@ -155,6 +158,26 @@ public final class CodeCompletion extends AutoCompletion {
                     if (ticket == requestGeneration && area.isFocusOwner() && caret == area.getCaretPosition())
                         status.accept("Language server not ready: " + (error.getCause() == null ? error.getMessage() : error.getCause().getMessage()));
                 });
+    }
+
+    private void displaySuggestions(RSyntaxTextArea area) {
+        if (inline != null) {
+            inline.show(getCompletionProvider().getCompletions(area));
+        } else {
+            super.doCompletion();
+            ensurePopupBindings(area);
+        }
+    }
+
+    @Override
+    public boolean isPopupVisible() {
+        return (inline != null && inline.visible()) || super.isPopupVisible();
+    }
+
+    @Override
+    protected boolean hidePopupWindow() {
+        boolean hidden = inline != null && inline.hide();
+        return super.hidePopupWindow() || hidden;
     }
 
     // Some look-and-feel updates discard the popup's dynamic Enter/Tab mapping.
@@ -183,6 +206,7 @@ public final class CodeCompletion extends AutoCompletion {
         if (server != null) server.close();
         server = null;
         requestGeneration++;
+        if (inline != null) { inline.dispose(); inline = null; }
         if (getTextComponent() != null) getTextComponent().removeKeyListener(inputGuard);
         super.uninstall();
     }

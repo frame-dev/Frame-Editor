@@ -8,6 +8,7 @@
     <artifactId>frame-editor</artifactId>
     <name>Frame Editor</name>
     <version>1.0-SNAPSHOT</version>
+    <licenses><license><name>Frame Editor License</name><url>https://github.com/frame-dev/Frame-Editor/blob/main/LICENSE.txt</url><distribution>repo</distribution></license></licenses>
 
     <properties>
         <maven.compiler.release>25</maven.compiler.release>

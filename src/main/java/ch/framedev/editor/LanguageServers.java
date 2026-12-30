@@ -26,6 +26,7 @@ public final class LanguageServers implements AutoCloseable {
     private record Key(Path root, List<String> command) {}
 
     private final Map<Key, Session> sessions = new HashMap<>();
+    private static final Set<CompletableFuture<Void>> SHUTDOWNS = ConcurrentHashMap.newKeySet();
 
     public Document connect(
             Path file, Path root, String language, Map<String, List<String>> commands) {
@@ -75,6 +76,7 @@ public final class LanguageServers implements AutoCloseable {
                 Map.of(
                         "import", Map.of("gradle", Map.of("enabled", true), "maven", Map.of("enabled", true)),
                         "project", project,
+                        "configuration", Map.of("updateBuildConfiguration", "automatic"),
                         "completion", Map.of("maxResults", 150),
                         "autobuild", Map.of("enabled", false));
         return Map.of(
@@ -131,10 +133,32 @@ public final class LanguageServers implements AutoCloseable {
                 "-configuration", cache.resolve("configuration").toString(), "-data", cache.resolve("workspace").toString());
     }
 
+    private static final Set<String> BUILD_FILES = Set.of("pom.xml", "build.gradle", "build.gradle.kts",
+            "settings.gradle", "settings.gradle.kts", "gradle.properties", "libs.versions.toml");
+
+    /** Notify all active language servers of on-disk changes, including dependency manifests. */
+    public void fileSaved(Path file) {
+        if (file == null) return;
+        Path normalized = file.toAbsolutePath().normalize();
+        sessions.values().stream().filter(s -> normalized.startsWith(s.key.root()))
+                .forEach(s -> s.refresh(List.of(normalized)));
+    }
+
+    public void refreshProject(Path root) {
+        Path normalized = root.toAbsolutePath().normalize();
+        sessions.values().stream().filter(s -> normalized.startsWith(s.key.root()) || s.key.root().startsWith(normalized))
+                .forEach(s -> s.refresh(BUILD_FILES.stream().map(normalized::resolve).filter(Files::isRegularFile).toList()));
+    }
+
     @Override
     public void close() {
         sessions.values().forEach(Session::close);
         sessions.clear();
+    }
+
+    /** Await asynchronous server shutdown before deleting workspace files (e.g. test fixtures). */
+    public static void awaitShutdowns() throws Exception {
+        CompletableFuture.allOf(SHUTDOWNS.toArray(CompletableFuture[]::new)).get(20, TimeUnit.SECONDS);
     }
 
     public static final class Document implements AutoCloseable {
@@ -157,6 +181,13 @@ public final class LanguageServers implements AutoCloseable {
         private String snapshot;
         private volatile boolean closed;
         private Consumer<List<Diagnostic>> diagnostics;
+
+        public void saved(String text) {
+            query(text, (service, id) -> {
+                service.didSave(new DidSaveTextDocumentParams(id, text));
+                return CompletableFuture.completedFuture(null);
+            });
+        }
 
         public void listen(Consumer<List<Diagnostic>> listener) {
             diagnostics = listener;
@@ -280,10 +311,55 @@ public final class LanguageServers implements AutoCloseable {
         volatile boolean stopped;
         private volatile Process process;
         private LanguageServer server;
+        private org.eclipse.lsp4j.jsonrpc.Endpoint endpoint;
         private boolean incremental;
+        private volatile WorkspaceWatcher watcher;
+        private final ScheduledExecutorService changes = Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().factory());
+        private final Map<Path, FileChangeType> pendingChanges = new LinkedHashMap<>();
+        private ScheduledFuture<?> flush;
 
         Session(Key key) {
             this.key = key;
+        }
+
+        void refresh(List<Path> buildFiles) {
+            buildFiles.forEach(file -> changed(file, FileChangeType.Changed));
+        }
+
+        private synchronized void changed(Path file, FileChangeType kind) {
+            if (stopped || changes.isShutdown() || WorkspaceWatcher.excluded(file)) return;
+            pendingChanges.merge(file, kind, (old, next) ->
+                    old == FileChangeType.Created && next == FileChangeType.Changed ? old : next);
+            // One bounded batch instead of rescanning on every change. Continuous edits
+            // cannot postpone the batch indefinitely.
+            if (flush == null || flush.isDone())
+                flush = changes.schedule(this::flushChanges, 400, TimeUnit.MILLISECONDS);
+        }
+
+        private void flushChanges() {
+            final Map<Path, FileChangeType> batch;
+            synchronized (this) {
+                batch = Map.copyOf(pendingChanges);
+                pendingChanges.clear();
+                flush = null;
+            }
+            if (batch.isEmpty() || stopped) return;
+            try {
+                queue.execute(() -> {
+                    if (stopped || server == null || endpoint == null) return;
+                    var files = batch.entrySet().stream()
+                            .map(entry -> new FileEvent(entry.getKey().toUri().toString(), entry.getValue())).toList();
+                    server.getWorkspaceService().didChangeWatchedFiles(new DidChangeWatchedFilesParams(files));
+                    boolean jdt = key.command().getFirst().toLowerCase(Locale.ROOT).matches(".*jdtls(\\.(bat|cmd|exe))?");
+                    var descriptors = batch.keySet().stream().filter(p -> BUILD_FILES.contains(p.getFileName().toString())).toList();
+                    if (!jdt || descriptors.isEmpty()) return;
+                    var identifiers = new LinkedHashSet<TextDocumentIdentifier>();
+                    for (Document doc : open.values())
+                        if ("java".equals(doc.language)) identifiers.add(new TextDocumentIdentifier(doc.uri));
+                    for (Path file : descriptors) identifiers.add(new TextDocumentIdentifier(file.toUri().toString()));
+                    if (!identifiers.isEmpty()) endpoint.notify("java/projectConfigurationsUpdate", Map.of("identifiers", List.copyOf(identifiers)));
+                });
+            } catch (RejectedExecutionException ignored) { /* workspace already closed */ }
         }
 
         private boolean ready(String firstFile) {
@@ -328,9 +404,9 @@ public final class LanguageServers implements AutoCloseable {
                     builder.environment().remove("CLIENT_PORT");
                     builder.environment().remove("CLIENT_HOST");
                 }
-                if (executable.getParent().equals(Runners.NODE_BIN)) {
+                if (executable.getParent().equals(Runners.NODE_BIN) || executable.toString().contains("managed-lsp")) {
                     builder.environment()
-                            .put("PATH", Runners.NODE_BIN + File.pathSeparator + Platform.path());
+                            .put("PATH", executable.getParent() + File.pathSeparator + Platform.path());
                 }
                 // Stderr is kept separate from JSON-RPC; bounded tail is available for diagnostics.
                 process = builder.start();
@@ -354,6 +430,7 @@ public final class LanguageServers implements AutoCloseable {
                                 Executors.newVirtualThreadPerTaskExecutor(),
                                 consumer -> consumer);
                 server = launcher.getRemoteProxy();
+                endpoint = launcher.getRemoteEndpoint();
                 launcher.startListening();
                 var params = new InitializeParams();
                 params.setProcessId((int) ProcessHandle.current().pid());
@@ -395,6 +472,7 @@ public final class LanguageServers implements AutoCloseable {
                             (sync.isLeft() ? sync.getLeft() : sync.getRight().getChange())
                                     == TextDocumentSyncKind.Incremental;
                 server.initialized(new InitializedParams());
+                if (!stopped) try { watcher = new WorkspaceWatcher(key.root(), this::changed); if (stopped) watcher.close(); } catch (java.io.IOException ignored) {}
                 return !stopped;
             } catch (Exception e) {
                 fail(e);
@@ -411,10 +489,14 @@ public final class LanguageServers implements AutoCloseable {
 
         void close() {
             stopped = true;
+            changes.shutdownNow();
+            if (watcher != null) watcher.close();
             queue.shutdownNow();
-            Process child = process;
-            if (child == null || !child.isAlive()) return;
             Runnable shutdown = () -> {
+                try { queue.awaitTermination(5, TimeUnit.SECONDS); }
+                catch (InterruptedException ex) { Thread.currentThread().interrupt(); }
+                Process child = process;
+                if (child == null || !child.isAlive()) return;
                 try {
                     if (server != null) {
                         server.shutdown().get(1, TimeUnit.SECONDS);
@@ -432,8 +514,15 @@ public final class LanguageServers implements AutoCloseable {
                     }
                 }
             };
-            if (SwingUtilities.isEventDispatchThread()) Thread.startVirtualThread(shutdown);
-            else shutdown.run();
+            if (SwingUtilities.isEventDispatchThread()) {
+                var finished = new CompletableFuture<Void>();
+                SHUTDOWNS.add(finished);
+                Thread.startVirtualThread(() -> {
+                    try { shutdown.run(); finished.complete(null); }
+                    catch (Throwable ex) { finished.completeExceptionally(ex); }
+                    finally { SHUTDOWNS.remove(finished); }
+                });
+            } else shutdown.run();
         }
 
         @Override

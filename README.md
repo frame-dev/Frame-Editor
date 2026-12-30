@@ -102,6 +102,7 @@ Edit `runners.yml` to set a command per extension, such as `py: [python3, -u]` o
 
 - **Project → Run configurations** stores named commands per project. Put each argument on its own line. Use `{project}` and `{file}` in arguments and enter environment variables as `NAME=value`.
 - **Project → Maven / Gradle tasks** runs goals in the project folder, preferring a local wrapper. Only run builds for trusted projects.
+- **Project → Refresh Maven / Gradle dependencies** resolves dependencies with the project wrapper (Maven -U dependency:resolve or Gradle --refresh-dependencies dependencies) and requests a Java workspace refresh after a successful build. Saving files notifies active language servers, including updated build and package manifests. On Linux the completion overlay stays inside the editor, with keyboard selection and a bottom-right resize grip.
 - **Project → Git changes** shows branch status, staged changes and unstaged diffs using the Git executable. Stage the active file or commit the entire staged index after reviewing it.
 - **Ctrl+F8** toggles a line breakpoint. **Shift+F9** compiles a standalone Java file with debug information in a temporary directory and launches it through JDI. Use **F8** to step over, **F7** to step into, **F9** to resume and **Ctrl+F2** to stop. The debug panel shows program output and local variables. The debugger expects a main class matching the filename and does not resolve Maven or Gradle dependency classpaths.
 
@@ -295,3 +296,11 @@ For the complete public API, theme schema, lifecycle, command examples and LSP c
 - [Ready-to-copy extension recipes](docs/EXTENSION-RECIPES.md)
 - [Complete theme palette and verification guide](docs/THEME-REFERENCE.md)
 - [Language extension developer guide](extensions/README.md)
+
+## Managed language servers
+
+Enabled npm-backed extensions automatically prepare missing servers and check compatible patch updates when their language is opened. New servers are installed with lifecycle scripts disabled into isolated versioned Frame directories; the active version is switched only after package and executable checks pass. Existing external commands are left alone. Disable automatic installation/updates in Settings if desired. JDT LS remains bundled; native/external servers use their own installation mechanisms. An npm installation requires Node.js and npm.
+
+## License
+
+Frame Editor is distributed under the [Frame Editor License](LICENSE.txt). Use and unmodified redistribution are permitted; redistribution of modified versions requires prior written permission from FrameDev. Third-party components retain their own licenses (see [notices](THIRD-PARTY-NOTICES.txt)).

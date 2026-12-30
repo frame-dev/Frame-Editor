@@ -77,6 +77,7 @@ class PackageDesktop {
                     || !Files.isRegularFile(image.resolve("runtime/bin/javac.exe")))
                 throw new IOException("Incomplete native application image: executable, Java or javac missing.");
             Files.copy(root.resolve("THIRD-PARTY-NOTICES.txt"), image.resolve("THIRD-PARTY-NOTICES.txt"));
+            Files.copy(root.resolve("LICENSE.txt"), image.resolve("LICENSE.txt"));
             var bundledJava = image.resolve("runtime/bin/java.exe");
             var packagedJar = image.resolve("app/FrameEditor.jar");
             int smoke = new ProcessBuilder(bundledJava.toString(), "-Djava.awt.headless=true", "-jar",

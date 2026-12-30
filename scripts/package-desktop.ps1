@@ -31,6 +31,7 @@ try{
   $image=Join-Path $stage 'image/FrameEditor'
   if(!(Test-Path -LiteralPath "$image/FrameEditor.exe") -or !(Test-Path -LiteralPath "$image/runtime/bin/java.exe")){throw 'Incomplete portable EXE'}
   Copy-Item -LiteralPath (Join-Path $root 'THIRD-PARTY-NOTICES.txt') -Destination $image
+  Copy-Item -LiteralPath (Join-Path $root 'LICENSE.txt') -Destination $image
   $arch=if($env:PROCESSOR_ARCHITECTURE -eq 'ARM64'){'arm64'}else{'x64'}
   $zip=Join-Path $out "FrameEditor-Windows-$arch.zip"
   $pending="$zip.partial.zip"
