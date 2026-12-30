@@ -446,6 +446,13 @@ public final class CodeCompletion extends AutoCompletion {
             return new ArrayList<>(results.values());
         }
 
+        private static boolean matchesServerPrefix(String candidate,String prefix){
+            if(candidate.regionMatches(true,0,prefix,0,prefix.length()))return true;
+            // JSON (and quoted YAML) servers may include quotes in the item label/filter.
+            int c=!candidate.isEmpty()&&(candidate.charAt(0)=='"'||candidate.charAt(0)=='\'')?1:0;
+            int p=!prefix.isEmpty()&&(prefix.charAt(0)=='"'||prefix.charAt(0)=='\'')?1:0;
+            return (c!=0||p!=0)&&candidate.regionMatches(true,c,prefix,p,prefix.length()-p);
+        }
         private void addServerItems(
                 Map<String, Completion> results, String prefix, int start, String before) {
             sources.clear();
@@ -458,8 +465,20 @@ public final class CodeCompletion extends AutoCompletion {
                 String label = item.getLabel();
                 if (label == null || label.isBlank()) continue;
                 String filter = item.getFilterText() == null ? label : item.getFilterText();
-                if (!prefix.isEmpty() && !filter.regionMatches(true,0,prefix,0,prefix.length())
-                        && !label.regionMatches(true,0,prefix,0,prefix.length())) continue;
+                if (!matchesServerPrefix(filter,prefix) && !matchesServerPrefix(label,prefix)) {
+                    // Structured languages can replace a quoted/hyphenated value spanning
+                    // more than the generic identifier prefix. Honor its explicit LSP edit range.
+                    String replacedPrefix=null;
+                    try {
+                        var edit=item.getTextEdit();
+                        if(edit!=null){
+                            var range=edit.isLeft()?edit.getLeft().getRange():edit.getRight().getInsert();
+                            int from=LspEdits.offset(snapshot,range.getStart()),to=LspEdits.offset(snapshot,range.getEnd());
+                            if(from<=start&&serverCaret<=to&&serverCaret-from<=256)replacedPrefix=snapshot.substring(from,serverCaret);
+                        }
+                    }catch(RuntimeException ignored){}
+                    if(replacedPrefix==null||(!matchesServerPrefix(filter,replacedPrefix)&&!matchesServerPrefix(label,replacedPrefix)))continue;
+                }
                 ordered.add(item);
                 if (ordered.size() >= 1500) break;
             }
