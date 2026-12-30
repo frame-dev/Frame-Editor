@@ -648,6 +648,49 @@ final class ExtensionHost implements AutoCloseable {
         if(!alreadyLoaded&&loaded.containsKey(name)) editor.notifyUser("Extension enabled",name,false);
     }
     void disableExtension(String name) throws IOException { profiles.disable(name); failedHashes.remove(name); activationFailures.remove(name); reconcile(); }
+    List<String> installedByIdentity(String id)throws IOException{
+        try(var files=Files.list(directory)){
+            var result=new ArrayList<String>();
+            for(var path:files.filter(Files::isRegularFile).filter(p->safeName(p.getFileName().toString())).toList()){
+                String name=path.getFileName().toString();
+                if(id.equals(OfficialExtensionUpdates.identity(name))){result.add(name);continue;}
+                try{var metadata=ExtensionMetadata.read(path);if(metadata!=null&&id.equals(metadata.id()))result.add(name);}
+                catch(IOException ignored){}
+            }
+            return List.copyOf(result);
+        }
+    }
+    String installedExtensionVersion(String name){try{var m=ExtensionMetadata.read(directory.resolve(name));return m==null?"legacy API 1":m.version();}catch(IOException error){return "invalid metadata";}}
+    String extensionStatus(String name){return loaded.containsKey(name)?"Enabled":enabled().containsKey(name)?"Needs review":"Disabled";}
+    String installOfficial(OfficialExtensionUpdates.Indexed candidate,Path staged)throws Exception{
+        if(closed)throw new IOException("Extension manager closed");
+        String id=candidate.metadata().id(),name=candidate.asset().name();
+        if(!safeName(name)||!id.equals(OfficialExtensionUpdates.identity(name))||!OfficialExtensionUpdates.newerCompatible(candidate,null,ExtensionMetadata.frameVersion()))throw new IOException("Incompatible official extension");
+        OfficialExtensionUpdates.verify(staged,candidate.asset().hash());
+        if(!candidate.metadata().equals(ExtensionMetadata.read(staged)))throw new IOException("Official index and JAR mismatch");
+        if(!installedByIdentity(id).isEmpty()||Files.exists(directory.resolve(name),LinkOption.NOFOLLOW_LINKS))throw new IOException("An extension with that identity is already installed");
+        // Installation is intentionally separate from enabling trusted JVM code.
+        Path target=directory.resolve(name);Files.move(staged,target);
+        try{profiles.removeEverywhere(name);}catch(IOException error){Files.deleteIfExists(target);throw error;}
+        return name;
+    }
+    void uninstallExtension(String name)throws IOException{
+        if(!safeName(name)||!Files.isRegularFile(directory.resolve(name),LinkOption.NOFOLLOW_LINKS))throw new IOException("Installed extension not found");
+        Path current=directory.resolve(name),backup=Files.createTempFile(directory,".uninstall-",".tmp");
+        boolean replaced=false;
+        try{
+            unload(name);
+            Files.move(current,backup,StandardCopyOption.REPLACE_EXISTING);replaced=true;
+            profiles.removeEverywhere(name);
+        }catch(IOException failure){
+            if(replaced)try{Files.move(backup,current,StandardCopyOption.REPLACE_EXISTING);replaced=false;}catch(IOException rollback){failure.addSuppressed(rollback);throw new IOException("Extension uninstall rollback needs attention: "+backup,failure);}
+            reconcile();throw failure;
+        }finally{if(!replaced)Files.deleteIfExists(backup);}
+        failedHashes.remove(name);activationFailures.remove(name);
+        applyLanguages();editor.refreshLanguageSupport();
+        Files.deleteIfExists(backup);
+    }
+
     @FunctionalInterface
     private interface ProfileChange { void run() throws IOException; }
 
@@ -745,6 +788,7 @@ final class ExtensionHost implements AutoCloseable {
         });
         var buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         buttons.add(ProjectTools.button("Language Extensions", () -> { dialog.dispose(); ServerManager.show(editor); }));
+        controls.add(ProjectTools.button("Browse official extensions", () -> OfficialExtensionBrowser.show(editor,this,directory,refresh)));
         buttons.add(ProjectTools.button("Check updates", () -> checkOfficialUpdates(true)));
         buttons.add(ProjectTools.button("Replace with official release", () -> {
             String name=list.getSelectedValue();if(name!=null)adoptOfficialExtension(name,refresh);
@@ -778,6 +822,9 @@ final class ExtensionHost implements AutoCloseable {
         buttons.add(ProjectTools.button("Disable", () -> {
             String name = list.getSelectedValue();
             if (name != null) change.accept(() -> disableExtension(name));
+        }));
+        buttons.add(ProjectTools.button("Uninstall", () -> {
+            String name=list.getSelectedValue();if(name!=null&&JOptionPane.showConfirmDialog(dialog,"Uninstall "+name+" from all profiles? Extension settings and other extensions will be retained.","Uninstall extension",JOptionPane.YES_NO_OPTION,JOptionPane.WARNING_MESSAGE)==JOptionPane.YES_OPTION)change.accept(()->uninstallExtension(name));
         }));
         buttons.add(ProjectTools.button("Close", dialog::dispose));
         dialog.add(header, BorderLayout.NORTH);

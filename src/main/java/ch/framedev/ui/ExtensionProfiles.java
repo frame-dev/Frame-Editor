@@ -151,6 +151,12 @@ final class ExtensionProfiles {
         return Set.copyOf(changed);
     }
 
+    void removeEverywhere(String jar)throws IOException{
+        var next=copy();boolean changed=false;
+        for(var enabled:next.values())changed|=enabled.remove(jar)!=null;
+        if(changed)commit(active,next);
+    }
+
     private void commit(String newActive, Map<String, Map<String, String>> next) throws IOException {
         var root = new JsonObject();
         root.addProperty("schema", 1);

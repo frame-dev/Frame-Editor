@@ -72,6 +72,39 @@ final class OfficialExtensionUpdates {
         }finally{Files.deleteIfExists(temp);}
     }
 
+    /** Browse signed-by-GitHub-hash stable releases; include an incompatible entry when none fits. */
+    static List<Indexed> catalog(Path directory)throws Exception{
+        Files.createDirectories(directory);
+        var releases=new ArrayList<Release>();
+        for(var item:json(API+"?per_page=100").getAsJsonArray()){
+            var release=parseRelease(item.getAsJsonObject());if(release!=null&&release.assets().containsKey(INDEX))releases.add(release);
+        }
+        releases.sort(Comparator.comparing(Release::published).reversed());
+        var latest=new LinkedHashMap<String,Indexed>();var compatible=new LinkedHashMap<String,Indexed>();
+        for(var release:releases){
+            for(var item:fetchIndex(release,directory).values()){
+                String id=item.metadata().id();
+                latest.putIfAbsent(id,item);
+                if(newerCompatible(item,null,ExtensionMetadata.frameVersion()))compatible.putIfAbsent(id,item);
+            }
+            if(compatible.keySet().containsAll(IDS))break;
+        }
+        latest.putAll(compatible);
+        return latest.values().stream().sorted(Comparator.comparing(item->item.metadata().id())).toList();
+    }
+
+    static Path stageInstall(Path directory,Indexed candidate)throws Exception{
+        if(!newerCompatible(candidate,null,ExtensionMetadata.frameVersion()))throw new IOException("Extension is incompatible");
+        if(!Objects.equals(identity(candidate.asset().name()),candidate.metadata().id()))throw new IOException("Unknown extension asset identity");
+        Path staged=Files.createTempFile(directory,".official-install-",".tmp");
+        try{
+            download(candidate.asset().url(),staged,64L*1024*1024);
+            verify(staged,candidate.asset().hash());
+            if(!candidate.metadata().equals(ExtensionMetadata.read(staged)))throw new IOException("Official index and JAR metadata mismatch");
+            return staged;
+        }catch(Exception error){Files.deleteIfExists(staged);throw error;}
+    }
+
     static List<Update> plan(Map<String,String> installed,Release latest,List<Release> history){
         var result=new ArrayList<Update>();
         installed.forEach((name,hash)->{
