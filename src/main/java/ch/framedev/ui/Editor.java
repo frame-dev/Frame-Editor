@@ -39,6 +39,7 @@ public class Editor extends JFrame {
     private final Set<String> languagePrompts = new HashSet<>();
     private final Set<String> pythonInterpreterWarnings = new HashSet<>();
     final JLabel location = new JLabel();
+    final JButton indentation = new JButton();
     final JPanel center = new JPanel(new BorderLayout());
     final Zoom zoom = new Zoom();
     final TerminalDock terminals;
@@ -97,6 +98,11 @@ public class Editor extends JFrame {
                     }
                 });
         register();
+        indentation.setName("editorIndentation");
+        indentation.getAccessibleContext().setAccessibleName("Editor indentation");
+        indentation.setFocusable(false);
+        indentation.setToolTipText("Change indentation for this language");
+        indentation.addActionListener(event -> indentationMenu());
         servers.listenFailures(f -> notifyUser("Language server: " + f.server(), f.detail() +
                 (f.retrying() ? " – reconnecting automatically" : " – automatic recovery stopped"), !f.retrying()));
         terminals = new TerminalDock(this);
@@ -453,7 +459,7 @@ public class Editor extends JFrame {
             location.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 12));
             status.setFont(location.getFont());
             strip.add(location);
-            var right=Box.createHorizontalBox(); languageSupport.setFocusable(false);right.add(languageSupport);lspStatus.setFont(location.getFont());projectUpdateStatus.setFont(location.getFont());right.add(projectUpdateStatus);toolSetupStatus.setFont(location.getFont());right.add(toolSetupStatus);right.add(lspStatus);right.add(memory);right.add(status);right.add(notifications.button());strip.add(right,BorderLayout.EAST);
+            var right=Box.createHorizontalBox(); languageSupport.setFocusable(false);right.add(languageSupport);lspStatus.setFont(location.getFont());projectUpdateStatus.setFont(location.getFont());right.add(projectUpdateStatus);toolSetupStatus.setFont(location.getFont());right.add(toolSetupStatus);right.add(lspStatus);right.add(memory);right.add(status);right.add(indentation);right.add(notifications.button());strip.add(right,BorderLayout.EAST);
             root.add(strip, BorderLayout.SOUTH);
         }
         refreshToolSetupStatus();
@@ -626,15 +632,78 @@ public class Editor extends JFrame {
         });
         views.style(d);
         d.area.setLineWrap(wrap);
-        boolean javaFile = "text/java".equals(d.area.getSyntaxEditingStyle());
-        d.area.setTabSize(config.settings.number(javaFile ? "javaTabSize" : "tabSize", 1, 16));
-        d.area.setTabsEmulated(config.settings.flag(javaFile ? "javaSpaces" : "spaces"));
+        applyIndentation(d);
         d.area.setCodeFoldingEnabled(config.settings.flag("folding"));
         d.pane.setLineNumbersEnabled(config.settings.flag("lineNumbers"));
         config.theme.paint(d, zoom.size(config.theme.fontSize()));
         debugger.attach(d);
         // Syntax and look-and-feel changes can replace the focused input map.
         bindShortcuts(d);
+    }
+
+    private String indentationWidthKey(DocumentTab d) {
+        return switch(d.language.toUpperCase(Locale.ROOT)) {
+            case "JAVA" -> "javaTabSize";
+            case "YAML" -> "yamlTabSize";
+            case "XML" -> "xmlTabSize";
+            default -> "tabSize";
+        };
+    }
+
+    private String indentationSpacesKey(DocumentTab d) {
+        return switch(indentationWidthKey(d)) {
+            case "javaTabSize" -> "javaSpaces";
+            case "xmlTabSize" -> "xmlSpaces";
+            case "yamlTabSize" -> null;
+            default -> "spaces";
+        };
+    }
+
+    private void applyIndentation(DocumentTab d) {
+        String width = indentationWidthKey(d), spaces = indentationSpacesKey(d);
+        d.area.setTabSize(config.settings.number(width,1,width.equals("yamlTabSize")?9:16));
+        d.area.setTabsEmulated(spaces==null || config.settings.flag(spaces));
+    }
+
+    private void updateIndentationStatus(DocumentTab d) {
+        indentation.setVisible(d != null);
+        if (d!=null) indentation.setText((d.area.getTabsEmulated()?"Spaces: ":"Tabs: ")+d.area.getTabSize());
+    }
+
+    private void indentationMenu() {
+        var d=current(); if(d==null)return;
+        var menu=new JPopupMenu();
+        menu.getAccessibleContext().setAccessibleName("Indentation width");
+        for(int size=1;size<=4;size++) {
+            int width=size;
+            var item=new JMenuItem(size+" "+(size==1?"space":"spaces"));
+            item.addActionListener(event->changeIndentation(d,width,true));
+            menu.add(item);
+        }
+        if (indentationSpacesKey(d)!=null) {
+            menu.addSeparator();
+            var tabsItem=new JMenuItem("Use tabs");
+            tabsItem.addActionListener(event->changeIndentation(d,d.area.getTabSize(),false));menu.add(tabsItem);
+        }
+        var advanced=new JMenuItem("More indentation settings...");
+        advanced.addActionListener(event->actions.get("settings").actionPerformed(event));menu.add(advanced);
+        menu.show(indentation,0,-menu.getPreferredSize().height);
+    }
+
+    private void changeIndentation(DocumentTab d,int width,boolean spaces) {
+        if(d!=current())return;
+        String widthKey=indentationWidthKey(d), spacesKey=indentationSpacesKey(d);
+        try {
+            Path file=Yaml.HOME.resolve("settings.yml");
+            var persisted=Yaml.read(file);
+            persisted.data().put(widthKey,width);
+            if(spacesKey!=null)persisted.data().put(spacesKey,spaces);
+            Sessions.write(file,persisted.dump());
+            config.settings.data().put(widthKey,width);
+            if(spacesKey!=null)config.settings.data().put(spacesKey,spaces);
+            documents.values().stream().filter(tab->indentationWidthKey(tab).equals(widthKey)).forEach(this::applyIndentation);
+            updateIndentationStatus(d);
+        } catch(IOException|RuntimeException ex) {error(ex);}
     }
 
     DocumentTab current() {
@@ -744,6 +813,7 @@ public class Editor extends JFrame {
             if (actions.containsKey(action)) actions.get(action).setEnabled(!d.readOnly());
         suggestLanguage(d);
         showLspStatus(d == null || d.server == null ? "" : d.server.serverName() + ": " + d.server.progress());
+        updateIndentationStatus(d);
         if (d == null) return;
         String name = d.readOnly() ? d.title() : d.path == null ? "Untitled" : d.path.getFileName().toString();
         if (!name.equals(location.getText())) {

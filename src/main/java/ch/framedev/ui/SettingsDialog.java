@@ -51,11 +51,14 @@ final class SettingsDialog extends JDialog {
         }
         var prefs = draft.settings;
 
-        page("Editor", "Editing defaults and keyboard behavior. Java has separate indentation controls; formatters may use their own formatting style.");
+        page("Editor", "Editing defaults and keyboard behavior. Java, XML and YAML have separate indentation controls; YAML always uses spaces.");
         number("Tab size", prefs, "tabSize", 1, 16);
         toggle("Insert spaces instead of tabs", prefs, "spaces");
         number("Java tab size", prefs, "javaTabSize", 1, 16);
         toggle("Java: insert spaces instead of tabs", prefs, "javaSpaces");
+        number("YAML indentation (spaces)", prefs, "yamlTabSize", 1, 9);
+        number("XML tab size", prefs, "xmlTabSize", 1, 16);
+        toggle("XML: insert spaces instead of tabs", prefs, "xmlSpaces");
         toggle("Word wrap", prefs, "wordWrap");
         toggle("Line numbers", prefs, "lineNumbers");
         toggle("Code folding", prefs, "folding");

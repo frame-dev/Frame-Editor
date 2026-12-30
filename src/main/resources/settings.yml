@@ -5,6 +5,9 @@ tabSize: 4
 spaces: false
 javaTabSize: 4
 javaSpaces: true
+yamlTabSize: 2
+xmlTabSize: 2
+xmlSpaces: true
 wordWrap: false
 lineNumbers: true
 folding: true

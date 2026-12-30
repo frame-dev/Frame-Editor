@@ -116,6 +116,8 @@ class SettingsDialogTest {
                     var javaIndent = component(dialog.getContentPane(), JSpinner.class, "Java tab size");
                     genericIndent.setValue(3);
                     javaIndent.setValue(2);
+                    var yamlIndent = component(dialog.getContentPane(), JSpinner.class, "YAML indentation (spaces)");
+                    assertEquals(2,yamlIndent.getValue()); yamlIndent.setValue(3);
                     component(dialog.getContentPane(), JCheckBox.class, "Insert spaces instead of tabs").doClick();
                     component(dialog.getContentPane(), JCheckBox.class, "Java: insert spaces instead of tabs").doClick();
                     String custom = "# custom comments stay intact\ntxt: [echo]\n";
@@ -135,6 +137,8 @@ class SettingsDialogTest {
                     editor.open(javaFile);
                     assertEquals(2, editor.current().area.getTabSize());
                     assertFalse(editor.current().area.getTabsEmulated());
+                    var yamlFile=Files.writeString(project.resolve("sample.yaml"),"root: true");
+                    editor.open(yamlFile); assertEquals(3,editor.current().area.getTabSize()); assertTrue(editor.current().area.getTabsEmulated());
                 } finally { dialog.dispose(); }
                 return null;
             });

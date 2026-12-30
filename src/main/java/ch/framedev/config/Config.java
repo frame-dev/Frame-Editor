@@ -76,6 +76,9 @@ public class Config {
         settings.number("height", 350, 10000);
         settings.number("tabSize", 1, 16);
         settings.number("javaTabSize", 1, 16);
+        settings.number("yamlTabSize", 1, 9);
+        settings.number("xmlTabSize", 1, 16);
+        settings.flag("xmlSpaces");
         settings.flag("spaces");
         settings.flag("javaSpaces");
         for (String k : List.of("wordWrap", "lineNumbers", "folding")) settings.flag(k);
@@ -123,6 +126,9 @@ public class Config {
     private void includeNewEditorActions() throws IOException {
         var migratedSettings = List.of(
                         "javaTabSize",
+                        "yamlTabSize",
+                        "xmlTabSize",
+                        "xmlSpaces",
                         "javaSpaces",
                         "spaces",
                         "restoreSession",

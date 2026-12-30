@@ -191,6 +191,14 @@ public final class SourceFormatter {
             String result = new org.snakeyaml.engine.v2.api.lowlevel.Present(dump).emitToString(events.iterator());
             var after = new ArrayList<org.snakeyaml.engine.v2.nodes.Node>();
             new org.snakeyaml.engine.v2.api.lowlevel.Compose(load).composeAllFromString(result).forEach(after::add);
+            if(width==1){
+                // SnakeYAML accepts 1 but normalizes it to 2 in the emitter. Reindent
+                // its normalized structural lines, retaining block-scalar payload
+                // indentation, and let the same semantic comparison reject any drift.
+                result=oneSpaceYaml(result,after);
+                after.clear();
+                new org.snakeyaml.engine.v2.api.lowlevel.Compose(load).composeAllFromString(result).forEach(after::add);
+            }
             if(nodes.size()!=after.size())throw new IOException("YAML document count would change; original preserved");
             for(int i=0;i<nodes.size();i++)
                 if(!sameYaml(nodes.get(i),after.get(i),new IdentityHashMap<>(),
@@ -201,6 +209,64 @@ public final class SourceFormatter {
             throw new IOException("Invalid or unsupported YAML: "+ex.getMessage(),ex);
         } catch (StackOverflowError deep) {
             throw new IOException("YAML nesting is too deep to format safely",deep);
+        }
+    }
+
+    private static int leadingSpaces(String line) {
+        int count=0; while(count<line.length()&&line.charAt(count)==' ')count++;
+        return count;
+    }
+
+    private static String oneSpaceYaml(String result,List<org.snakeyaml.engine.v2.nodes.Node> nodes) {
+        String[] lines=result.split("\n",-1);
+        int[] remove=new int[lines.length];
+        for(int i=0;i<lines.length;i++)remove[i]=leadingSpaces(lines[i])/2;
+        var seen=Collections.newSetFromMap(new IdentityHashMap<org.snakeyaml.engine.v2.nodes.Node,Boolean>());
+        for(var node:nodes)preserveBlockIndent(node,lines,remove,seen);
+        for(int i=0;i<lines.length;i++)lines[i]=lines[i].substring(Math.min(remove[i],leadingSpaces(lines[i])));
+        return String.join("\n",lines);
+    }
+
+    private static void preserveBlockIndent(org.snakeyaml.engine.v2.nodes.Node node,String[] lines,int[] remove,
+                                             Set<org.snakeyaml.engine.v2.nodes.Node> seen) {
+        if(node instanceof org.snakeyaml.engine.v2.nodes.AnchorNode alias)node=alias.getRealNode();
+        if(!seen.add(node))return;
+        if(node instanceof org.snakeyaml.engine.v2.nodes.MappingNode map){
+            for(var entry:map.getValue()){preserveBlockIndent(entry.getKeyNode(),lines,remove,seen);preserveBlockIndent(entry.getValueNode(),lines,remove,seen);}
+        }else if(node instanceof org.snakeyaml.engine.v2.nodes.SequenceNode list){
+            for(var entry:list.getValue()){
+                // A compact "- key:" item has a two-column indicator. Its
+                // continuation keys must stay aligned, even with a one-space
+                // structural indent. Account for the indicator before recursion.
+                if((entry instanceof org.snakeyaml.engine.v2.nodes.MappingNode
+                        ||entry instanceof org.snakeyaml.engine.v2.nodes.SequenceNode)
+                        && entry.getStartMark().isPresent()&&entry.getEndMark().isPresent()){
+                    var mark=entry.getStartMark().orElseThrow();
+                    int first=mark.getLine(),last=entry.getEndMark().orElseThrow().getLine();
+                    if(first>=0&&first<lines.length&&lines[first].stripLeading().startsWith("- ")
+                            &&mark.getColumn()>=leadingSpaces(lines[first])+2){
+                        int adjustment=(mark.getColumn()-leadingSpaces(lines[first]))/2;
+                        for(int i=first+1;i<Math.min(last,lines.length);i++)
+                            remove[i]=Math.max(0,remove[i]-adjustment);
+                    }
+                }
+                preserveBlockIndent(entry,lines,remove,seen);
+            }
+        }else if(node instanceof org.snakeyaml.engine.v2.nodes.ScalarNode scalar
+                && (scalar.getScalarStyle()==org.snakeyaml.engine.v2.common.ScalarStyle.LITERAL
+                || scalar.getScalarStyle()==org.snakeyaml.engine.v2.common.ScalarStyle.FOLDED)
+                && scalar.getStartMark().isPresent()&&scalar.getEndMark().isPresent()){
+            int start=scalar.getStartMark().orElseThrow().getLine(), end=scalar.getEndMark().orElseThrow().getLine();
+            if(start<0||start>=lines.length)return;
+            int base=Integer.MAX_VALUE;
+            for(int i=start+1;i<Math.min(end,lines.length);i++)if(!lines[i].isBlank())base=Math.min(base,leadingSpaces(lines[i]));
+            if(base==Integer.MAX_VALUE)return;
+            // Explicit block indentation indicators may deliberately retain extra
+            // leading spaces. In that case retain the indicator-relative spacing.
+            String header=lines[start].split("\\s+#",2)[0];
+            boolean explicit=header.matches(".*[|>](?:[+-]?[1-9]|[1-9][+-]?)\\s*$");
+            int shift=explicit?remove[start]:Math.min(base/2,Math.max(0,base-1));
+            for(int i=start+1;i<Math.min(end,lines.length);i++)remove[i]=shift;
         }
     }
 

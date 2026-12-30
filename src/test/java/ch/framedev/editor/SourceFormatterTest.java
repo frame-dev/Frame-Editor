@@ -65,4 +65,16 @@ class SourceFormatterTest {
    assertThrows(Exception.class,()->SourceFormatter.format("XML","<a><b></a>",2));
  }
 
-}
+    @org.junit.jupiter.api.Test void oneSpaceYamlKeepsBlockScalarPayloadAndAnchors() throws Exception {
+        String source="root:\n    common: &name\n        script: |-\n            first\n              indented\n        count: 2\n    alias: *name\n";
+        String formatted=SourceFormatter.yamlFormat(source,1);
+        assertTrue(formatted.contains("\n common: &name"),formatted);
+        assertTrue(formatted.contains("\n  script: |-"),formatted);
+        assertTrue(formatted.contains("\n   first\n     indented"),formatted);
+        assertTrue(formatted.contains("*name"),formatted);
+    }    @org.junit.jupiter.api.Test void oneSpaceYamlKeepsCompactSequenceMappingAlignment() throws Exception {
+        String source="root:\n    items:\n        - name: alpha\n          enabled: true\n          details:\n              count: 2\n        - name: beta\n          enabled: false\n";
+        String formatted=SourceFormatter.yamlFormat(source,1);
+        assertTrue(formatted.contains("\n items:"),formatted);
+        assertTrue(formatted.contains("- name: alpha\n   enabled: true\n   details:\n    count: 2"),formatted);
+    }}
