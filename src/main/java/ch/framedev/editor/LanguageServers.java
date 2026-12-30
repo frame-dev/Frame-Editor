@@ -72,9 +72,12 @@ public final class LanguageServers implements AutoCloseable {
     static Map<String, Object> javaOptions(String root, String firstFile) {
         // JDT LS uses the first file's package declaration to infer unmanaged source roots.
         var project = Map.of("referencedLibraries", List.of("libs/**/*.jar", "libs/*.jar"));
+        var gradle = new LinkedHashMap<String,Object>(); gradle.put("enabled",true);
+        String gradleHome = Platform.environment("GRADLE_HOME");
+        if (gradleHome != null && !gradleHome.isBlank() && Files.isDirectory(Path.of(gradleHome))) gradle.put("home",gradleHome);
         var java =
                 Map.of(
-                        "import", Map.of("gradle", Map.of("enabled", true), "maven", Map.of("enabled", true)),
+                        "import", Map.of("gradle", gradle, "maven", Map.of("enabled", true)),
                         "project", project,
                         "configuration", Map.of("updateBuildConfiguration", "automatic"),
                         "completion", Map.of("maxResults", 150),

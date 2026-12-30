@@ -58,3 +58,6 @@ build/
 .vscode/*
 !.vscode/launch.json
 !.vscode/tasks.json
+
+# Private local workflow notes
+/AGENTS.md

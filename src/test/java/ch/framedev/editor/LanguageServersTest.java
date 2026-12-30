@@ -85,18 +85,23 @@ class LanguageServersTest {
         try (var servers = new LanguageServers();
                 var doc = servers.connect(source, root, "java", Map.of("java", List.of("jdtls")))) {
             assertNotNull(doc);
-            for (int i = 0; i < 8; i++) {
-                assertFalse(refreshedMethod(doc, text), "Unexpected dependency before refresh");
-                Thread.sleep(200);
+            long beforeDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(120);
+            Boolean before = null;
+            while (before == null && System.nanoTime() < beforeDeadline) {
+                before = refreshedMethod(doc,text);
+                if (before == null) Thread.sleep(500);
             }
+            assertNotNull(before, "JDT did not finish initial Gradle/Maven workspace import");
+            assertFalse(before, "Unexpected dependency before refresh");
             String path = jar.toString().replace(java.io.File.separatorChar, '/').replace("&", "&amp;").replace("<", "&lt;");
             String dep = "<dependencies><dependency><groupId>demo</groupId><artifactId>test-dependency</artifactId>"
                     + "<version>1.0</version><scope>system</scope><systemPath>" + path + "</systemPath></dependency></dependencies>";
             Files.writeString(config, gradle ? "plugins { id 'java' }\ndependencies { implementation files('test-dependency.jar') }\n" : pom.formatted(dep));
             servers.fileSaved(config);
             boolean found = false;
-            for (int i = 0; i < 35 && !found; i++) {
-                found = refreshedMethod(doc, text);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(180);
+            while (!found && System.nanoTime() < deadline) {
+                found = Boolean.TRUE.equals(refreshedMethod(doc,text));
                 if (!found) Thread.sleep(1000);
             }
             assertTrue(found, "JDT must discover the dependency without restarting the workspace");
@@ -104,10 +109,16 @@ class LanguageServersTest {
         }
     }
 
-    private static boolean refreshedMethod(LanguageServers.Document doc, String text) throws Exception {
+    private static Boolean refreshedMethod(LanguageServers.Document doc, String text) throws Exception {
         int caret = text.indexOf("refreshedM") + "refreshedM".length();
-        var reply = doc.query(text, (svc, id) -> svc.completion(
-                new org.eclipse.lsp4j.CompletionParams(id, new Position(0, caret)))).get(48, TimeUnit.SECONDS);
+        org.eclipse.lsp4j.jsonrpc.messages.Either<List<org.eclipse.lsp4j.CompletionItem>, org.eclipse.lsp4j.CompletionList> reply;
+        try {
+            reply = doc.query(text, (svc,id)->svc.completion(
+                    new org.eclipse.lsp4j.CompletionParams(id,new Position(0,caret)))).get(48,TimeUnit.SECONDS);
+        } catch (ExecutionException ex) {
+            if (ex.getCause() instanceof TimeoutException) return null; // Buildship may still be importing.
+            throw ex;
+        } catch (TimeoutException ex) { return null; }
         if (reply == null) return false;
         var choices = reply.isLeft() ? reply.getLeft() : reply.getRight().getItems();
         return choices != null && choices.stream().anyMatch(item -> item.getLabel().contains("refreshedMethod"));

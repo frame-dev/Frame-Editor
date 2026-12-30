@@ -33,7 +33,7 @@ mvn install
 mvn -f extensions/pom.xml package
 ```
 
-Every module creates a separate `target/frame-<name>-lsp-1.0-SNAPSHOT.jar`. For example, Python is `extensions/python/target/frame-python-lsp-1.0-SNAPSHOT.jar`.
+Each module creates a separate JAR, for example a language-server adapter or a formatting extension such as `frame-python-formatting-1.0-SNAPSHOT.jar`. For example, Python is `extensions/python/target/frame-python-lsp-1.0-SNAPSHOT.jar`.
 
 In Frame, choose **View > Extensions > Install JAR**, select the JAR, and click **Enable** after reviewing trust. Next choose **Language Extensions**, select the language and click **Install** if its executable is missing. Confirm the runtime installation and click **Save**. Open a source file and press Ctrl+Space at a relevant expression.
 
@@ -161,3 +161,5 @@ mvn -f extensions/pom.xml package
 Windows ZIP includes an EXE and Java runtime; macOS ZIP includes an app bundle; Linux creates a runnable tar.gz and ZIP. The resulting packages are placed in `target/desktop`. Independently publish the individual JARs or ZIP containing them; the provided CI workflow builds artifacts for download on its native runner, not automatic public releases. The project ships third-party notices; consult the upstream licenses before redistributing runtimes.
 
 
+
+For custom formatters and examples for Rustfmt, StyLua and Ruff, see [Formatter contributions](../docs/EXTENSION-API.md#7-formatter-contributions).

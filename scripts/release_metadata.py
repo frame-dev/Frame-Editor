@@ -143,7 +143,7 @@ def notes(assets, version, build, sha, repo, run_url):
         "",
         "## Validation",
         "- All native Maven test/build jobs passed; packaged-runtime checks passed on the native runners.",
-        "- macOS app signature checked after ZIP extraction; the private build is not Apple-notarized.",
+        "- macOS app signature checked after ZIP extraction; the build is not Apple-notarized.",
         "- Native archive contents and ZIP integrity verified; all release files uploaded.",
         f"- Source commit: [{sha[:12]}](https://github.com/{repo}/commit/{sha}) · [Build logs]({run_url})",
         f"- [Extension API documentation](https://github.com/{repo}/blob/{sha}/docs/EXTENSION-API.md)",

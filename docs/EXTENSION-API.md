@@ -42,6 +42,7 @@ All extension commands and UI activation run on the Swing event dispatch thread.
 | `void registerTheme(String yaml) throws IOException` | Validates a complete theme YAML payload and imports it into the user's Frame themes folder. An identical existing theme is accepted; a conflicting same-name theme is rejected. |
 | `void registerLanguageServer(String language, List<String> command)` | Registers a stdio LSP command for one lowercase ID matching `[a-z][a-z0-9-]*`. The command is an executable and individual nonblank arguments, never an arbitrary shell string. The server must already be installed or separately configured. |
 | `void registerNpmLanguageServer(String language, List<String> command, List<String> packages)` | Registers a language server plus npm package installation metadata. Package names may be scoped, and may include a pinned version; shell flags, URLs and arbitrary scripts are rejected. Frame installs packages locally after explicit user confirmation. |
+| `void registerFormatter(String language, String title, ExtensionContext.Formatter formatter)` | Adds a background source formatter for a language. See section 7. |
 | `void openLanguageExtensions(String language)` | Opens Frame's language-extension manager with the requested language selected. It does not install software without confirmation. |
 
 Registered command IDs are scoped by plugin ID. A registered server becomes usable only while its optional extension is enabled and language servers are enabled in settings. Explicit user-configured server commands take priority over contributed defaults. Avoid shipping multiple extensions that compete for the same language ID; Frame's current map-based registry is not a prioritised multi-server system.
@@ -180,12 +181,120 @@ After enabling, choose it under **View > Themes**. The theme is imported into Fr
 **Security:** never include private keys or personal tokens in a JAR or run profile. Do not run commands as administrator. User approval is required for optional server installation. Plugin code has full user-level Java permissions; review any downloaded custom extensions before enabling them.
 
 
-## Formatter contributions
+## 7. Formatter contributions
 
-Register a trusted formatter by language ID and display name. The callback receives the current text and tab width on a background thread, returns formatted text, and must not manipulate Swing or edit project files itself. Frame applies the result only if the document revision still matches. It removes contributions when the extension is disabled.
+### What a formatter extension can do
 
-`java
+An enabled extension may register one or more formatting engines for any language ID. Frame passes the current unsaved source buffer and the user's tab width to the formatter, then applies the returned text as an undoable edit if the buffer has not changed meanwhile. A formatter does not need a language server, and a server is not automatically a formatter. This lets an extension provide Rust, Lua, Python, or a custom language's formatting without modifying Frame core.
+
+| API member | Contract |
+| --- | --- |
+| `void registerFormatter(String language, String title, ExtensionContext.Formatter formatter)` | Register during `activate`. Language IDs such as `rust`, `lua`, `python` are case-insensitive when selected. Use a human-readable, distinct title. |
+| `String format(String source, int tabWidth) throws Exception` | Return the complete formatted document. Throw an actionable exception if the input is invalid, a tool is missing, or formatting fails. Do not write the source file. |
+| `Code > Format document` | Uses the only registered formatter for the active language; if multiple are registered, offers a choice. |
+| `Code > Format document with...` | Lets the user choose between installed formatter extensions and built-in/LSP formatting. |
+
+The callback runs on a background thread, not the Swing EDT. Do not touch Swing components or modify the user's buffer from inside it. Frame rejects stale results when the user edits while formatting runs. Disabling the extension removes the formatter from the available options. A JAR that uses this method requires a Frame build containing the formatter API.
+
+### Recipe A: a minimal custom formatter (no external program)
+
+```java
+package example.formatting;
+import ch.framedev.extensions.*;
+
+public final class TrimFormatter implements FrameExtension {
+    public String id() { return "example.trim-formatter"; }
+    public String name() { return "Example Formatter"; }
+
+    @Override
+    public void activate(ExtensionContext context) {
+        context.registerFormatter("text", "Trim lines", (source, width) ->
+            source.lines().map(String::stripTrailing)
+                .collect(java.util.stream.Collectors.joining("\n", "", "\n")));
+    }
+}
+```
+
+This example is for plain text only. Never blindly trim or rewrite whitespace in indentation-sensitive languages, strings, XML mixed content, or YAML block scalars. A real language formatter should understand the grammar.
+
+### Recipe B: run a language-specific formatter on stdin
+
+For Rust, use rustfmt; for Lua, use StyLua. The following helper passes individual arguments (not a shell string), sends the unsaved source to stdin, reads stdout/stderr separately, and applies a timeout. Install and verify the appropriate formatter from its official distribution before using it.
+
+```java
+package example.formatting;
+import ch.framedev.extensions.*;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.concurrent.*;
+
+public final class NativeFormatters implements FrameExtension {
+    public String id() { return "example.native-formatters"; }
+    public String name() { return "Rust and Lua Formatting"; }
+
+    @Override
+    public void activate(ExtensionContext context) {
+        context.registerFormatter("rust", "Rustfmt",
+                (source, width) -> run(List.of("rustfmt", "--emit", "stdout", "--edition", "2021"), source));
+        context.registerFormatter("lua", "StyLua",
+                (source, width) -> run(List.of("stylua", "-"), source));
+    }
+
+    static String run(List<String> command, String source) throws Exception {
+        Process p = new ProcessBuilder(command).start();
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var output = pool.submit(() -> p.getInputStream().readAllBytes());
+            var errors = pool.submit(() -> p.getErrorStream().readAllBytes());
+            var input = pool.submit(() -> {
+                try (var stdin = p.getOutputStream()) {
+                    stdin.write(source.getBytes(StandardCharsets.UTF_8));
+                }
+                return null;
+            });
+            if (!p.waitFor(30, TimeUnit.SECONDS)) {
+                p.destroyForcibly();
+                throw new IOException("Formatter timed out");
+            }
+            if (p.exitValue() != 0) {
+                throw new IOException(new String(errors.get(), StandardCharsets.UTF_8));
+            }
+            input.get();
+            String formatted = new String(output.get(), StandardCharsets.UTF_8);
+            if (formatted.isBlank() && !source.isBlank())
+                throw new IOException("Formatter returned empty source");
+            return formatted;
+        } finally {
+            if (p.isAlive()) p.destroyForcibly();
+        }
+    }
+}
+```
+
+For real projects with unusual edition/settings, expose a configuration option in your extension or configure the formatter explicitly. Use a full executable path for custom installations; executable lookup depends on the OS and its PATH. This recipe deliberately does not install tools globally and does not concatenate user-controlled text into shell commands.
+
+### Recipe C: Python Formatting in Frame's own extensions
+
+```java
 context.registerFormatter("python", "Python Formatting (Ruff)",
     (source, width) -> ch.framedev.editor.SourceFormatter.pythonFormat(source, true));
-``n
-Use **Code → Format document with...** to select an installed formatter. The separate Python Formatting JAR installs a pinned Ruff wheel into Frame's local tool directory if necessary. Python and pip are required. No global Python environment is modified.
+```
+
+The official Frame example is in [extensions/python-formatting](../extensions/python-formatting/). It uses an installed Ruff binary or installs the pinned Ruff wheel into Frame's local tool directory if missing. Python and pip must be installed. The formatting JAR is separate from the Python Language Support JAR: the former supplies formatting, the latter supplies Pyright completion/indexing.
+
+### Build and try your own formatter
+
+1. Create a Maven Java 25 project with `ch.framedev:frame-editor:1.0-SNAPSHOT` as a **provided** dependency. Build Frame first with `mvn install`.
+2. Put the provider class in `src/main/java/example/formatting/`.
+3. Put its fully-qualified name, e.g. `example.formatting.NativeFormatters`, in `src/main/resources/META-INF/services/ch.framedev.extensions.FrameExtension`.
+4. Run `mvn package` and install the JAR via View > Extensions > Install JAR. Review and enable it.
+5. Open a source file and choose Code > Format document with...; select Rustfmt or StyLua.
+6. Test empty files, invalid syntax, long input, Unicode, comments, missing executables, timeout, undo, concurrent editing, disabling and re-enabling the JAR.
+
+### Formatting rules and extension limitations
+
+- A formatter receives an in-memory snapshot, not an on-disk filename. Avoid directly changing project files or unrelated configurations.
+- Return the entire formatted buffer. Throw exceptions, rather than returning an error message as if it were code.
+- Frame core provides Java, XML, YAML and JSON formatting. XML formatting uses secure parsing and leaves mixed-content documents unchanged to avoid changing their semantics. YAML formatting retains parsed comments.
+- The extension's JAR may contain your own Java formatter, delegate to a trusted native executable, or use another library permitted by its license. A formatter extension is not limited to npm or Python.
+- Do not claim compatibility with the VS Code extension API. The public Frame extension context is the supported API. Review third-party JARs before enabling them; they run with normal user permissions.
