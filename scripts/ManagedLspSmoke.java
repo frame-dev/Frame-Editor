@@ -11,6 +11,9 @@ public class ManagedLspSmoke {
         Path home = Files.createTempDirectory("frame-managed-lsp-ci-");
         System.setProperty("user.home", home.toString());
         Yaml.install();
+        verifyStructured(home,"json","vscode-json-language-server","vscode-langservers-extracted@4.10.0");
+        verifyStructured(home,"yaml","yaml-language-server","yaml-language-server@2.0.0");
+        if (args.length > 0 && args[0].equals("structured-only")) return;
         String[][] cases = {
             {"python", "pyright-langserver", "pyright@1.1.414", "main.py",
                 "from helper import Helper\nHelper().managed_smoke_m", "managed_smoke_method"},
@@ -49,6 +52,38 @@ public class ManagedLspSmoke {
         System.out.println("PYTHON FORMATTING VERIFIED");
     }
 
+    /** A schema-only property/enum proves these are independent, real LSPs rather than syntax markers. */
+    private static void verifyStructured(Path home,String id,String program,String pkg)throws Exception {
+        var declared=List.of(program,"--stdio");
+        ManagedLanguageServers.update(id,declared,List.of(pkg));
+        var command=ManagedLanguageServers.command(id,declared);
+        if(command.equals(declared)||!Path.of(command.getFirst()).startsWith(home))throw new IllegalStateException("No isolated "+id+" install");
+        Path project=Files.createTempDirectory(home,id+"-schema-");
+        Path schema=Files.writeString(project.resolve("schema.json"),"""
+                {"$schema":"http://json-schema.org/draft-07/schema#","type":"object",
+                 "properties":{"mode":{"type":"string","enum":["frameManagedSchemaValue"]},"count":{"type":"integer"}},
+                 "required":["count","mode"]}
+                """);
+        String text=id.equals("json")?"{\"$schema\":\""+schema.toUri()+"\",\"count\":\"bad\",\"mode\":\"frame\"}":"# yaml-language-server: $schema="+schema.toUri()+"\ncount: bad\nmode: frame\n";
+        Path file=Files.writeString(project.resolve(id.equals("json")?"sample.json":"sample.yaml"),text);
+        Position cursor=id.equals("json")?new Position(0,text.lastIndexOf("frame")+5):new Position(2,"mode: frame".length());
+        var diagnostics=new java.util.concurrent.atomic.AtomicReference<List<Diagnostic>>(List.of());
+        try(var servers=new LanguageServers();var doc=servers.connect(file,project,id,Map.of(id,command))){
+            doc.listen(diagnostics::set);
+            boolean completed=false;
+            for(int attempt=0;attempt<10&&!completed;attempt++){
+                var reply=doc.query(text,(svc,identifier)->svc.completion(new CompletionParams(identifier,cursor))).get(35,TimeUnit.SECONDS);
+                if(reply!=null){var choices=reply.isLeft()?reply.getLeft():reply.getRight().getItems();completed=choices!=null&&choices.stream().anyMatch(item->item.getLabel().contains("frameManagedSchemaValue"));}
+                if(!completed)Thread.sleep(500);
+            }
+            if(!completed||!doc.serverName().contains(program))throw new IllegalStateException(id+" schema completion missing");
+            long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
+            boolean validated=false;
+            do{validated=diagnostics.get().stream().anyMatch(d->d.getMessage().toLowerCase(Locale.ROOT).contains("integer")||d.getMessage().toLowerCase(Locale.ROOT).contains("type"));if(!validated)Thread.sleep(100);}while(!validated&&System.nanoTime()<deadline);
+            if(!validated)throw new IllegalStateException(id+" schema diagnostic missing: "+diagnostics.get());
+            System.out.println("MANAGED "+id+" SCHEMA COMPLETION AND DIAGNOSTICS VERIFIED ("+doc.serverName()+")");
+        }
+    }
     private static void verifyCase(Path home, String[] c) throws Exception {
         var declared = List.of(c[1], "--stdio");
         ManagedLanguageServers.update(c[0], declared, List.of(c[2]));
