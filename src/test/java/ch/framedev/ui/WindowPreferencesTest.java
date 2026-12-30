@@ -144,6 +144,21 @@ class WindowPreferencesTest {
                     editor.setBounds(wanted);
                     editor.open(null);
                     editor.setVisible(true);
+                } catch (Exception ex) { throw new AssertionError(ex); }
+            });
+            // Native mapping can report transient client dimensions before the
+            // compositor honors setBounds. Wait for the requested size; native initial placement may cascade.
+            long mappedDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            var mapped = new AtomicReference<Rectangle>();
+            do {
+                SwingUtilities.invokeAndWait(() -> mapped.set(first.get().getBounds()));
+                if (wanted.getSize().equals(mapped.get().getSize())) break;
+                Thread.sleep(40);
+            } while (System.nanoTime() < mappedDeadline);
+            assertEquals(wanted.getSize(), mapped.get().getSize(), "native window did not reach requested size");
+            SwingUtilities.invokeAndWait(() -> {
+                try {
+                    Editor editor = first.get();
                     editor.validate();
                     var tree = (JTree) editor.explorer.getViewport().getView();
                     var area = editor.current().area;

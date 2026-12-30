@@ -574,52 +574,59 @@ class EditorTest {
     void suggestions(@TempDir Path project) throws Exception {
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
         var file = Files.createFile(project.resolve("Main.java"));
-        onEdt(
-                () -> {
-                    Editor editor = new Editor(new String[0]);
-                    try {
-                        editor.config.servers.clear();
-                        editor.open(file);
-                        editor.setVisible(true);
-                        var d = editor.current();
-                        d.area.replaceSelection("    sout");
-                        press(d, "ctrl SPACE");
-                        assertTrue(d.completion.isPopupVisible());
-                        press(d, "ENTER");
-                        assertEquals("    System.out.println();", d.area.getText());
-                        assertEquals(d.area.getText().indexOf(')'), d.area.getCaretPosition());
-                        d.area.undoLastAction();
-                        assertEquals("    sout", d.area.getText());
-                        d.area.setText("");
-                        d.area.replaceSelection("System.out.printl");
-                        press(d, "ctrl SPACE");
-                        press(d, "TAB");
-                        assertEquals("System.out.println()", d.area.getText());
-                        for (String[] test :
-                                new String[][] {
-                                    {"py", "pri", "print"},
-                                    {"js", "console.lo", "console.log()"},
-                                    {"exm", "def", "define"},
-                                    {
-                                        "txt",
-                                        "myLocalName = 0\nmyLoc",
-                                        "myLocalName = 0\nmyLocalName"
-                                    }
-                                }) {
-                            d.override = test[0];
-                            editor.configure(d);
-                            d.area.setText("");
-                            d.area.replaceSelection(test[1]);
-                            press(d, "ctrl SPACE");
-                            assertTrue(d.completion.isPopupVisible(), test[0]);
-                            press(d, "ENTER");
-                            assertEquals(test[2], d.area.getText());
+        Editor editor = onEdt(() -> {
+            Editor e = new Editor(new String[0]);
+            e.config.servers.clear();
+            e.open(file);
+            e.setVisible(true);
+            e.toFront();
+            e.current().area.requestFocusInWindow();
+            return e;
+        });
+        try {
+            // Window activation is asynchronous on WSLg and other compositors.
+            // Exercise the real focused editor; never show a popup on an inactive window.
+            await(() -> editor.current().area.isFocusOwner(), 20, "Completion editor did not gain keyboard focus");
+            onEdt(() -> {
+            var d = editor.current();
+            d.area.replaceSelection("    sout");
+            press(d, "ctrl SPACE");
+            assertTrue(d.completion.isPopupVisible());
+            press(d, "ENTER");
+            assertEquals("    System.out.println();", d.area.getText());
+            assertEquals(d.area.getText().indexOf(')'), d.area.getCaretPosition());
+            d.area.undoLastAction();
+            assertEquals("    sout", d.area.getText());
+            d.area.setText("");
+            d.area.replaceSelection("System.out.printl");
+            press(d, "ctrl SPACE");
+            press(d, "TAB");
+            assertEquals("System.out.println()", d.area.getText());
+            for (String[] test :
+                    new String[][] {
+                        {"py", "pri", "print"},
+                        {"js", "console.lo", "console.log()"},
+                        {"exm", "def", "define"},
+                        {
+                            "txt",
+                            "myLocalName = 0\nmyLoc",
+                            "myLocalName = 0\nmyLocalName"
                         }
-                        return null;
-                    } finally {
-                        editor.dispose();
-                    }
-                });
+                    }) {
+                d.override = test[0];
+                editor.configure(d);
+                d.area.setText("");
+                d.area.replaceSelection(test[1]);
+                press(d, "ctrl SPACE");
+                assertTrue(d.completion.isPopupVisible(), test[0]);
+                press(d, "ENTER");
+                assertEquals(test[2], d.area.getText());
+            }
+            return null;
+            });
+        } finally {
+            onEdt(() -> { editor.dispose(); return null; });
+        }
     }
 
     @Test
