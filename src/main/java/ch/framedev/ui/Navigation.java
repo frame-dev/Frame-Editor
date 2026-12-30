@@ -182,15 +182,7 @@ final class Navigation {
     JComponent rail() {
         var box = Box.createVerticalBox();
         box.setBorder(BorderFactory.createEmptyBorder(5, 4, 5, 4));
-        for (String id :
-                List.of(
-                        "explorer",
-                        "searchProject",
-                        "structure",
-                        "git",
-                        "build",
-                        "problems",
-                        "terminal")) {
+        for (String id : e.config.layout.list("activityBar")) {
             if (id.equals("build")) box.add(Box.createVerticalGlue());
             var b = new JToggleButton(e.actions.get(id));
             b.setHideActionText(true);

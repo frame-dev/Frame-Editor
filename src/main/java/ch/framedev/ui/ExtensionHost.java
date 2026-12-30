@@ -15,9 +15,11 @@ import java.util.jar.JarFile;
 /** Explicit opt-in loader. Java extensions are trusted local code, not sandboxed scripts. */
 final class ExtensionHost implements AutoCloseable {
     private final Editor editor;
-    private final Path directory = Yaml.HOME.resolve("extensions");
-    private final Path enabledFile = directory.resolve("enabled.txt");
-    private final Map<String, String> enabled = new LinkedHashMap<>();
+    private final Path directory;
+    private ExtensionProfiles profiles;
+    private final Map<String, String> trustedLoaded = new LinkedHashMap<>();
+    private Map<String,List<String>> languageTarget;
+    private final Map<String,List<String>> contributedCommands = new LinkedHashMap<>();
     private final Map<String, Loaded> loaded = new LinkedHashMap<>();
     private final Map<String,Map<String,List<String>>> languages = new LinkedHashMap<>();
     private final Map<String,Map<String,List<String>>> npmInstallers = new LinkedHashMap<>();
@@ -27,27 +29,60 @@ final class ExtensionHost implements AutoCloseable {
     private record Loaded(URLClassLoader loader, List<FrameExtension> plugins, List<String> actions) {}
     private static final String PROVIDERS = "META-INF/services/ch.framedev.extensions.FrameExtension";
 
-    ExtensionHost(Editor editor) { this.editor = editor; }
+    ExtensionHost(Editor editor) { this(editor, Yaml.HOME.resolve("extensions")); }
+    ExtensionHost(Editor editor, Path directory) { this.editor = editor; this.directory = directory; }
     void start() {
         try {
-            Files.createDirectories(directory);
-            if (Files.isRegularFile(enabledFile)) {
-                for (String line : Files.readAllLines(enabledFile)) {
-                    String[] parts = line.split("\\t", 2);
-                    if (parts.length != 2 || !safeName(parts[0]) || !parts[1].matches("[0-9a-f]{64}")) continue;
-                    enabled.put(parts[0], parts[1]);
-                    Path jar = directory.resolve(parts[0]);
-                    try {
-                        if (Files.isRegularFile(jar) && digest(jar).equals(parts[1])) activate(jar);
-                    } catch (Exception | LinkageError ex) {
-                        editor.status.setText("Extension failed: " + parts[0] + " (see Extensions)");
-                    }
-                }
-            }
-        } catch (IOException ex) { editor.status.setText("Extension settings unavailable"); }
+            profiles = ExtensionProfiles.open(directory);
+            reconcile();
+        } catch (IOException ex) {
+            editor.status.setText("Extension profiles unavailable: " + ex.getMessage());
+        }
     }
-    private static boolean safeName(String name) {
-        return name.matches("[a-zA-Z0-9_.-]+\\.jar") && !name.equals(".jar");
+
+    private static boolean safeName(String name) { return ExtensionProfiles.safeJar(name); }
+
+    private Map<String, String> enabled() {
+        return profiles == null ? Map.of() : profiles.enabled();
+    }
+
+    /** Apply only the trust manifest of the selected profile, keeping unchanged extensions live. */
+    private void reconcile() {
+        var desired = enabled();
+        var failures = new ArrayList<String>();
+        var verified = new LinkedHashMap<String, String>();
+        for (var entry : desired.entrySet()) {
+            Path jar = directory.resolve(entry.getKey());
+            try {
+                if (Files.isRegularFile(jar) && digest(jar).equals(entry.getValue()))
+                    verified.put(entry.getKey(), entry.getValue());
+                else failures.add(entry.getKey());
+            } catch (IOException ex) { failures.add(entry.getKey()); }
+        }
+        boolean changed = false;
+        for (String name : List.copyOf(loaded.keySet())) {
+            if (!verified.containsKey(name) || !Objects.equals(trustedLoaded.get(name), verified.get(name))) {
+                unload(name);
+                changed = true;
+            }
+        }
+        for (var entry : verified.entrySet()) {
+            String name = entry.getKey();
+            if (loaded.containsKey(name)) continue;
+            try {
+                activateInternal(directory.resolve(name));
+                trustedLoaded.put(name, entry.getValue());
+                changed = true;
+            } catch (Exception | LinkageError | ServiceConfigurationError ex) {
+                failures.add(name);
+            }
+        }
+        if (changed) {
+            applyLanguages();
+            editor.refreshLanguageSupport();
+        }
+        if (!failures.isEmpty()) editor.status.setText("Profile " + profiles.active()
+                + ": " + failures.size() + " extension(s) need review (see Extensions)");
     }
     static String digest(Path path) throws IOException {
         try {
@@ -64,12 +99,13 @@ final class ExtensionHost implements AutoCloseable {
             if (file.getJarEntry(PROVIDERS) == null) throw new IOException("Not a Frame extension: missing " + PROVIDERS);
         }
     }
-    private void save() throws IOException {
-        var text = new StringBuilder();
-        enabled.forEach((name, hash) -> text.append(name).append('\t').append(hash).append('\n'));
-        Sessions.write(enabledFile, text.toString());
-    }
     void activate(Path jar) throws Exception {
+        activateInternal(jar);
+        applyLanguages();
+        editor.refreshLanguageSupport();
+    }
+
+    private void activateInternal(Path jar) throws Exception {
         String name = jar.getFileName().toString();
         if (loaded.containsKey(name)) return;
         checkJar(jar);
@@ -144,8 +180,7 @@ final class ExtensionHost implements AutoCloseable {
             loaded.put(name, new Loaded(loader, plugins, commands));
             languages.put(name,contributed);
             npmInstallers.put(name,npm);
-            applyLanguages();
-            editor.refreshLanguageSupport();
+
         } catch (Exception | LinkageError | ServiceConfigurationError ex) {
             formatters.remove(name);
             for (String command : commands) editor.actions.remove(command);
@@ -155,12 +190,17 @@ final class ExtensionHost implements AutoCloseable {
         }
     }
     private void unload(String name) {
+        trustedLoaded.remove(name);
         languages.remove(name);
         npmInstallers.remove(name);
         formatters.remove(name);
         var entry = loaded.remove(name);
         if (entry == null) return;
-        entry.actions().forEach(editor.actions::remove);
+        entry.actions().forEach(id -> {
+            var action = editor.actions.remove(id);
+            if (action != null) action.setEnabled(false);
+            editor.getRootPane().getActionMap().remove(id);
+        });
         for (var plugin : entry.plugins()) try { plugin.close(); } catch (Exception ignored) {}
         try { entry.loader().close(); } catch (IOException ignored) {}
     }
@@ -177,28 +217,118 @@ final class ExtensionHost implements AutoCloseable {
                 .findFirst().orElse(List.of());
     }
     void applyLanguages() {
-        if(editor.config!=null&&editor.config.settings.flag("languageServers"))
-            languages.values().forEach(map->map.forEach(editor.config.servers::putIfAbsent));
+        if (editor.config == null) return;
+        var target = editor.config.servers;
+        if (languageTarget != target) {
+            contributedCommands.clear();
+            languageTarget = target;
+        }
+        // Remove only entries this host inserted; configured user/core commands stay intact.
+        contributedCommands.forEach((id, command) -> target.remove(id, command));
+        contributedCommands.clear();
+        if (editor.config.settings.flag("languageServers")) {
+            languages.values().forEach(map -> map.forEach((id, command) -> {
+                if (!target.containsKey(id)) {
+                    target.put(id, command);
+                    contributedCommands.put(id, command);
+                }
+            }));
+        }
     }
+
+    String activeProfile() { return profiles.active(); }
+    void createProfile(String name, boolean copy) throws IOException { profiles.create(name, copy); reconcile(); }
+    void renameProfile(String name) throws IOException { profiles.rename(name); }
+    void deleteProfile() throws IOException { profiles.deleteActive(); reconcile(); }
+    void selectProfile(String name) throws IOException { profiles.select(name); reconcile(); }
+    void enableExtension(String name) throws IOException {
+        if (!safeName(name)) throw new IOException("Invalid extension filename");
+        Path jar = directory.resolve(name);
+        checkJar(jar);
+        profiles.enable(name, digest(jar));
+        reconcile();
+    }
+    void disableExtension(String name) throws IOException { profiles.disable(name); reconcile(); }
+    @FunctionalInterface
+    private interface ProfileChange { void run() throws IOException; }
+
     void show() {
+        if (profiles == null) {
+            try { profiles = ExtensionProfiles.open(directory); reconcile(); }
+            catch (IOException ex) { editor.error(ex); return; }
+        }
         var dialog = new JDialog(editor, "Extensions", true);
         var model = new DefaultListModel<String>();
         var list = new JList<>(model);
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        var note = new JLabel("Install and enable trusted Java extension JARs. Commands appear in the command palette.");
-        note.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
+        list.getAccessibleContext().setAccessibleName("Installed extensions");
+        var profile = new JComboBox<String>();
+        profile.getAccessibleContext().setAccessibleName("Active extension profile");
+        profile.setPrototypeDisplayValue("Default extension profile");
+        var note = new JLabel("Installed JARs are shared; enable trusted extensions independently per profile.");
+        var refreshing = new boolean[]{false};
         Runnable refresh = () -> {
-            model.clear();
-            try (var paths = Files.list(directory)) {
-                paths.filter(p -> safeName(p.getFileName().toString())).sorted().forEach(p -> model.addElement(p.getFileName().toString()));
-            } catch (IOException ex) { editor.error(ex); }
+            refreshing[0] = true;
+            try {
+                String selected = list.getSelectedValue();
+                profile.setModel(new DefaultComboBoxModel<>(profiles.names().toArray(String[]::new)));
+                profile.setSelectedItem(profiles.active());
+                model.clear();
+                var names = new TreeSet<String>();
+                names.addAll(enabled().keySet());
+                try (var paths = Files.list(directory)) {
+                    paths.filter(Files::isRegularFile).filter(p -> safeName(p.getFileName().toString()))
+                            .forEach(p -> names.add(p.getFileName().toString()));
+                } catch (IOException ex) { editor.error(ex); }
+                names.forEach(model::addElement);
+                if (selected != null) list.setSelectedValue(selected, true);
+                note.setText("Profile: " + profiles.active() + "  •  " + loaded.size() + " enabled  •  JARs are shared");
+            } finally { refreshing[0] = false; }
         };
+        java.util.function.Consumer<ProfileChange> change = operation -> {
+            try { operation.run(); }
+            catch (Exception ex) { editor.error(ex); }
+            finally { refresh.run(); }
+        };
+        profile.addActionListener(event -> {
+            if (!refreshing[0] && profile.getSelectedItem() instanceof String name && !name.equals(profiles.active()))
+                change.accept(() -> selectProfile(name));
+        });
+        var header = new JPanel(new BorderLayout(0, 7));
+        header.setBorder(BorderFactory.createEmptyBorder(12, 12, 8, 12));
+        var controls = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        controls.add(new JLabel("Profile"));
+        controls.add(profile);
+        controls.add(ProjectTools.button("New", () -> {
+            var name = new JTextField(20);
+            var copy = new JCheckBox("Copy enabled extensions from current profile");
+            if (JOptionPane.showConfirmDialog(dialog, new Object[]{"Profile name", name, copy},
+                    "Create extension profile", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) return;
+            change.accept(() -> createProfile(name.getText(), copy.isSelected()));
+        }));
+        controls.add(ProjectTools.button("Rename", () -> {
+            String name = JOptionPane.showInputDialog(dialog, "Profile name", profiles.active());
+            if (name != null) change.accept(() -> renameProfile(name));
+        }));
+        controls.add(ProjectTools.button("Delete profile", () -> {
+            if (profiles.names().size() == 1) {
+                JOptionPane.showMessageDialog(dialog, "Keep at least one extension profile.", "Extension profiles",
+                        JOptionPane.INFORMATION_MESSAGE);
+                return;
+            }
+            if (JOptionPane.showConfirmDialog(dialog, "Delete profile '" + profiles.active()
+                    + "'? Installed extensions and other profiles will not be removed.",
+                    "Delete profile", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) == JOptionPane.YES_OPTION)
+                change.accept(this::deleteProfile);
+        }));
+        header.add(controls, BorderLayout.NORTH);
+        header.add(note, BorderLayout.SOUTH);
         list.setCellRenderer(new DefaultListCellRenderer() {
             @Override public java.awt.Component getListCellRendererComponent(JList<?> owner,Object value,int index,boolean selected,boolean focus) {
                 String name = value.toString();
-                return super.getListCellRendererComponent(owner,
-                        (loaded.containsKey(name) ? "Enabled  |  " : enabled.containsKey(name) ? "Needs review  |  " : "Disabled  |  ") + name,
-                        index,selected,focus);
+                String state = loaded.containsKey(name) ? "Enabled" : enabled().containsKey(name)
+                        ? (Files.isRegularFile(directory.resolve(name)) ? "Needs review" : "Missing") : "Disabled";
+                return super.getListCellRendererComponent(owner, state + "  |  " + name, index,selected,focus);
             }
         });
         var buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
@@ -220,26 +350,26 @@ final class ExtensionHost implements AutoCloseable {
         buttons.add(ProjectTools.button("Enable", () -> {
             String name = list.getSelectedValue();
             if (name == null || loaded.containsKey(name)) return;
-            if (JOptionPane.showConfirmDialog(dialog, "Enable " + name + "? Java plugins run with your normal account permissions. Only enable trusted code.",
+            if (JOptionPane.showConfirmDialog(dialog, "Enable " + name + " in '" + profiles.active()
+                    + "'? Java plugins run with your normal account permissions. Only enable trusted code.",
                     "Trust extension", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION) return;
             try {
-                Path jar = directory.resolve(name);
-                activate(jar);
-                enabled.put(name,digest(jar));
-                save();
-                refresh.run();
+                change.accept(() -> enableExtension(name));
+                if (!loaded.containsKey(name)) editor.error(new IOException("Extension could not be activated: " + name));
             } catch (Exception ex) { editor.error(ex); }
         }));
         buttons.add(ProjectTools.button("Disable", () -> {
             String name = list.getSelectedValue();
-            if (name == null) return;
-            unload(name);enabled.remove(name);
-            try { save(); editor.reload(); refresh.run(); } catch (IOException ex) { editor.error(ex); }
+            if (name != null) change.accept(() -> disableExtension(name));
         }));
         buttons.add(ProjectTools.button("Close", dialog::dispose));
-        dialog.add(note,BorderLayout.NORTH);dialog.add(new JScrollPane(list),BorderLayout.CENTER);dialog.add(buttons,BorderLayout.SOUTH);
+        dialog.add(header, BorderLayout.NORTH);
+        dialog.add(new JScrollPane(list), BorderLayout.CENTER);
+        dialog.add(buttons, BorderLayout.SOUTH);
         refresh.run();
-        dialog.setSize(680,360);dialog.setLocationRelativeTo(editor);dialog.setVisible(true);
+        dialog.setSize(760,420);
+        dialog.setLocationRelativeTo(editor);
+        dialog.setVisible(true);
     }
-    @Override public void close() { for (String name : List.copyOf(loaded.keySet())) unload(name); }
+    @Override public void close() { for (String name : List.copyOf(loaded.keySet())) unload(name); applyLanguages(); }
 }

@@ -12,145 +12,300 @@ import java.util.*;
 import java.util.List;
 
 import javax.swing.*;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 
+/** Searchable settings that edit a local draft and apply only after validation. */
 final class SettingsDialog extends JDialog {
+    private record SettingRow(String search, JPanel panel) {}
+    private record Section(String name, String description, JScrollPane page, JPanel rows,
+                           List<SettingRow> entries) {}
+
     private final Editor editor;
     private final Config draft;
-    private final JTabbedPane pages = new JTabbedPane();
+    private final JPanel pages = new JPanel(new CardLayout());
+    private final DefaultListModel<String> categories = new DefaultListModel<>();
+    private final JList<String> categoryList = new JList<>(categories);
+    private final JTextField search = new JTextField();
+    private final JLabel result = new JLabel();
+    private final Map<String, Section> sections = new LinkedHashMap<>();
     private final Map<Path, String> originals = new LinkedHashMap<>();
+    private final Map<Path, String> advanced = new LinkedHashMap<>();
     private final List<JSpinner> spinners = new ArrayList<>();
-    private JPanel rows;
+    private final Map<String, JTextField> shortcutFields = new LinkedHashMap<>();
+    private Section section;
     private final JTextField shell = new JTextField();
+    private final String initialWorkbench;
+    private final String initialShortcuts;
 
     SettingsDialog(Editor editor) throws IOException {
         super(editor, "Settings", true);
         this.editor = editor;
         draft = new Config(editor.actions.keySet(), false);
+        initialWorkbench = workbenchSnapshot();
+        initialShortcuts = draft.keys.dump();
         for (var name : List.of("settings", "layout", "keybindings")) {
             var path = Yaml.HOME.resolve(name + ".yml");
             originals.put(path, Files.readString(path));
         }
         var prefs = draft.settings;
-        page("Editor", "Choose editor defaults. Java always uses four spaces per indent.");
-        var theme = new ThemePicker(draft);
-        theme.addActionListener(e -> prefs.data().put("theme", theme.getSelectedItem()));
-        row("Theme", theme);
+
+        page("Editor", "Editing defaults and keyboard behavior. Java has separate indentation controls; formatters may use their own formatting style.");
         number("Tab size", prefs, "tabSize", 1, 16);
+        toggle("Insert spaces instead of tabs", prefs, "spaces");
+        number("Java tab size", prefs, "javaTabSize", 1, 16);
+        toggle("Java: insert spaces instead of tabs", prefs, "javaSpaces");
         toggle("Word wrap", prefs, "wordWrap");
         toggle("Line numbers", prefs, "lineNumbers");
         toggle("Code folding", prefs, "folding");
         toggle("Suggest as you type", prefs, "autoComplete");
-        toggle("Use local language servers", prefs, "languageServers");
-        toggle("Automatically install and update enabled language servers", prefs, "autoUpdateLanguageServers");
         toggle("Ctrl + wheel zoom", prefs, "zoomWithCtrl");
 
-        page("Display", "Choose what appears alongside your code.");
+        page("Appearance", "Colors, font, theme and visual aids.");
+        var theme = new ThemePicker(draft);
+        theme.addActionListener(e -> prefs.data().put("theme", theme.getSelectedItem()));
+        row("Theme", theme, "color design typography dark light");
+        row("Edit themes and fonts", button("Theme editor…", () -> openManager("themes")), "custom import export font syntax colors");
         toggle("Breadcrumbs", prefs, "breadcrumbs");
         toggle("Minimap", prefs, "minimap");
         toggle("Rainbow brackets", prefs, "rainbow");
         toggle("Indent guides", prefs, "guides");
-        page("Workspace", "Set the window size and arrange the explorer.");
+
+        page("Workspace", "Window, sidebar, session and autosave preferences.");
         number("Window width", prefs, "width", 500, 10000);
         number("Window height", prefs, "height", 350, 10000);
         toggle("Show explorer", draft.layout, "explorer");
         var side = new JComboBox<>(new String[] {"Left", "Right"});
         side.setSelectedIndex(draft.layout.str("explorerSide").equals("left") ? 0 : 1);
-        side.addActionListener(
-                e ->
-                        draft.layout
-                                .data()
-                                .put(
-                                        "explorerSide",
-                                        side.getSelectedIndex() == 0 ? "left" : "right"));
-        row("Explorer position", side);
+        side.addActionListener(e -> draft.layout.data().put("explorerSide", side.getSelectedIndex() == 0 ? "left" : "right"));
+        row("Explorer position", side, "sidebar");
         number("Explorer width", draft.layout, "explorerWidth", 80, 2000);
         toggle("Show status bar", draft.layout, "status");
         toggle("Restore session", prefs, "restoreSession");
         toggle("Autosave recovery copies", prefs, "autosave");
 
-        page("Terminal", "Leave the shell blank to use your system default.");
+        page("Workbench", "Customize the ordered toolbar, activity bar and menu groups. Extension commands remain available in the Command Palette.");
+        var workbench = new WorkbenchLayoutEditor(draft.layout, editor.actions);
+        block(workbench, "menu action toolbar activity bar add remove reorder customize navigation");
+
+        page("Terminal", "Leave the shell blank to use the system shell.");
         shell.setText((String) prefs.data().get("shell"));
         shell.putClientProperty("JTextField.placeholderText", "System shell");
         var path = new JPanel(new BorderLayout(6, 0));
         path.add(shell);
-        var browse = new JButton("Browse…");
-        browse.addActionListener(
-                e -> {
-                    var chooser = new JFileChooser();
-                    if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION)
-                        shell.setText(chooser.getSelectedFile().getAbsolutePath());
-                });
-        path.add(browse, BorderLayout.EAST);
-        row("Shell executable", path);
-        var folder = new JComboBox<>(new String[] {"Project folder", "Active file’s folder"});
+        path.add(button("Browse…", () -> {
+            var chooser = new JFileChooser();
+            if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION)
+                shell.setText(chooser.getSelectedFile().getAbsolutePath());
+        }), BorderLayout.EAST);
+        row("Shell executable", path, "path bash zsh powershell cmd");
+        var folder = new JComboBox<>(new String[] {"Project folder", "Active file's folder"});
         folder.setSelectedIndex(prefs.flag("terminalUseFileDirectory") ? 1 : 0);
-        folder.addActionListener(
-                e -> prefs.data().put("terminalUseFileDirectory", folder.getSelectedIndex() == 1));
-        row("New terminals start in", folder);
+        folder.addActionListener(e -> prefs.data().put("terminalUseFileDirectory", folder.getSelectedIndex() == 1));
+        row("New terminals start in", folder, "cwd working directory");
         number("Font size", prefs, "terminalFontSize", 8, 72);
 
-        page("Shortcuts", Platform.LINUX
-                ? "Select a field and press a shortcut. Backspace clears it. Ctrl+Shift+Space is an optional completion fallback if unassigned."
-                : "Select a field and press a shortcut. Backspace clears it.");
-        editor.actions.forEach(
-                (id, action) -> row(action.getValue(Action.NAME).toString(), shortcut(id)));
+        page("Language Servers", "Language server behavior and configurable stdio launch commands.");
+        toggle("Use local language servers", prefs, "languageServers");
+        toggle("Automatically install and update enabled language servers", prefs, "autoUpdateLanguageServers");
+        rawFiles("Server commands", "Each language maps to an executable and arguments. Omit a mapping to use an extension default where available; enable or disable language support in Extensions.", List.of(Yaml.HOME.resolve("servers.yml")));
+        row("Language server manager", button("Manage servers…", () -> openManager("servers")), "install update");
 
-        var body = new JPanel(new BorderLayout(0, 14));
-        body.setBorder(BorderFactory.createEmptyBorder(16, 18, 14, 18));
-        body.add(Workspace.label("Settings", 21, Font.BOLD), BorderLayout.NORTH);
-        body.add(pages);
+        page("Runners & Tools", "Customize executable locations and file-type run commands.");
+        rawFiles("File runners", "Map an extension to a non-empty list of command arguments. Frame appends the active file path.", List.of(Yaml.HOME.resolve("runners.yml")));
+        rawFiles("Executable overrides", "Map the tool name to its full absolute executable path. Existing commands are not run when saving.", List.of(Yaml.HOME.resolve("executables.yml")));
+        row("Project run configurations", button("Run configurations…", () -> openManager("runConfig")), "run debug configuration java maven gradle");
+
+        page("Completion & Syntax", "Local suggestions, snippets and custom syntax definitions.");
+        rawFiles("Completion vocabulary", "Configure keywords, snippets (| marks the caret) and member suggestions by language.", List.of(Yaml.HOME.resolve("completions.yml")));
+        rawFiles("Syntax definitions", "Edit installed language rules. Invalid regular expressions or duplicate extensions are rejected.", Yaml.files("languages"));
+
+        page("Themes & Icons", "Advanced YAML for installed themes, syntax colors and file icon mappings.");
+        rawFiles("Theme definitions", "Edit existing theme fonts, color palette and component appearance. Use the Theme editor to create or import new themes.", Yaml.files("themes"));
+        rawFiles("File icons", "Map file extensions to icon names. Leave unmapped extensions on the default glyph.", List.of(Yaml.HOME.resolve("icons.yml")));
+        row("File icon picker", button("Choose file icons…", () -> openManager("icons")), "file extension icons");
+
+        row("Open configuration folder", button("Show configuration files…", () -> openManager("config")), "new custom syntax configurations file folder");
+
+        page("Extensions & Profiles", "Installed extensions are shared. Each profile controls which ones are enabled.");
+        row("Manage extensions and profiles", button("Open Extensions…", () -> openManager("extensions")), "profile create rename select switch install enable disable remove");
+
+        page("Shortcuts", Platform.LINUX
+                ? "Focus a field and press a shortcut. Backspace clears it. Ctrl+Shift+Space is an optional completion fallback if unassigned."
+                : "Focus a field and press a shortcut. Backspace clears it. Duplicate assignments are rejected before saving.");
+        editor.actions.forEach((id, action) -> {
+            if (!id.startsWith("extension.")) {
+                var label = String.valueOf(action.getValue(Action.NAME)).replaceFirst("\\.$", "");
+                row(label, shortcut(id), id + " keyboard keybinding");
+            }
+        });
+
+        var body = new JPanel(new BorderLayout(0, 13));
+        body.setBorder(BorderFactory.createEmptyBorder(17, 18, 14, 18));
+        var header = new JPanel(new BorderLayout(14, 0));
+        header.add(Workspace.label("Settings", 23, Font.BOLD), BorderLayout.WEST);
+        search.putClientProperty("JTextField.placeholderText", "Search settings, commands and preferences…");
+        search.getAccessibleContext().setAccessibleName("Search settings");
+        header.add(search);
+        body.add(header, BorderLayout.NORTH);
+        categoryList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        categoryList.setFixedCellHeight(36);
+        categoryList.getAccessibleContext().setAccessibleName("Settings categories");
+        categoryList.setCellRenderer(new DefaultListCellRenderer() {
+            @Override public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean selected, boolean focus) {
+                super.getListCellRendererComponent(list, value, index, selected, focus);
+                setBorder(BorderFactory.createEmptyBorder(4, 11, 4, 11));
+                return this;
+            }
+        });
+        var nav = new JScrollPane(categoryList);
+        nav.setPreferredSize(new Dimension(185, 400));
+        nav.setBorder(null);
+        var split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, nav, pages);
+        split.setBorder(null);
+        split.setDividerLocation(185);
+        split.setResizeWeight(0);
+        body.add(split);
+
         var buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        var cancel = new JButton("Cancel");
-        cancel.addActionListener(e -> dispose());
-        var save = new JButton("Save changes");
-        save.addActionListener(
-                e -> {
-                    try {
-                        save();
-                    } catch (Exception ex) {
-                        JOptionPane.showMessageDialog(
-                                this, ex.getMessage(), "Settings", JOptionPane.ERROR_MESSAGE);
-                    }
-                });
+        result.setForeground(UIManager.getColor("Frame.muted"));
+        var cancel = button("Cancel", this::dispose);
+        var save = button("Save changes", this::trySave);
         buttons.add(cancel);
         buttons.add(save);
-        body.add(buttons, BorderLayout.SOUTH);
+        var footer = new JPanel(new BorderLayout());
+        footer.add(result, BorderLayout.CENTER);
+        footer.add(buttons, BorderLayout.EAST);
+        body.add(footer, BorderLayout.SOUTH);
         setContentPane(body);
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         getRootPane().setDefaultButton(save);
-        getRootPane()
-                .registerKeyboardAction(
-                        e -> dispose(),
-                        KeyStroke.getKeyStroke("ESCAPE"),
-                        JComponent.WHEN_IN_FOCUSED_WINDOW);
-        setSize(570, 505);
-        setMinimumSize(new Dimension(485, 330));
+        getRootPane().registerKeyboardAction(e -> dispose(), KeyStroke.getKeyStroke("ESCAPE"), JComponent.WHEN_IN_FOCUSED_WINDOW);
+        categoryList.addListSelectionListener(e -> {
+            if (!e.getValueIsAdjusting() && categoryList.getSelectedValue() != null)
+                ((CardLayout) pages.getLayout()).show(pages, categoryList.getSelectedValue());
+        });
+        listen(search, this::filter);
+        search.addActionListener(e -> {
+            if (!categories.isEmpty()) categoryList.setSelectedIndex(0);
+        });
+        filter();
+        setSize(970, 690);
+        setMinimumSize(new Dimension(640, 420));
         setLocationRelativeTo(editor);
     }
 
+    private JButton button(String name, Runnable action) {
+        var button = new JButton(name);
+        button.addActionListener(e -> action.run());
+        return button;
+    }
+
+    private static void listen(javax.swing.text.JTextComponent field, Runnable changed) {
+        field.getDocument().addDocumentListener(new DocumentListener() {
+            public void insertUpdate(DocumentEvent e) { changed.run(); }
+            public void removeUpdate(DocumentEvent e) { changed.run(); }
+            public void changedUpdate(DocumentEvent e) { changed.run(); }
+        });
+    }
+
+    private void filter() {
+        String query = search.getText().strip().toLowerCase(Locale.ROOT);
+        String old = categoryList.getSelectedValue();
+        categories.clear();
+        int matches = 0;
+        for (var item : sections.values()) {
+            boolean wholeSection = matches(item.name + " " + item.description, query);
+            int shown = 0;
+            for (var entry : item.entries) {
+                boolean visible = wholeSection || matches(entry.search, query);
+                entry.panel.setVisible(visible);
+                if (visible) shown++;
+            }
+            item.rows.revalidate();
+            item.rows.repaint();
+            if (shown > 0) {
+                categories.addElement(item.name);
+                matches += shown;
+            }
+        }
+        if (categories.isEmpty()) ((CardLayout) pages.getLayout()).show(pages, "empty");
+        else {
+            int index = categories.indexOf(old);
+            categoryList.setSelectedIndex(Math.max(0, index));
+            ((CardLayout) pages.getLayout()).show(pages, categoryList.getSelectedValue());
+        }
+        result.setText(query.isEmpty() ? "Changes are applied only when saved." : matches + " matching settings");
+    }
+
+    static boolean matches(String text, String query) {
+        String normalized = text.toLowerCase(Locale.ROOT);
+        return Arrays.stream(query.strip().toLowerCase(Locale.ROOT).split("\\s+")).allMatch(normalized::contains);
+    }
+
     private void page(String title, String description) {
-        var page = new JPanel(new BorderLayout(0, 16));
-        page.setBorder(BorderFactory.createEmptyBorder(16, 12, 14, 12));
-        var note = new JLabel(description);
+        var page = new JPanel(new BorderLayout(0, 14));
+        page.setBorder(BorderFactory.createEmptyBorder(13, 20, 16, 12));
+        var header = new JPanel(new BorderLayout(0, 6));
+        header.add(Workspace.label(title, 19, Font.BOLD), BorderLayout.NORTH);
+        var note = new JTextArea(description);
+        note.setEditable(false);
+        note.setLineWrap(true);
+        note.setWrapStyleWord(true);
+        note.setOpaque(false);
+        note.setFont(UIManager.getFont("Label.font"));
         note.setForeground(UIManager.getColor("Frame.muted"));
-        page.add(note, BorderLayout.NORTH);
-        rows = new JPanel(new GridLayout(0, 1, 0, 10));
+        note.setFocusable(false);
+        header.add(note);
+        page.add(header, BorderLayout.NORTH);
+        var rows = new JPanel();
+        rows.setLayout(new BoxLayout(rows, BoxLayout.Y_AXIS));
         var form = new JPanel(new BorderLayout());
         form.add(rows, BorderLayout.NORTH);
         page.add(form);
         var scroll = new JScrollPane(page);
         scroll.setBorder(null);
-        scroll.getVerticalScrollBar().setUnitIncrement(18);
-        pages.addTab(title, scroll);
+        scroll.getVerticalScrollBar().setUnitIncrement(22);
+        section = new Section(title, description, scroll, rows, new ArrayList<>());
+        sections.put(title, section);
+        pages.add(scroll, title);
+        if (sections.size() == 1) {
+            var empty = new JPanel(new GridBagLayout());
+            empty.add(Workspace.label("No matching settings", 16, Font.PLAIN));
+            pages.add(empty, "empty");
+        }
     }
 
-    private void row(String title, JComponent control) {
-        var row = new JPanel(new GridLayout(1, 2, 12, 0));
+    private void addRow(JPanel row, String keywords) {
+        row.setAlignmentX(Component.LEFT_ALIGNMENT);
+        row.setBorder(BorderFactory.createEmptyBorder(5, 0, 11, 8));
+        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, row.getPreferredSize().height));
+        section.rows.add(row);
+        section.entries.add(new SettingRow(keywords, row));
+    }
+
+    private void row(String title, JComponent control, String... keywords) {
+        var row = new JPanel(new GridBagLayout());
+        var constraints = new GridBagConstraints();
+        constraints.gridy = 0;
+        constraints.insets = new Insets(0, 0, 0, 10);
+        constraints.anchor = GridBagConstraints.LINE_START;
+        constraints.fill = GridBagConstraints.HORIZONTAL;
+        constraints.weightx = 0.52;
         var label = new JLabel(title);
         label.setLabelFor(control);
-        row.add(label);
-        row.add(control);
-        rows.add(row);
+        row.add(label, constraints);
+        constraints.gridx = 1;
+        constraints.insets = new Insets(0, 0, 0, 0);
+        constraints.weightx = 0.48;
+        row.add(control, constraints);
+        addRow(row, title + " " + String.join(" ", keywords));
+    }
+
+    private void block(JComponent content, String keywords) {
+        var row = new JPanel(new BorderLayout());
+        row.add(content);
+        addRow(row, keywords);
     }
 
     private void toggle(String title, Yaml file, String key) {
@@ -158,48 +313,143 @@ final class SettingsDialog extends JDialog {
         check.setSelected(file.flag(key));
         check.getAccessibleContext().setAccessibleName(title);
         check.addActionListener(e -> file.data().put(key, check.isSelected()));
-        row(title, check);
+        row(title, check, key);
     }
 
     private void number(String title, Yaml file, String key, int min, int max) {
         var spinner = new JSpinner(new SpinnerNumberModel(file.number(key, min, max), min, max, 1));
         spinner.setEditor(new JSpinner.NumberEditor(spinner, "0"));
+        spinner.getAccessibleContext().setAccessibleName(title);
         spinner.addChangeListener(e -> file.data().put(key, spinner.getValue()));
         spinners.add(spinner);
-        row(title, spinner);
+        row(title, spinner, key);
+    }
+
+    private void rawFiles(String title, String description, List<Path> files) throws IOException {
+        if (files.isEmpty()) return;
+        var raw = new JPanel(new BorderLayout(0, 7));
+        var top = new JPanel(new BorderLayout(0, 5));
+        top.add(Workspace.label(title, 14, Font.BOLD), BorderLayout.NORTH);
+        var desc = new JTextArea(description);
+        desc.setFont(UIManager.getFont("Label.font"));
+        desc.setLineWrap(true);
+        desc.setWrapStyleWord(true);
+        desc.setOpaque(false);
+        desc.setEditable(false);
+        desc.setFocusable(false);
+        top.add(desc);
+        var keys = new String[files.size()];
+        for (int i = 0; i < files.size(); i++) {
+            var file = files.get(i);
+            var text = Files.readString(file);
+            originals.put(file, text);
+            advanced.put(file, text);
+            keys[i] = Yaml.HOME.relativize(file).toString().replace('\\', '/');
+        }
+        var fileBox = new JComboBox<>(keys);
+        fileBox.getAccessibleContext().setAccessibleName(title + " file");
+        var chooser = new JPanel(new BorderLayout(6, 0));
+        chooser.add(fileBox);
+        top.add(chooser, BorderLayout.SOUTH);
+        raw.add(top, BorderLayout.NORTH);
+        var area = new JTextArea(9, 36);
+        area.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 13));
+        area.setTabSize(2);
+        area.setText(advanced.get(files.getFirst()));
+        area.getAccessibleContext().setAccessibleName(title + " YAML");
+        raw.add(new JScrollPane(area));
+        final boolean[] loading = {false};
+        listen(area, () -> {
+            if (!loading[0]) advanced.put(files.get(fileBox.getSelectedIndex()), area.getText());
+        });
+        fileBox.addActionListener(e -> {
+            loading[0] = true;
+            area.setText(advanced.get(files.get(fileBox.getSelectedIndex())));
+            area.setCaretPosition(0);
+            loading[0] = false;
+        });
+        var actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        actions.add(button("Revert file changes", () ->
+                area.setText(originals.get(files.get(fileBox.getSelectedIndex())))));
+        raw.add(actions, BorderLayout.SOUTH);
+        block(raw, title + " " + description + " " + String.join(" ", keys));
+    }
+
+    private String workbenchSnapshot() {
+        var parts = new LinkedHashMap<String,Object>();
+        parts.put("toolbar", draft.layout.data().get("toolbar"));
+        parts.put("menus", draft.layout.data().get("menus"));
+        parts.put("activityBar", draft.layout.data().get("activityBar"));
+        return new Yaml(parts).dump();
     }
 
     private JTextField shortcut(String id) {
-        var field =
-                new JTextField(
-                        draft.keys.data().containsKey(id)
-                                ? Workspace.shortcut(Platform.shortcut(draft.keys.str(id)))
-                                : "");
+        var field = new JTextField(draft.keys.data().containsKey(id)
+                ? Workspace.shortcut(Platform.shortcut(draft.keys.str(id))) : "");
         field.setEditable(false);
         field.putClientProperty("JTextField.placeholderText", "Unassigned");
-        field.addKeyListener(
-                new KeyAdapter() {
-                    @Override
-                    public void keyPressed(KeyEvent event) {
-                        int key = event.getKeyCode();
-                        if (key == KeyEvent.VK_ESCAPE || key == KeyEvent.VK_TAB) return;
-                        event.consume();
-                        if (key == KeyEvent.VK_BACK_SPACE && event.getModifiersEx() == 0) {
-                            draft.keys.data().remove(id);
-                            field.setText("");
-                            return;
-                        }
-                        if (key == KeyEvent.VK_CONTROL
-                                || key == KeyEvent.VK_ALT
-                                || key == KeyEvent.VK_SHIFT
-                                || key == KeyEvent.VK_META
-                                || key == KeyEvent.VK_ALT_GRAPH) return;
-                        var stroke = KeyStroke.getKeyStrokeForEvent(event);
-                        draft.keys.data().put(id, stroke.toString());
-                        field.setText(Workspace.shortcut(stroke));
+        field.getAccessibleContext().setAccessibleName("Shortcut " + id);
+        shortcutFields.put(id, field);
+        field.addKeyListener(new KeyAdapter() {
+            @Override public void keyPressed(KeyEvent event) {
+                int key = event.getKeyCode();
+                if (key == KeyEvent.VK_ESCAPE || key == KeyEvent.VK_TAB) return;
+                event.consume();
+                if (key == KeyEvent.VK_BACK_SPACE && event.getModifiersEx() == 0) {
+                    draft.keys.data().remove(id);
+                    field.setText("");
+                    return;
+                }
+                if (key == KeyEvent.VK_CONTROL || key == KeyEvent.VK_ALT || key == KeyEvent.VK_SHIFT
+                        || key == KeyEvent.VK_META || key == KeyEvent.VK_ALT_GRAPH) return;
+                var stroke = KeyStroke.getKeyStrokeForEvent(event);
+                for (String other : draft.keys.data().keySet()) {
+                    if (!id.equals(other) && stroke.equals(Platform.shortcut(draft.keys.str(other)))) {
+                        JOptionPane.showMessageDialog(SettingsDialog.this,
+                                "Shortcut already assigned to " + editor.actions.get(other).getValue(Action.NAME)
+                                        + ". Clear that shortcut before assigning it here.",
+                                "Settings", JOptionPane.WARNING_MESSAGE);
+                        return;
                     }
-                });
+                }
+                draft.keys.data().put(id, stroke.toString());
+                field.setText(Workspace.shortcut(stroke));
+            }
+        });
         return field;
+    }
+
+    private void openManager(String id) {
+        Action action = editor.actions.get(id);
+        if (action == null || !action.isEnabled()) return;
+        int answer = JOptionPane.showConfirmDialog(this,
+                "Save settings before opening " + action.getValue(Action.NAME) + "?",
+                "Settings", JOptionPane.YES_NO_CANCEL_OPTION);
+        if (answer == JOptionPane.CANCEL_OPTION || answer == JOptionPane.CLOSED_OPTION) return;
+        if (answer == JOptionPane.YES_OPTION) {
+            if (!trySave()) return;
+        } else dispose();
+        SwingUtilities.invokeLater(() -> action.actionPerformed(null));
+    }
+
+    private boolean trySave() {
+        try {
+            save();
+            return true;
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, ex.getMessage(), "Settings", JOptionPane.ERROR_MESSAGE);
+            return false;
+        }
+    }
+
+    private void requireSettingsAccess() {
+        var accessible = new HashSet<String>(draft.keys.data().keySet());
+        accessible.addAll(draft.layout.list("toolbar"));
+        accessible.addAll(draft.layout.list("activityBar"));
+        var menus = draft.layout.group("menus");
+        menus.data().keySet().forEach(menu -> accessible.addAll(menus.list(menu)));
+        if (Collections.disjoint(accessible, List.of("settings", "palette", "quickOpen", "everywhere")))
+            throw new IllegalArgumentException("Keep Settings or the Command Palette accessible in a menu, bar, or shortcut.");
     }
 
     void save() throws Exception {
@@ -207,11 +457,15 @@ final class SettingsDialog extends JDialog {
         String program = shell.getText().strip();
         if (!program.isEmpty()
                 && (!Path.of(program).isAbsolute()
-                        || !Files.isRegularFile(Path.of(program))
-                        || !Files.isExecutable(Path.of(program))))
+                    || !Files.isRegularFile(Path.of(program))
+                    || !Files.isExecutable(Path.of(program))))
             throw new IllegalArgumentException("Choose an executable shell using its full path.");
         draft.settings.data().put("shell", program);
-        draft.savePreferences(editor.actions.keySet(), originals);
+        if (!initialWorkbench.equals(workbenchSnapshot()) || !initialShortcuts.equals(draft.keys.dump())) {
+            requireSettingsAccess();
+            draft.layout.data().put("workbenchCustomized", true);
+        }
+        draft.savePreferences(editor.actions.keySet(), originals, advanced);
         dispose();
         editor.reload();
     }

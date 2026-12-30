@@ -37,11 +37,11 @@ final class CodeTools {
     void register() {
         var a = e.actions;
         a.register("definition", "Go to definition", this::definition);
-        a.register("references", "Go to References", this::references);
+        a.register("references", "Find All References", this::references);
         a.register("declaration", "Go to Declaration", this::declaration);
         a.register("typeDefinition", "Go to Type Definition", this::typeDefinition);
         a.register("implementation", "Go to Implementation", this::implementation);
-        a.register("renameSymbol", "Rename symbol…", this::rename);
+        a.register("renameSymbol", "Rename symbol across project", this::rename);
         a.register("format", "Format document", this::format);
         a.register("formatWith", "Format document with...", () -> format(true));
         a.register("quickFix", "Quick fixes and imports…", this::fix);
@@ -381,7 +381,7 @@ final class CodeTools {
         for (String[] option : new String[][] {
             {"Go to Definition", "definition"}, {"Go to Declaration", "declaration"},
             {"Go to Type Definition", "typeDefinition"}, {"Go to Implementation", "implementation"},
-            {"Go to References", "references"}, {"Quick Fix...", "quickFix"}
+            {"Find All References", "references"}, {"Rename Symbol...", "renameSymbol"}, {"Quick Fix...", "quickFix"}
         }) {
             var item = new JMenuItem(option[0]);
             item.addActionListener(event -> { e.select(d); e.actions.get(option[1]).actionPerformed(event); });
@@ -430,8 +430,9 @@ final class CodeTools {
     void references() {
         var d = e.current(); if (d == null) return;
         var p = position(d);
+        WorkspaceRefactor.snapshots(e, d);
         request(d, (s,id) -> s.references(new ReferenceParams(id,p,new ReferenceContext(true))),
-                values -> locations(d,"References",values,false));
+                values -> ReferenceResults.show(e, d, values, location -> openClassReference(d, location)));
     }
 
     private void locationResult(DocumentTab d, String title,
@@ -504,10 +505,51 @@ final class CodeTools {
     }
     void rename() {
         var d = e.current();
+        if (d == null || d.readOnly() || d.path == null || d.server == null) {
+            e.status.setText("Open an editable source file with language-server support");
+            return;
+        }
         var p = position(d);
-        String name = JOptionPane.showInputDialog(e, "New symbol name");
-        if (name == null || name.isBlank()) return;
-        request(d, (s, id) -> s.rename(new RenameParams(id, p, name)), edit -> workspace(d, edit));
+        String source = d.area.getText();
+        int revision = d.revision;
+        int left = d.area.getCaretPosition(), right = left;
+        while (left > 0 && Character.isJavaIdentifierPart(source.charAt(left - 1))) left--;
+        while (right < source.length() && Character.isJavaIdentifierPart(source.charAt(right))) right++;
+        String originalName = source.substring(left, right);
+        String name = (String) JOptionPane.showInputDialog(e, "New symbol name",
+                "Rename Symbol", JOptionPane.PLAIN_MESSAGE, null, null, originalName);
+        if (name == null || name.isBlank() || name.equals(originalName)) return;
+        if (!name.equals(name.strip()) || revision != d.revision) {
+            e.status.setText("Invalid symbol name or changed document; retry rename");
+            return;
+        }
+        try {
+            Path root = WorkspaceRefactor.scope(e, d);
+            WorkspaceRefactor.checkedPath(root, d.path.toUri().toString(), true);
+            var snapshots = WorkspaceRefactor.snapshots(e, d);
+            var server = d.server;
+            long startedAt = System.currentTimeMillis();
+            e.status.setText("Finding semantic changes across project...");
+            server.rename(source, p, name).whenCompleteAsync((edit, error) -> {
+                if (d.server != server || !feedback.containsKey(d)) return;
+                if (error != null) {
+                    e.status.setText("Rename unavailable: " + Objects.toString(error.getCause(), error.toString()));
+                    return;
+                }
+                if (edit == null) { e.status.setText("No safe rename available"); return; }
+                try {
+                    if (!root.equals(WorkspaceRefactor.scope(e,d)) || revision != d.revision)
+                        throw new IOException("Project or document changed during rename");
+                    var plan = WorkspaceRefactor.plan(root, edit, snapshots, startedAt);
+                    if (plan.targets().isEmpty()) { e.status.setText("No changes"); return; }
+                    if (!WorkspaceRefactor.preview(e, root, plan, "Rename Symbol: " + name)) {
+                        e.status.setText("Rename cancelled; no changes made");
+                        return;
+                    }
+                    WorkspaceRefactor.apply(e, plan, d);
+                } catch (Exception ex) { e.error(ex); }
+            }, SwingUtilities::invokeLater);
+        } catch (Exception ex) { e.error(ex); }
     }
 
     void format() { format(false); }

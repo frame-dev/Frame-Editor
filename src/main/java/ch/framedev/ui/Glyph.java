@@ -179,6 +179,12 @@ record Glyph(String id, int size) implements Icon {
                 line(g, 2, 9, 9, 2, 16, 9, 9, 16, 2, 9);
                 line(g, 12, 13, 20, 21, 22, 19, 14, 11);
             }
+            case "testExplorer" -> {
+                line(g, 8, 3, 16, 3);
+                line(g, 10, 3, 10, 10, 4, 19, 5, 21, 19, 21, 20, 19, 14, 10, 14, 3);
+                line(g, 7, 15, 17, 15);
+                g.drawOval(10, 17, 2, 2);
+            }
             case "debug" -> {
                 g.setColor(new Color(0x43bc82));
                 g.drawRoundRect(6, 6, 12, 15, 10, 10);

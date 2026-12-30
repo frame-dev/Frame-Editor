@@ -1,0 +1,157 @@
+package ch.framedev.ui;
+
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.*;
+
+/** Per-profile trust manifests; installed extension JARs remain shared. */
+final class ExtensionProfiles {
+    static final String DEFAULT = "Default";
+    private final Path file;
+    private String active;
+    private Map<String, Map<String, String>> profiles;
+
+    private ExtensionProfiles(Path file, String active, Map<String, Map<String, String>> profiles) {
+        this.file = file;
+        this.active = active;
+        this.profiles = profiles;
+    }
+
+    static boolean safeJar(String name) {
+        return name.matches("[a-zA-Z0-9_.-]+\\.jar") && !name.equals(".jar");
+    }
+
+    private static boolean validHash(String hash) {
+        return hash != null && hash.matches("[0-9a-f]{64}");
+    }
+
+    private static String validateName(String name) {
+        if (name == null || name.isBlank() || name.length() > 80 || name.chars().anyMatch(Character::isISOControl))
+            throw new IllegalArgumentException("Enter a profile name (1–80 characters).");
+        return name.strip();
+    }
+
+    static ExtensionProfiles open(Path directory) throws IOException {
+        Files.createDirectories(directory);
+        Path file = directory.resolve("profiles.json");
+        if (Files.exists(file)) {
+            try {
+                var root = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+                if (root.get("schema").getAsInt() != 1) throw new IllegalArgumentException("Unknown profile format");
+                String active = root.get("active").getAsString();
+                var profiles = new LinkedHashMap<String, Map<String, String>>();
+                for (var entry : root.getAsJsonObject("profiles").entrySet()) {
+                    String name = validateName(entry.getKey());
+                    if (!name.equals(entry.getKey()) || profiles.keySet().stream().anyMatch(name::equalsIgnoreCase))
+                        throw new IllegalArgumentException("Invalid or duplicate profile name");
+                    var map = new LinkedHashMap<String, String>();
+                    for (var item : entry.getValue().getAsJsonObject().entrySet()) {
+                        String hash = item.getValue().getAsString();
+                        if (!safeJar(item.getKey()) || !validHash(hash))
+                            throw new IllegalArgumentException("Invalid extension trust record");
+                        map.put(item.getKey(), hash);
+                    }
+                    profiles.put(name, map);
+                }
+                if (!profiles.containsKey(active)) throw new IllegalArgumentException("Missing active profile");
+                return new ExtensionProfiles(file, active, profiles);
+            } catch (RuntimeException ex) {
+                throw new IOException("Invalid extension profiles.json; restore or repair it before enabling extensions.", ex);
+            }
+        }
+        // Legacy file is left unchanged, so migration does not destroy prior trust records.
+        var legacy = new LinkedHashMap<String, String>();
+        Path enabled = directory.resolve("enabled.txt");
+        if (Files.isRegularFile(enabled)) {
+            for (String line : Files.readAllLines(enabled)) {
+                String[] parts = line.split("\\t", 2);
+                if (parts.length == 2 && safeJar(parts[0]) && validHash(parts[1])) legacy.put(parts[0], parts[1]);
+            }
+        }
+        var profiles = new LinkedHashMap<String, Map<String, String>>();
+        profiles.put(DEFAULT, legacy);
+        var result = new ExtensionProfiles(file, DEFAULT, profiles);
+        result.commit(DEFAULT, profiles);
+        return result;
+    }
+
+    String active() { return active; }
+    List<String> names() { return List.copyOf(profiles.keySet()); }
+    Map<String, String> enabled() { return Collections.unmodifiableMap(new LinkedHashMap<>(profiles.get(active))); }
+    Map<String, String> enabled(String profile) {
+        if (!profiles.containsKey(profile)) throw new IllegalArgumentException("Unknown profile: " + profile);
+        return Collections.unmodifiableMap(new LinkedHashMap<>(profiles.get(profile)));
+    }
+
+    private LinkedHashMap<String, Map<String, String>> copy() {
+        var result = new LinkedHashMap<String, Map<String, String>>();
+        profiles.forEach((name, enabled) -> result.put(name, new LinkedHashMap<>(enabled)));
+        return result;
+    }
+
+    void create(String name, boolean copyActive) throws IOException {
+        name = validateName(name);
+        if (profiles.keySet().stream().anyMatch(name::equalsIgnoreCase))
+            throw new IllegalArgumentException("A profile with that name exists.");
+        var next = copy();
+        next.put(name, copyActive ? new LinkedHashMap<>(enabled()) : new LinkedHashMap<>());
+        commit(name, next);
+    }
+
+    void rename(String name) throws IOException {
+        name = validateName(name);
+        if (name.equals(active)) return;
+        final String newName = name;
+        if (profiles.keySet().stream().anyMatch(p -> !p.equals(active) && p.equalsIgnoreCase(newName)))
+            throw new IllegalArgumentException("A profile with that name exists.");
+        var next = new LinkedHashMap<String, Map<String, String>>();
+        profiles.forEach((p, enabled) -> next.put(p.equals(active) ? newName : p, new LinkedHashMap<>(enabled)));
+        commit(newName, next);
+    }
+
+    void deleteActive() throws IOException {
+        if (profiles.size() == 1) throw new IllegalArgumentException("Keep at least one extension profile.");
+        var next = copy();
+        next.remove(active);
+        commit(next.keySet().iterator().next(), next);
+    }
+
+    void select(String name) throws IOException {
+        if (!profiles.containsKey(name)) throw new IllegalArgumentException("Unknown profile: " + name);
+        if (!active.equals(name)) commit(name, copy());
+    }
+
+    void enable(String jar, String hash) throws IOException {
+        if (!safeJar(jar) || !validHash(hash)) throw new IllegalArgumentException("Invalid extension trust record");
+        var next = copy();
+        next.get(active).put(jar, hash);
+        commit(active, next);
+    }
+
+    void disable(String jar) throws IOException {
+        var next = copy();
+        next.get(active).remove(jar);
+        commit(active, next);
+    }
+
+    private void commit(String newActive, Map<String, Map<String, String>> next) throws IOException {
+        var root = new JsonObject();
+        root.addProperty("schema", 1);
+        root.addProperty("active", newActive);
+        var manifests = new JsonObject();
+        next.forEach((name, enabled) -> {
+            var manifest = new JsonObject();
+            enabled.forEach(manifest::addProperty);
+            manifests.add(name, manifest);
+        });
+        root.add("profiles", manifests);
+        Sessions.write(file, new GsonBuilder().setPrettyPrinting().create().toJson(root) + "\n");
+        active = newActive;
+        profiles = next;
+    }
+}

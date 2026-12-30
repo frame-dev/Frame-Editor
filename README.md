@@ -88,7 +88,7 @@ For saved files up to one million characters, Frame can also ask a local languag
 - `servers.yml` maps language IDs to argument lists. For example, `python: [pyright-langserver, --stdio]`. Use an executable on PATH or its full path. Frame also checks `~/.framedev/tools/node_modules/.bin` and `~/.framedev/tools/jdtls/bin/jdtls`.
 - The language servers are separate installations from the JAR. For Java, extract Eclipse JDT LS into `~/.framedev/tools/jdtls`. For Python, JavaScript and TypeScript, with Node and npm installed, run `npm install --prefix "$HOME/.framedev/tools" pyright typescript@5.9.3 typescript-language-server`. Reload with **Ctrl+Shift+R**.
 - **Code → Language server manager** edits commands and can install supported servers into the Frame tools directory. Java installation uses curl and tar. Node-based servers require npm for installation.
-- Live diagnostics, definition lookup, references, renames, import edits and fixes depend on the server. Frame applies text edits to open buffers for review. It does not execute arbitrary server commands, rename files during refactoring or apply server snippets. Review all affected tabs before saving.
+- Live diagnostics, navigation, references, renames, import edits and fixes depend on the server. **Rename Symbol** (Shift+F6) previews project-wide edits before applying them. Frame supports safe, non-overwriting source-file renames returned by the language server and rejects out-of-project or stale changes. **Find All References** groups searchable results by file, with source snippets and navigation. Frame does not execute arbitrary server commands or apply server snippets.
 
 ## Run a file
 
@@ -103,12 +103,18 @@ Edit `runners.yml` to set a command per extension, such as `py: [python3, -u]` o
 - **Project → Run configurations** stores named commands per project. Put each argument on its own line. Use `{project}` and `{file}` in arguments and enter environment variables as `NAME=value`.
 - **Project → Maven / Gradle tasks** runs goals in the project folder, preferring a local wrapper. Only run builds for trusted projects.
 - **Project → Refresh Maven / Gradle dependencies** resolves dependencies with the project wrapper (Maven -U dependency:resolve or Gradle --refresh-dependencies dependencies) and requests a Java workspace refresh after a successful build. Saving files notifies active language servers, including updated build and package manifests. On Linux the completion overlay stays inside the editor, with keyboard selection and a bottom-right resize grip.
-- **Project → Git changes** shows branch status, staged changes and unstaged diffs using the Git executable. Stage the active file or commit the entire staged index after reviewing it.
-- **Ctrl+F8** toggles a line breakpoint. **Shift+F9** compiles a standalone Java file with debug information in a temporary directory and launches it through JDI. Use **F8** to step over, **F7** to step into, **F9** to resume and **Ctrl+F2** to stop. The debug panel shows program output and local variables. The debugger expects a main class matching the filename and does not resolve Maven or Gradle dependency classpaths.
+- **Project → Git changes** shows branch status, staged and unstaged colored diffs, and the last 100 commits. Select a conflicted file to compare Base/Ours/Theirs and edit the resolution. Saving a resolution never stages or commits it automatically. Stage selected changes or commit the reviewed staged index explicitly.
+- **Ctrl+F8** toggles a line breakpoint. **Shift+F9** compiles the active Java source with debug information in a temporary directory and launches it through JDI, using existing workspace source roots and local JAR/build output. Use **F8** to step over, **F7** to step into, **Shift+F8** to step out, **F9** to resume and **Ctrl+F2** to stop. The Debug panel shows output, navigable Call Stack, locals, arguments and inspectable object/array values. Breakpoints work across project source files and survive tab closure during the session. Debug requires a current source main class matching its filename; arbitrary Maven/Gradle launch profiles and full transitive dependency resolution are not yet supported.
+
+### Test Explorer and commands
+
+Open **Project → Test Explorer** or the flask icon in the activity bar. Discover tests in a trusted Maven/Gradle or Python project, select a class or test method, run selections or all discovered tests, and inspect output and per-test status. Python uses pytest in the project virtual environment when present, or the configured system Python; install pytest in that environment first. Reports are matched to the current run; missing reports are not reported as passing.
+
+Press **Ctrl+Shift+P** to open the Command Palette (Command+Shift+P on macOS). Search registered editor or enabled extension commands by name, category, shortcut, multiple words or acronym. Use Up/Down and Enter; Escape closes the palette. Recent actions appear first for an empty search.
 
 ## Explorer actions
 
-Right-click a file, folder or empty space in the explorer. **Shift+F10** opens the same menu for the selected item. Use **New** to create a file, directory or Java class. Java files use four spaces per indent, including the generated class body. Other file types use the tab size in Settings.
+Right-click a file, folder or empty space in the explorer. **Shift+F10** opens the same menu for the selected item. Use **New** to create a file, directory or Java class. Java defaults to four spaces per indent, including the generated class body. Configure Java and generic editor indentation independently in Settings. Dedicated formatters and new-file templates may use their own formatting rules.
 
 - **Cut**, **Copy** and **Paste** work on one file or folder at a time. **Ctrl+D** duplicates the saved version. Existing destinations are never overwritten.
 - **Copy Path** copies the absolute path, project-relative path or name. **Ctrl+Shift+C** copies the absolute path.
@@ -120,7 +126,7 @@ Right-click a file, folder or empty space in the explorer. **Shift+F10** opens t
 
 Use **Ctrl + mouse wheel** over the file explorer to resize filenames, icons and rows together. The explorer, editor and individual terminal tabs zoom independently. All editor tabs share one zoom level. **Ctrl+0** resets the focused area. Zoom lasts for the session.
 
-Open **File → Settings** with **Ctrl+,** or the gear icon. Change the theme, tab size, folding, line numbers, wrapping, wheel zoom, window layout, shell and keyboard shortcuts. Select a shortcut field and press the new combination, or use Backspace to clear it. **Save changes** validates and applies the preferences to the current workspace. The YAML writer may reformat changed files and remove comments. Use **View → Themes** to change the editor font and colors.
+Open **File → Settings** with **Ctrl+,** or the gear icon. Search settings and switch between categorized panels. Customize editor preferences, appearance, terminal, language-server commands, runners, executable paths, snippets, syntax, themes, file icons, and built-in command shortcuts. The Workbench page supports creating/reordering menu groups and adding/removing/reordering toolbar and activity-bar actions. Select a shortcut field and press a new combination, or Backspace to clear it. **Save changes** validates the draft before applying it; advanced YAML edits retain their text and comments. Extension commands remain available in the Command Palette; their global shortcut/menu assignments are not persisted in this version. Use **Extensions & Profiles** to manage extension enablement.
 
 ## Integrated terminal
 
@@ -181,6 +187,11 @@ Custom rules can use the syntax color names above. Use `key` or `attribute` for 
 Use **Project → Build & Run Project** (Ctrl+Shift+F5). Maven runs `package exec:java` with the chosen main class and stops on build failure; Gradle runs `build run` for applications. For libraries and custom tasks choose Maven / Gradle tasks. Project wrappers (.cmd/.bat on Windows, shell scripts on Linux/macOS) take priority; system tools are resolved through PATH, MAVEN_HOME, M2_HOME, GRADLE_HOME and SDKMAN. Java and other language completions work through the configured, separately installed language servers. Choose **Shades of Purple** via Themes. Saves stage a complete file before replacing the original; external changes prompt a confirmation.
 
 ## Extensions (API v1)
+
+### Extension profiles
+
+Open **View → Extensions**. Create a profile with any name, either empty or copied from the active profile. Switch, rename, or delete profiles in the same dialog; at least one profile must remain. The installed JARs are shared, but each profile has its own enabled extensions and verified SHA-256 records. Switching only unloads or activates the necessary extensions, refreshing the language support in open documents. Existing enabled extensions migrate into the initial default profile. Uninstalling a JAR affects all profiles; disabling it affects only the active profile.
+
 
 Use **View → Extensions** to install and explicitly enable trusted extension JARs. Plugins run with the same permissions as Frame (not sandboxed); enabled JARs are SHA-256 checked on launch. Plugins implement ch.framedev.extensions.FrameExtension, declare the implementation in META-INF/services/ch.framedev.extensions.FrameExtension, and use ExtensionContext to register palette commands, inspect the active text, edit the selection and open paths. A complete source example is in examples/hello-extension. This is Frame's own API, not VS Code extension compatibility.
 

@@ -75,13 +75,18 @@ public class Config {
         settings.number("width", 500, 10000);
         settings.number("height", 350, 10000);
         settings.number("tabSize", 1, 16);
+        settings.number("javaTabSize", 1, 16);
+        settings.flag("spaces");
+        settings.flag("javaSpaces");
         for (String k : List.of("wordWrap", "lineNumbers", "folding")) settings.flag(k);
         layout.flag("status");
         layout.flag("explorer");
         layout.number("explorerWidth", 80, 2000);
         if (!List.of("left", "right").contains(layout.str("explorerSide")))
             throw new IllegalArgumentException("explorerSide must be left or right");
+        layout.data().putIfAbsent("activityBar", read("layout", true).list("activityBar"));
         var ids = new ArrayList<>(layout.list("toolbar"));
+        ids.addAll(layout.list("activityBar"));
         var menus = layout.group("menus");
         for (String m : menus.data().keySet()) ids.addAll(menus.list(m));
         Set<KeyStroke> used = new HashSet<>();
@@ -118,6 +123,9 @@ public class Config {
         var defaults = read("settings", true);
         for (String id :
                 List.of(
+                        "javaTabSize",
+                        "javaSpaces",
+                        "spaces",
                         "restoreSession",
                         "autosave",
                         "minimap",
@@ -132,6 +140,7 @@ public class Config {
                         "shell",
                         "terminalFontSize"))
             settings.data().putIfAbsent(id, defaults.data().get(id));
+        if (Boolean.TRUE.equals(layout.data().get("workbenchCustomized"))) return;
         var menus = layout.group("menus");
         var bundled = read("layout", true);
         var defaultMenus = bundled.group("menus");
@@ -193,6 +202,9 @@ public class Config {
             if (!projectItems.contains("refreshDependencies")) projectItems.add("refreshDependencies");
             if (!projectItems.contains("forceRefreshDependencies")) projectItems.add("forceRefreshDependencies");
             if (!projectItems.contains("cleanWorkspace")) projectItems.add("cleanWorkspace");
+            if (!projectItems.contains("stepOut")) projectItems.add("stepOut");
+            if (!projectItems.contains("testExplorer")) projectItems.add("testExplorer");
+            if (!projectItems.contains("clearBreakpoints")) projectItems.add("clearBreakpoints");
             menus.data().put("Project", projectItems);
         }
         if (!keys.data().containsKey("runProject") &&
@@ -200,6 +212,7 @@ public class Config {
             keys.data().put("runProject", "ctrl shift F5");
         var previous = new HashSet<>(shortcuts.data().keySet());
         var additions = new ArrayList<String>();
+        additions.add("stepOut");
         if (!layout.data().containsKey("workbenchVersion")) {
             for (String title : List.of("Navigate", "Code", "Project", "Window")) {
                 var menu = defaultMenus.list(title);
@@ -268,38 +281,108 @@ public class Config {
 
     public void savePreferences(Set<String> actions, Map<Path, String> originals)
             throws IOException {
-        // Run exactly the same validation as a reload before replacing any files.
-        new Config(actions, false, source);
+        savePreferences(actions, originals, Map.of());
+    }
+
+    /**
+     * Validate and save the complete preferences draft as one transaction. Advanced YAML
+     * files retain their user-authored text and comments; unchanged files are not rewritten.
+     */
+    public void savePreferences(Set<String> actions, Map<Path, String> originals,
+                                Map<Path, String> advanced) throws IOException {
+        var candidate = Yaml.parse(source.dump());
         var disk = new Config(actions, false);
         var files = new LinkedHashMap<Path, String>();
+        for (var original : originals.entrySet()) {
+            var path = preferencePath(original.getKey());
+            if (!Files.readString(path).equals(original.getValue()))
+                throw new IOException(path.getFileName() + " changed on disk. Reopen Settings to load the changes.");
+        }
+        for (var entry : advanced.entrySet()) {
+            Path path = preferencePath(entry.getKey());
+            if (!originals.containsKey(path))
+                throw new IOException("Missing original settings snapshot for " + path.getFileName());
+            String key = HOME.relativize(path).toString().replace(File.separatorChar, '/');
+            if (List.of("settings.yml", "layout.yml", "keybindings.yml").contains(key))
+                throw new IOException("Use the settings controls to edit " + key);
+            if (entry.getValue().equals(originals.get(path))) continue;
+            try {
+                var edited = Yaml.parse(entry.getValue());
+                String group = key.contains("/") ? key : key.substring(0, key.length() - 4);
+                if (group.equals("executables")) {
+                    for (String executable : edited.data().keySet()) {
+                        if (!executable.matches("[a-zA-Z0-9_.-]+"))
+                            throw new IllegalArgumentException("Invalid executable name " + executable);
+                        if (!Path.of(Platform.expandEnvironment(edited.str(executable))).isAbsolute())
+                            throw new IllegalArgumentException("Use an absolute path for " + executable);
+                    }
+                } else if (group.equals("servers")) {
+                    for (String server : edited.data().keySet())
+                        if (edited.list(server).isEmpty())
+                            throw new IllegalArgumentException("Missing command for " + server);
+                }
+                // Associate schema errors with the edited file before cross-file validation.
+                if (group.equals("runners")) new Runners(edited);
+                if (group.equals("completions")) new Completions(edited);
+                if (group.equals("icons"))
+                    for (String extension : edited.data().keySet()) edited.str(extension);
+                if (group.startsWith("themes/")) new Theme(edited);
+                if (group.startsWith("languages/")) Language.from(edited);
+                candidate.data().put(group, edited.data());
+                files.put(path, entry.getValue());
+            } catch (RuntimeException ex) {
+                throw new IllegalArgumentException(key + ": " + ex.getMessage(), ex);
+            }
+        }
+        // Run the same validation as reload, including language rules and theme colors,
+        // duplicate theme names/extensions, runners, menus and keybindings.
+        var validated = new Config(actions, false, candidate);
         for (String key : List.of("settings", "layout", "keybindings")) {
-            var path = HOME.resolve(key + ".yml");
-            if (!Files.readString(path).equals(originals.get(path)))
-                throw new IOException(
-                        path.getFileName()
-                                + " changed on disk. Reopen Settings to load the changes.");
-            var updated = source.group(key);
-            if (!updated.equals(disk.source.group(key))) files.put(path, updated.dump());
+            Path path = HOME.resolve(key + ".yml");
+            if (!originals.containsKey(path))
+                throw new IOException("Missing original settings snapshot for " + key);
+            var updated = validated.source.group(key);
+            if (!updated.dump().equals(disk.source.group(key).dump())) files.put(path, updated.dump());
         }
         if (files.containsKey(HOME.resolve("keybindings.yml"))
                 && !Yaml.read(HOME.resolve("layout.yml")).data().containsKey("workbenchVersion"))
-            files.put(HOME.resolve("layout.yml"), layout.dump());
+            files.put(HOME.resolve("layout.yml"), validated.layout.dump());
+
         var saved = new ArrayList<Path>();
         try {
             for (var entry : files.entrySet()) {
+                // Recheck immediately before replacing each file, in case an external
+                // editor changed it while validation or earlier writes were running.
+                if (!Files.readString(entry.getKey()).equals(originals.get(entry.getKey())))
+                    throw new IOException(entry.getKey().getFileName() + " changed on disk. Reopen Settings.");
                 replace(entry.getKey(), entry.getValue());
                 saved.add(entry.getKey());
             }
         } catch (IOException ex) {
             for (var path : saved) {
                 try {
-                    replace(path, originals.get(path));
-                } catch (IOException rollback) {
-                    ex.addSuppressed(rollback);
+                    // Avoid overwriting an independent edit made after our write.
+                    if (Files.readString(path).equals(files.get(path))) replace(path, originals.get(path));
+                    else ex.addSuppressed(new IOException("Cannot roll back externally modified " + path.getFileName()));
                 }
+                catch (IOException rollback) { ex.addSuppressed(rollback); }
             }
             throw ex;
         }
+    }
+
+    private static Path preferencePath(Path requested) throws IOException {
+        Path root = HOME.toAbsolutePath().normalize();
+        Path path = requested.toAbsolutePath().normalize();
+        if (!path.startsWith(root)) throw new IOException("Configuration path outside Frame Editor");
+        String key = root.relativize(path).toString().replace(File.separatorChar, '/');
+        if (!List.of("settings.yml", "layout.yml", "keybindings.yml", "runners.yml",
+                "servers.yml", "completions.yml", "icons.yml", "executables.yml").contains(key)
+                && !key.matches("(themes|languages)/[^/]+\\.yml"))
+            throw new IOException("Unsupported configuration file " + key);
+        if (!Files.isRegularFile(path) || !path.toRealPath().startsWith(root.toRealPath()))
+            throw new IOException("Invalid configuration file " + key);
+        return path;
     }
 
     private static void replace(Path path, String text) throws IOException {
@@ -307,7 +390,11 @@ public class Config {
         Path temp = Files.createTempFile(file.getParent(), ".preferences-", ".tmp");
         try {
             Files.writeString(temp, text);
-            Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
+            try {
+                Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException ex) {
+                Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
+            }
         } finally {
             Files.deleteIfExists(temp);
         }

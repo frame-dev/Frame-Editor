@@ -20,15 +20,17 @@ import javax.swing.event.*;
 
 final class ProjectTools {
     private final Editor e;
+    private final CommandPalette palette;
 
     ProjectTools(Editor editor) {
         e = editor;
+        palette = new CommandPalette(editor);
     }
 
     void register() {
         new JavaProjects(e).register();
         var a = e.actions;
-        a.register("palette", "Command palette…", () -> picker(false));
+        a.register("palette", "Command palette…", palette::show);
         a.register("quickOpen", "Go to file…", () -> picker(true));
         a.register("searchProject", "Find in project…", this::search);
         a.register("git", "Git changes…", () -> new Git(e).show());

@@ -3,6 +3,7 @@ explorer: true
 explorerSide: left
 explorerWidth: 235
 status: true
+activityBar: [explorer, searchProject, structure, git, testExplorer, build, problems, terminal]
 toolbar: [new, open, folder, save, undo, redo, find, run, runProject, stopRun, debug, stopDebug, terminal, themes, settings]
 menus:
   File: [new, newJava, open, folder, save, saveAs, run, close, closeProject, settings, exit]
@@ -10,5 +11,5 @@ menus:
   View: [explorer, terminal, newTerminal, wrap, resetZoom, syntax, themes, extensions, config, backToProject, reload]
   Navigate: [everywhere, palette, back, forward, goLine, structure, quickOpen, searchProject, definition, declaration, typeDefinition, implementation, references, renameSymbol, breadcrumbs]
   Code: [format, formatWith, duplicate, quickFix, problems, servers, rainbow, guides, clearCarets]
-  Project: [newJava, addJars, runConfig, runProject, stopRun, build, refreshDependencies, forceRefreshDependencies, cleanWorkspace, gradle, git, breakpoint, debug, resume, step, stepInto, stopDebug, recent]
+  Project: [newJava, addJars, runConfig, runProject, stopRun, build, refreshDependencies, forceRefreshDependencies, cleanWorkspace, gradle, git, testExplorer, breakpoint, clearBreakpoints, debug, resume, step, stepInto, stepOut, stopDebug, recent]
   Window: [splitRight, splitDown, unsplit, minimap, preview, icons]

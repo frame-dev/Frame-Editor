@@ -2,6 +2,9 @@ theme: Shades of Purple
 width: 1120
 height: 740
 tabSize: 4
+spaces: false
+javaTabSize: 4
+javaSpaces: true
 wordWrap: false
 lineNumbers: true
 folding: true

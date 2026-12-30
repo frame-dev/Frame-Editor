@@ -48,6 +48,7 @@ public class Editor extends JFrame {
     final ProjectTools project = new ProjectTools(this);
     final CodeTools code = new CodeTools(this);
     final Debugger debugger = new Debugger(this);
+    final TestExplorer tests = new TestExplorer(this);
     private final ExtensionHost extensions = new ExtensionHost(this);
     private int terminalHeight = 250;
     private final KeyEventDispatcher completionKeys = this::dispatchLinuxCompletion;
@@ -181,6 +182,10 @@ public class Editor extends JFrame {
     }
 
     void folder(Path path) {
+        if (tests.hasActiveRun()) {
+            showMessageDialog(this, "Stop the active test run before switching projects.", "Open Project", INFORMATION_MESSAGE);
+            return;
+        }
         if (!Files.isDirectory(path)) {
             error(new IOException("Missing folder " + path));
             return;
@@ -188,6 +193,7 @@ public class Editor extends JFrame {
         configReturnFolder=null;
         actions.get("backToProject").setEnabled(false);
         explorer.showFolder(path, this::open);
+        tests.close();
         sessions.remember(explorer.directory());
         servers.close();
         documents.values().forEach(this::configure);
@@ -203,6 +209,7 @@ public class Editor extends JFrame {
         project.register();
         code.register();
         debugger.register();
+        tests.register();
         actions.register("extensions", "Extensions", extensions::show);
         actions.register("recent", "Recent projects…", sessions::choose);
         actions.register("new", "New", () -> open(null));
@@ -399,7 +406,7 @@ public class Editor extends JFrame {
             workspace.setTopComponent(split);
         } else workspace.setTopComponent(center);
         var rail = navigation.rail();
-        root.add(rail, BorderLayout.WEST);
+        if (!l.list("activityBar").isEmpty()) root.add(rail, BorderLayout.WEST);
         root.add(workspace);
         root.addComponentListener(
                 new ComponentAdapter() {
@@ -564,11 +571,12 @@ public class Editor extends JFrame {
         views.style(d);
         d.area.setLineWrap(wrap);
         boolean javaFile = "text/java".equals(d.area.getSyntaxEditingStyle());
-        d.area.setTabSize(javaFile ? 4 : config.settings.number("tabSize", 1, 16));
-        d.area.setTabsEmulated(javaFile);
+        d.area.setTabSize(config.settings.number(javaFile ? "javaTabSize" : "tabSize", 1, 16));
+        d.area.setTabsEmulated(config.settings.flag(javaFile ? "javaSpaces" : "spaces"));
         d.area.setCodeFoldingEnabled(config.settings.flag("folding"));
         d.pane.setLineNumbersEnabled(config.settings.flag("lineNumbers"));
         config.theme.paint(d, zoom.size(config.theme.fontSize()));
+        debugger.attach(d);
         // Syntax and look-and-feel changes can replace the focused input map.
         bindShortcuts(d);
     }
@@ -994,8 +1002,8 @@ public class Editor extends JFrame {
     }
 
     void closeProject() {
-        if (terminals.hasActiveRuns() || actions.get("stopDebug").isEnabled()) {
-            showMessageDialog(this, "Stop the running build, program or debugger before closing this project.",
+        if (terminals.hasActiveRuns() || tests.hasActiveRun() || actions.get("stopDebug").isEnabled()) {
+            showMessageDialog(this, "Stop the running build, program, test or debugger before closing this project.",
                     "Close Project", INFORMATION_MESSAGE);
             return;
         }
@@ -1004,6 +1012,7 @@ public class Editor extends JFrame {
         if (terminals.getTabCount() > 0 && showConfirmDialog(this, "Close project terminal tabs as well?",
                 "Close Project", YES_NO_OPTION) != YES_OPTION) return;
         terminals.closeAll();
+        tests.close();
         for (var d : open) removeTab(d);
         servers.close();
         configReturnFolder=null;
@@ -1030,6 +1039,7 @@ public class Editor extends JFrame {
         sessions.close();
         extensions.close();
         debugger.stop();
+        tests.close();
         navigation.dispose();
         views.close();
         documents

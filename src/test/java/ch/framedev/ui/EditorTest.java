@@ -1403,4 +1403,113 @@ class EditorTest {
         robot.keyRelease(KeyEvent.VK_CONTROL);
         robot.waitForIdle();
     }
+
+    @Test
+    void semanticRenamePreviewAndReferences(@TempDir Path project) throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        Path folder = Files.createDirectories(project.resolve("src/demo"));
+        String declaration = "package demo; public class Original {}";
+        String usage = "package demo; class Use { Original value; }";
+        Path first = Files.writeString(folder.resolve("Original.java"), declaration).toRealPath();
+        Path second = Files.writeString(folder.resolve("Use.java"), usage).toRealPath();
+        Path renamed = first.resolveSibling("Renamed.java");
+        Editor editor = onEdt(() -> {
+            var e = new Editor(new String[0]);
+            e.folder(project);
+            e.open(second); e.open(first); e.setVisible(true);
+            return e;
+        });
+        try {
+            var tab = onEdt(editor::current);
+            var pos = new org.eclipse.lsp4j.Position(0, declaration.indexOf("Original")+2);
+            assertNotNull(tab.server, "Java language server");
+            // Wait for actual cross-file semantic indexing, not an arbitrary delay.
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(120);
+            boolean ready = false;
+            while (!ready && System.nanoTime() < deadline) {
+                try {
+                    var result = tab.server.query(declaration, (s,id) -> s.references(
+                            new org.eclipse.lsp4j.ReferenceParams(id,pos,new org.eclipse.lsp4j.ReferenceContext(true))),45)
+                            .get(80,TimeUnit.SECONDS);
+                    ready = result != null && result.stream().anyMatch(loc -> loc.getUri().equals(second.toUri().toString()));
+                } catch (java.util.concurrent.ExecutionException ex) {
+                    if (!(ex.getCause() instanceof java.util.concurrent.TimeoutException)) throw ex;
+                }
+                if(!ready) Thread.sleep(200);
+            }
+            assertTrue(ready, "JDT must resolve the cross-file class reference");
+            onEdt(() -> {
+                tab.area.setCaretPosition(pos.getCharacter());
+                editor.actions.get("references").actionPerformed(null);
+                return null;
+            });
+            await(() -> findComponent(editor.terminals, JTree.class, "referencesTree") != null,75,"Reference results did not open");
+            onEdt(() -> {
+                var tree=findComponent(editor.terminals,JTree.class,"referencesTree");
+                var root=(javax.swing.tree.DefaultMutableTreeNode)tree.getModel().getRoot();
+                assertEquals(2, root.getChildCount(), "Reference entries grouped by both source files");
+                var filter=findComponent(editor.terminals,JTextField.class,"referenceFilter");
+                filter.setText("Use.java");
+                root=(javax.swing.tree.DefaultMutableTreeNode)tree.getModel().getRoot();
+                assertEquals(1,root.getChildCount(), "Reference file filter");
+                tree.setSelectionRow(1);
+                tree.getActionMap().get("navigateReference").actionPerformed(null);
+                assertEquals(second, editor.current().path);
+                assertEquals("Original",editor.current().area.getSelectedText());
+                editor.select(tab);
+                tab.area.setCaretPosition(pos.getCharacter());
+                return null;
+            });
+            for (boolean apply : new boolean[]{false,true}) {
+                SwingUtilities.invokeLater(() -> editor.actions.get("renameSymbol").actionPerformed(null));
+                await(() -> {
+                    for (Window w : editor.getOwnedWindows())
+                        if (w instanceof JDialog dialog && dialog.isShowing() && "Rename Symbol".equals(dialog.getTitle())) {
+                            var options=findComponent(dialog,JOptionPane.class,null);
+                            options.setInputValue("Renamed"); options.setValue(JOptionPane.OK_OPTION);
+                            return true;
+                        }
+                    return false;
+                });
+                await(() -> {
+                    for (Window w : editor.getOwnedWindows())
+                        if (w instanceof JDialog dialog && dialog.isShowing() && "Rename Symbol: Renamed".equals(dialog.getTitle())) {
+                            var options=findComponent(dialog,JOptionPane.class,null);
+                            var files=findComponent(dialog,JList.class,"refactoringFiles");
+                            assertEquals(2,files.getModel().getSize());
+                            var before=findComponent(dialog,JTextArea.class,"refactoringBefore");
+                            var after=findComponent(dialog,JTextArea.class,"refactoringAfter");
+                            assertTrue(before.getText().contains("Original"));
+                            assertTrue(after.getText().contains("Renamed"));
+                            assertTrue(Files.exists(first)); assertFalse(Files.exists(renamed));
+                            options.setValue(apply ? "Apply" : "Cancel");
+                            return true;
+                        }
+                    return false;
+                },75,"Semantic rename preview did not appear");
+                if(!apply) {
+                    await(() -> editor.status.getText().contains("cancelled"));
+                    assertEquals(declaration,Files.readString(first));
+                    assertEquals(usage,Files.readString(second));
+                    assertEquals(declaration,onEdt(tab.area::getText));
+                }
+            }
+            await(() -> Files.exists(renamed) && tab.area.getText().contains("class Renamed"));
+            onEdt(() -> {
+                assertFalse(Files.exists(first));
+                assertEquals(renamed, tab.path);
+                var other=editor.documents.values().stream().filter(d->second.equals(d.path)).findFirst().orElseThrow();
+                assertTrue(other.area.getText().contains("Renamed value"));
+                assertTrue(tab.dirty && other.dirty);
+                assertTrue(editor.save(tab,false)); assertTrue(editor.save(other,false));
+                return null;
+            });
+            assertTrue(Files.readString(renamed).contains("class Renamed"));
+            assertTrue(Files.readString(second).contains("Renamed value"));
+            System.out.println("NATIVE EDITOR REFERENCES AND RENAME PREVIEW APPLY/CANCEL VERIFIED");
+        } finally {
+            onEdt(() -> { for(Window w:editor.getOwnedWindows()) w.dispose(); editor.dispose(); return null; });
+        }
+    }
+
 }

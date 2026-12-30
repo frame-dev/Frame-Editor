@@ -214,6 +214,8 @@ public final class LanguageServers implements AutoCloseable {
             session.attached.add(this);
         }
 
+        public int documentVersion() { return version; }
+
         public boolean available() {
             return !session.stopped;
         }
@@ -296,6 +298,18 @@ public final class LanguageServers implements AutoCloseable {
                         }
                     });
             return result.orTimeout(Math.max(48,timeoutSeconds+35), TimeUnit.SECONDS);
+        }
+
+        /** Prepare/validate renames when the server advertises support, then request the semantic edit. */
+        public CompletableFuture<WorkspaceEdit> rename(String text, Position position, String newName) {
+            return query(text, (service, id) -> {
+                if (!session.prepareRename) return service.rename(new RenameParams(id, position, newName));
+                return service.prepareRename(new PrepareRenameParams(id, position)).thenCompose(prepared -> {
+                    if (prepared == null)
+                        return CompletableFuture.failedFuture(new IllegalArgumentException("Selected symbol cannot be renamed"));
+                    return service.rename(new RenameParams(id, position, newName));
+                });
+            }, 45);
         }
 
         public void sync(String text) {
@@ -382,6 +396,7 @@ public final class LanguageServers implements AutoCloseable {
         private LanguageServer server;
         private org.eclipse.lsp4j.jsonrpc.Endpoint endpoint;
         private boolean incremental;
+        private boolean prepareRename;
         private volatile WorkspaceWatcher watcher;
         private final ScheduledExecutorService changes = Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().factory());
         private final Map<Path, FileChangeType> pendingChanges = new LinkedHashMap<>();
@@ -575,7 +590,17 @@ public final class LanguageServers implements AutoCloseable {
                                                 "refactor"))));
                 text.setCodeAction(actions);
                 text.setPublishDiagnostics(new PublishDiagnosticsCapabilities());
-                text.setRename(new RenameCapabilities());
+                var rename = new RenameCapabilities();
+                rename.setPrepareSupport(true);
+                text.setRename(rename);
+                var workspace = new WorkspaceClientCapabilities();
+                var workspaceEdit = new WorkspaceEditCapabilities(true);
+                // JDT LS checks all three operations together, even for its rename response.
+                // Frame validates each returned operation before preview/apply and rejects
+                // unsupported create/delete, so a server cannot silently change the filesystem.
+                workspaceEdit.setResourceOperations(jdt ? List.of("create", "rename", "delete") : List.of("rename"));
+                workspace.setWorkspaceEdit(workspaceEdit);
+                caps.setWorkspace(workspace);
                 text.setFormatting(new FormattingCapabilities());
                 caps.setTextDocument(text);
                 params.setCapabilities(caps);
@@ -586,11 +611,11 @@ public final class LanguageServers implements AutoCloseable {
                     Files.createDirectories(phpCache);
                     params.setInitializationOptions(Map.of("storagePath", phpCache.toString()));
                 }
-                var sync =
-                        server.initialize(params)
-                                .get(30, TimeUnit.SECONDS)
-                                .getCapabilities()
-                                .getTextDocumentSync();
+                var serverCapabilities = server.initialize(params).get(30, TimeUnit.SECONDS).getCapabilities();
+                var renameProvider = serverCapabilities.getRenameProvider();
+                prepareRename = renameProvider != null && renameProvider.isRight()
+                        && Boolean.TRUE.equals(renameProvider.getRight().getPrepareProvider());
+                var sync = serverCapabilities.getTextDocumentSync();
                 if (sync != null)
                     incremental =
                             (sync.isLeft() ? sync.getLeft() : sync.getRight().getChange())

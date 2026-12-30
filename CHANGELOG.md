@@ -2,6 +2,17 @@
 
 ## Current development build
 
+### IDE workbench
+- Command Palette with category and shortcut labels, acronym and multi-word matching, recent commands, keyboard navigation and live extension commands.
+- Java JDI debugger with cross-class breakpoints, local/argument and object/array inspection, navigable Call Stack, Step Out and breakpoint management.
+- Test Explorer for Maven/Gradle JUnit and pytest with individual or grouped runs, output, cancellation and reported per-test states.
+- Git changes and commit history with colored diffs, explicit staging, and an editable conflict-resolution view; no automatic staging or committing.
+- Semantic project-wide rename with a reviewable workspace edit preview, supported safe source-file renames and grouped, searchable Find All References.
+- User-created extension profiles with independent trusted enabled JARs and shared installed extensions.
+- Searchable Settings, editable menu/toolbar/activity-bar order and keyboard shortcuts, advanced configuration editing with validation before saving.
+
+## Frame Editor 1.0.0 (Build 11)
+
 ### Linux editor
 - Use an in-editor completion overlay on Linux, avoiding native popup focus loss on Wayland/XWayland.
 - Adaptive popup sizing, visible keyboard selection, resize grip, mouse selection, Enter/Tab insertion, Ctrl+Space and Ctrl+Shift+Space.

@@ -17,6 +17,9 @@ class ReleaseGateTest(unittest.TestCase):
         return [{"name": name, "state": "uploaded", "size": 10, "digest": "sha256:" + "a" * 64}
                 for name in names]
 
+    def test_changelog_excludes_previous_release(self):
+        value = "# Changelog\n\n## Current development build\n\n### IDE\n- New feature\n\n## Build 11\n- Old feature"
+        self.assertEqual("### IDE\n- New feature", release.current_changelog(value))
     def test_complete_release(self):
         native, _, required = release.validate_assets(self.assets())
         self.assertEqual(4, len(native))

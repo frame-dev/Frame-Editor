@@ -31,6 +31,7 @@ breakpoint: ctrl F8
 resume: F9
 step: F8
 stepInto: F7
+stepOut: shift F8
 stopDebug: ctrl F2
 preview: ctrl alt V
 structure: ctrl F12

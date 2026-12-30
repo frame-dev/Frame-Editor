@@ -96,6 +96,11 @@ def validate_assets(assets):
     return native, by_name, required
 
 
+def current_changelog(text):
+    """Return only the current changes, not already published release sections."""
+    _, heading, remainder = text.partition("## Current development build")
+    return re.split(r"(?m)^##\s+", remainder, maxsplit=1)[0].strip() if heading else ""
+
 def notes(assets, version, build, sha, repo, run_url):
     native, by_name, required = validate_assets(assets)
     lines = [
@@ -129,7 +134,7 @@ def notes(assets, version, build, sha, repo, run_url):
     ]
     changelog = ROOT / "CHANGELOG.md"
     if changelog.is_file():
-        body = changelog.read_text(encoding="utf-8").partition("## Current development build")[2].strip()
+        body = current_changelog(changelog.read_text(encoding="utf-8"))
         if body:
             lines[-1:] = ["## What's new", "", body, "", "## Changes in recent commits"]
     # Commit subjects are data only; use a simple bullet list, not a shell command.
