@@ -397,8 +397,17 @@ final class CodeTools {
         }
         popup.addSeparator();
         popup.add(navigate);
+        var contributed=new JMenu("Extension Actions");contributed.setVisible(false);popup.add(contributed);
         popup.addPopupMenuListener(new javax.swing.event.PopupMenuListener() {
-            public void popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent event) { navigate.setEnabled(d.server != null); }
+            public void popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent event) {
+                navigate.setEnabled(d.server != null);contributed.removeAll();
+                e.actions.forEach((id,action)->{
+                    if(!Boolean.TRUE.equals(action.getValue(Workspace.EXTENSION_CONTEXT)))return;
+                    var item=new JMenuItem(String.valueOf(action.getValue(Action.NAME)));item.setEnabled(action.isEnabled());
+                    item.addActionListener(click->{e.select(d);action.actionPerformed(click);});contributed.add(item);
+                });
+                contributed.setVisible(contributed.getItemCount()>0);
+            }
             public void popupMenuWillBecomeInvisible(javax.swing.event.PopupMenuEvent event) {}
             public void popupMenuCanceled(javax.swing.event.PopupMenuEvent event) {}
         });

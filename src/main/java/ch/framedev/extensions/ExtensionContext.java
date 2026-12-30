@@ -59,6 +59,18 @@ public interface ExtensionContext {
     default void showRightToolPanel(String id,String title,javax.swing.JComponent panel) { showToolPanel(id,title,panel); }
     /** Open or reveal an extension-owned console, default bottom; EDT after activation only. */
     default ExtensionConsole openConsole(String id,String title) { throw new UnsupportedOperationException("Extension consoles are unavailable"); }
+    /** Initial placement only; the user's persisted dock preference takes priority. */
+    enum DockPosition { LEFT, RIGHT, BOTTOM }
+    default void showToolPanel(String id,String title,javax.swing.JComponent panel,DockPosition position) { showToolPanel(id,title,panel); }
+    /** Open a console with an initial dock position; saved position remains authoritative. */
+    default ExtensionConsole openConsole(String id,String title,DockPosition position) { return openConsole(id,title); }
+    enum ActionPlacement { MENU, TOOLBAR, ACTIVITY, EDITOR_CONTEXT }
+    /** Registration during activation. Desktop shortcut is optional and never overrides an existing binding. */
+    default void registerWorkbenchAction(String id,String title,java.util.Set<ActionPlacement> placements,String shortcut,Runnable action) { registerCommand(id,title,action); }
+    enum WorkspaceEventType { PROJECT_CHANGED, ACTIVE_FILE_CHANGED }
+    record WorkspaceEvent(WorkspaceEventType type,java.nio.file.Path project,java.nio.file.Path activeFile) {}
+    /** Subscribe during activation; callbacks run on the EDT and cease when disabled. */
+    default void onWorkspaceEvent(java.util.function.Consumer<WorkspaceEvent> listener) { throw new UnsupportedOperationException(); }
     /** Remove the extension-owned panel without affecting other tools. */
     default void hideToolPanel(String id) { throw new UnsupportedOperationException(); }
     /** Install a platform-selected, checksum-pinned tool into the extension's Frame-local directory. Worker thread only. */

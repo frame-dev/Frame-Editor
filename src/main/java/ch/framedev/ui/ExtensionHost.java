@@ -38,6 +38,19 @@ final class ExtensionHost implements AutoCloseable {
     private final Map<String,List<FormatterEntry>> formatters = new LinkedHashMap<>();
     List<FormatterEntry> formatters(String language) { return formatters.values().stream().flatMap(List::stream).filter(f -> f.language().equalsIgnoreCase(language)).toList(); }
     private record Loaded(URLClassLoader loader, Lifetime lifetime, List<FrameExtension> plugins, List<String> actions, List<ProvisionTask> provisioners, Map<String,String> panels, Map<String,ExtensionConsolePanel> consoles) {}
+    private final Map<String,List<java.util.function.Consumer<ExtensionContext.WorkspaceEvent>>> workbenchEvents=new LinkedHashMap<>();
+    private Path eventProject,eventFile;
+    void workspaceChanged(){
+        Path project=editor.projectDirectory(),file=editor.current()==null?null:editor.current().path;
+        var events=new ArrayList<ExtensionContext.WorkspaceEvent>();
+        if(!Objects.equals(eventProject,project))events.add(new ExtensionContext.WorkspaceEvent(ExtensionContext.WorkspaceEventType.PROJECT_CHANGED,project,file));
+        if(!Objects.equals(eventFile,file))events.add(new ExtensionContext.WorkspaceEvent(ExtensionContext.WorkspaceEventType.ACTIVE_FILE_CHANGED,project,file));
+        eventProject=project;eventFile=file;
+        if(!events.isEmpty()){
+            var listeners=workbenchEvents.values().stream().flatMap(List::stream).toList();
+            SwingUtilities.invokeLater(()->events.forEach(event->listeners.forEach(listener->listener.accept(event))));
+        }
+    }
     private static final class ProvisionTask {
         final String id,title;
         final ExtensionContext.Provisioner callback;
@@ -280,6 +293,7 @@ final class ExtensionHost implements AutoCloseable {
         var stagedThemes = new LinkedHashMap<String,ThemeContribution>();
         var installedThemes = new ArrayList<ThemeContribution>();
         var commands = new ArrayList<String>();
+        var stagedEvents=new ArrayList<java.util.function.Consumer<ExtensionContext.WorkspaceEvent>>();
         var panels = new LinkedHashMap<String,String>();
         var consoles = new LinkedHashMap<String,ExtensionConsolePanel>();
         var contributed = new LinkedHashMap<String,List<String>>();
@@ -349,7 +363,8 @@ final class ExtensionHost implements AutoCloseable {
                         Path file=dataDirectory().resolve(key(id)+".txt");
                         synchronized(ExtensionHost.this){if(value==null)Files.deleteIfExists(file);else Sessions.write(file,value);}
                     }
-                    public ExtensionConsole openConsole(String id,String title){
+                    public ExtensionConsole openConsole(String id,String title){ return openConsole(id,title,ExtensionContext.DockPosition.BOTTOM); }
+                    public ExtensionConsole openConsole(String id,String title,ExtensionContext.DockPosition position){
                         requireUi();if(lifetime.initializing)throw new IllegalStateException("Open consoles from commands after activation");
                         String panelKey=plugin.id()+"."+key(id);
                         var existing=consoles.get(panelKey);
@@ -363,7 +378,7 @@ final class ExtensionHost implements AutoCloseable {
                             }
                         });
                         ref[0]=console;
-                        showToolPanel(id,title,console);
+                        showToolPanel(id,title,console,position);
                         consoles.put(panelKey,console);
                         editor.terminals.docks.onHide(console,console::close);
                         return console;
@@ -378,11 +393,32 @@ final class ExtensionHost implements AutoCloseable {
                         editor.terminals.panel(caption,Objects.requireNonNull(panel));
                     }
                     public void showRightToolPanel(String id,String title,JComponent panel){
-                        requireUi();
+                        showToolPanel(id,title,panel,ExtensionContext.DockPosition.RIGHT);
+                    }
+                    public void showToolPanel(String id,String title,JComponent panel,ExtensionContext.DockPosition position){
+                        requireUi();if(lifetime.initializing)throw new IllegalStateException("Open tool panels from commands after activation");
                         String panelKey=plugin.id()+"."+key(id);
                         String caption=plugin.name()+": "+title+" ["+panelKey+"]";
-                        if(!editor.terminals.docks.hasPreference(caption))editor.terminals.docks.pin(caption,DockManager.Position.RIGHT);
+                        if(!editor.terminals.docks.hasPreference(caption))editor.terminals.docks.pin(caption,DockManager.Position.valueOf(position.name()));
                         showToolPanel(id,title,panel);
+                    }
+                    public void registerWorkbenchAction(String id,String title,Set<ExtensionContext.ActionPlacement> placements,String shortcut,Runnable action){
+                        requireUi();if(!lifetime.initializing)throw new IllegalStateException("Register workbench actions during activation");
+                        var locations=Set.copyOf(placements);
+                        KeyStroke stroke=shortcut==null||shortcut.isBlank()?null:ch.framedev.config.Platform.shortcut(shortcut);
+                        if(shortcut!=null&&!shortcut.isBlank()&&stroke==null)throw new IllegalArgumentException("Invalid shortcut");
+                        registerCommand(id,title,action);
+                        var registered=editor.actions.get("extension."+plugin.id()+"."+id);
+                        registered.putValue(Workspace.EXTENSION_MENU,locations.contains(ExtensionContext.ActionPlacement.MENU));
+                        registered.putValue(Workspace.EXTENSION_TOOLBAR,locations.contains(ExtensionContext.ActionPlacement.TOOLBAR));
+                        registered.putValue(Workspace.EXTENSION_ACTIVITY,locations.contains(ExtensionContext.ActionPlacement.ACTIVITY));
+                        registered.putValue(Workspace.EXTENSION_CONTEXT,locations.contains(ExtensionContext.ActionPlacement.EDITOR_CONTEXT));
+                        registered.putValue(Workspace.EXTENSION_SHORTCUT,stroke);
+                    }
+                    public void onWorkspaceEvent(java.util.function.Consumer<ExtensionContext.WorkspaceEvent> listener){
+                        requireUi();if(!lifetime.initializing)throw new IllegalStateException("Register workspace events during activation");
+                        Objects.requireNonNull(listener);
+                        stagedEvents.add(event->{if(lifetime.live)try{listener.accept(event);}catch(RuntimeException|LinkageError|AssertionError ex){rethrowFatal(ex);editor.error(new IOException("Extension workspace listener failed",ex));}});
                     }
                     public void hideToolPanel(String id){
                         requireUi();String panelKey=plugin.id()+"."+key(id);
@@ -527,6 +563,8 @@ final class ExtensionHost implements AutoCloseable {
             nativeInstallers.put(name,artifacts);
             formatters.put(name,stagedFormatters);
             runners.put(name,stagedRunners);
+            workbenchEvents.put(name,List.copyOf(stagedEvents));
+            refreshWorkbench(commands);
         } catch (Exception | LinkageError | ServiceConfigurationError | AssertionError ex) {
             rethrowFatal(ex);
             lifetime.stop();
@@ -544,10 +582,19 @@ final class ExtensionHost implements AutoCloseable {
         }
     }
 
+    private boolean hasWorkbench(List<String> commands){
+        return commands.stream().map(editor.actions::get).filter(Objects::nonNull).anyMatch(action->Boolean.TRUE.equals(action.getValue(Workspace.EXTENSION_MENU))||Boolean.TRUE.equals(action.getValue(Workspace.EXTENSION_TOOLBAR))||Boolean.TRUE.equals(action.getValue(Workspace.EXTENSION_ACTIVITY))||Boolean.TRUE.equals(action.getValue(Workspace.EXTENSION_CONTEXT))||action.getValue(Workspace.EXTENSION_SHORTCUT)!=null);
+    }
+    private void refreshWorkbench(List<String> commands){if(hasWorkbench(commands))refreshWorkbenchHeader();}
+    private void refreshWorkbenchHeader(){
+        if(editor.getJMenuBar()!=null){editor.refreshExtensionShortcuts();editor.layoutPanels();editor.setJMenuBar(Workspace.header(editor.actions,editor.config.layout,editor));editor.revalidate();editor.repaint();}
+    }
     private void removeCommands(List<String> commands) {
         commands.forEach(id -> {
             var action = editor.actions.remove(id);
             if (action != null) action.setEnabled(false);
+            var input=editor.getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW);
+            if(input.keys()!=null)for(KeyStroke key:input.keys())if(Objects.equals(input.get(key),id))input.remove(key);
             editor.getRootPane().getActionMap().remove(id);
         });
     }
@@ -576,6 +623,7 @@ final class ExtensionHost implements AutoCloseable {
         nativeInstallers.remove(name);
         formatters.remove(name);
         runners.remove(name);
+        workbenchEvents.remove(name);
         var entry = loaded.remove(name);
         if (entry == null) return;
         entry.lifetime().stop();
@@ -583,7 +631,9 @@ final class ExtensionHost implements AutoCloseable {
         entry.consoles().clear();
         entry.panels().values().forEach(editor.terminals::removeTool);
         entry.panels().clear();
+        boolean workbench=hasWorkbench(entry.actions());
         removeCommands(entry.actions());
+        if(workbench)refreshWorkbenchHeader();
         closePluginResources(name,entry.plugins(),entry.loader());
     }
     boolean languageEnabled(String language) {

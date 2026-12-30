@@ -10,6 +10,7 @@ import java.util.List;
 import javax.swing.*;
 
 final class Workspace {
+    static final String EXTENSION_MENU="frame.extension.menu", EXTENSION_TOOLBAR="frame.extension.toolbar", EXTENSION_ACTIVITY="frame.extension.activity", EXTENSION_CONTEXT="frame.extension.context", EXTENSION_SHORTCUT="frame.extension.shortcut";
     static JLabel label(String text, int size, int weight) {
         var label = new JLabel(text);
         label.setFont(new Font(Font.SANS_SERIF, weight, size));
@@ -63,7 +64,12 @@ final class Workspace {
     }
 
     static JMenuBar header(Actions actions, Yaml layout, Editor editor) {
-        var ids = layout.list("toolbar");
+        var ids = new java.util.ArrayList<>(layout.list("toolbar"));
+        var extensionIds=new java.util.ArrayList<String>();
+        actions.forEach((id,action)->{
+            if(Boolean.TRUE.equals(action.getValue(EXTENSION_MENU)))extensionIds.add(id);
+            if(Boolean.TRUE.equals(action.getValue(EXTENSION_TOOLBAR)))if(!ids.contains(id))ids.add(id);
+        });
         var tools = Box.createHorizontalBox();
         var compact = new JMenu("Tools");
         var more = new JMenu("More");
@@ -118,6 +124,11 @@ final class Workspace {
                     menu.add(new JCheckBoxMenuItem(action));
                 else menu.add(action);
             }
+        }
+        if(!extensionIds.isEmpty()){
+            var menu=new JMenu("Extension Actions");var copy=new JMenu("Extension Actions");
+            for(String id:extensionIds){menu.add(actions.get(id));copy.add(actions.get(id));}
+            bar.add(menu);extras.add(menu);more.add(copy);
         }
         bar.add(more);
         bar.add(Box.createHorizontalGlue());

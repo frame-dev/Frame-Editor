@@ -22,6 +22,8 @@ final class DockManager {
     private final JTabbedPane left = group("leftToolDock"), right = group("rightToolDock");
     private final Map<String,Position> positions = new LinkedHashMap<>();
     private final Map<Component,String> tools = new IdentityHashMap<>();
+    private final Map<Component,JDialog> floating=new IdentityHashMap<>();
+    private final Set<String> floatingPreferences=new HashSet<>();
     private final Map<Component,Runnable> onHide = new IdentityHashMap<>();
     private JComponent base;
     private JComponent explorerTab;
@@ -85,6 +87,7 @@ final class DockManager {
             if(yaml.data().get("__frame_left_width") instanceof Integer width){leftWidth=Math.clamp(width,90,2000);leftWidthStored=true;}
             if(yaml.data().get("__frame_right_width") instanceof Integer width){rightWidth=Math.clamp(width,90,2000);rightWidthStored=true;}
             for(var entry:yaml.data().entrySet()) {
+                if(entry.getKey().startsWith("__frame_float_")&&Boolean.TRUE.equals(entry.getValue())){floatingPreferences.add(entry.getKey().substring(14));continue;}
                 if(entry.getValue() instanceof String value) {
                     try { positions.put(entry.getKey(),Position.valueOf(value)); } catch(IllegalArgumentException ignored){}
                 }
@@ -99,6 +102,7 @@ final class DockManager {
             Files.createDirectories(preferences.getParent());
             var data=new LinkedHashMap<String,Object>();
             positions.forEach((title,position)->data.put(title,position.name()));
+            floatingPreferences.forEach(title->data.put("__frame_float_"+title,true));
             data.put("__frame_left_width",leftWidth);data.put("__frame_right_width",rightWidth);
             Sessions.write(preferences,new Yaml(data).dump());
         }catch(IOException error){editor.error(error);}
@@ -107,7 +111,7 @@ final class DockManager {
     Position preference(String title){return positions.getOrDefault(title,Position.BOTTOM);}
     boolean hasPreference(String title){return positions.containsKey(title);}
     void pin(String title,Position position){positions.put(title,position);save();}
-    void clearPreference(String title){positions.remove(title);save();}
+    void clearPreference(String title){positions.remove(title);floatingPreferences.remove(title);save();}
     void onHide(Component component,Runnable callback){onHide.put(component,callback);}
     Position position(Component tool) {
         if(left.indexOfComponent(tool)>=0)return Position.LEFT;
@@ -124,7 +128,9 @@ final class DockManager {
             tools.put(component,title);
             add(component,title,preference(title));
             editor.config.theme.paintToolPanel(component);
+            if(floatingPreferences.contains(title))undock(component);
         } else {
+            if(floating.containsKey(component)){floating.get(component).setVisible(true);floating.get(component).toFront();return;}
             Position current=position(component);
             if(current==null){add(component,title,preference(title));return;}
             var pane=group(current);
@@ -150,8 +156,10 @@ final class DockManager {
         Position previous=position(component);
         if(previous==position)return;
         positions.put(title,position);
-        var old=group(previous);
-        old.remove(component);
+        floatingPreferences.remove(title);
+        var window=floating.remove(component);
+        if(window!=null){window.getContentPane().remove(component);window.dispose();}
+        else if(previous!=null)group(previous).remove(component);
         add(component,title,position);
         if(previous==Position.BOTTOM&&bottom.getTabCount()==0)editor.showTerminal(false);
         rebuildIfNeeded();
@@ -170,14 +178,17 @@ final class DockManager {
 
     private void remove(Component component) {
         Position current=position(component);
-        if(current==null)return;
+        var window=floating.remove(component);
+        if(current==null&&window==null)return;
         forget(component);
-        group(current).remove(component);
+        if(window!=null){window.getContentPane().remove(component);window.dispose();}
+        else group(current).remove(component);
         if(current==Position.BOTTOM&&bottom.getTabCount()==0)editor.showTerminal(false);
         rebuildIfNeeded();
     }
 
     void clearSides() {
+        for(var component:List.copyOf(floating.keySet()))remove(component);
         cancelDrag();
         if(resizeSave.isRunning()){resizeSave.stop();save();}
         for(var pane:List.of(left,right)) {
@@ -190,6 +201,7 @@ final class DockManager {
     }
 
     void apply(Theme theme) {
+        for(var component:floating.keySet())theme.paintToolPanel(component);
         for(var pane:List.of(left,right)) {
             SwingUtilities.updateComponentTreeUI(pane);
             for(int i=0;i<pane.getTabCount();i++)theme.paintToolPanel(pane.getComponentAt(i));
@@ -344,6 +356,24 @@ final class DockManager {
         return button;
     }
 
+    void undock(Component component){
+        if(!tools.containsKey(component)||floating.containsKey(component))return;
+        Position previous=position(component);if(previous==null)return;
+        String title=tools.get(component);
+        group(previous).remove(component);
+        if(previous==Position.BOTTOM&&bottom.getTabCount()==0)editor.showTerminal(false);
+        var window=new JDialog(editor,title,false);
+        window.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
+        var controls=new JPanel(new FlowLayout(FlowLayout.RIGHT));
+        var dock=new JButton("Dock");dock.addActionListener(event->menu(component).show(dock,0,dock.getHeight()));controls.add(dock);
+        window.getContentPane().add(controls,BorderLayout.NORTH);
+        window.getContentPane().add(component,BorderLayout.CENTER);
+        window.addWindowListener(new java.awt.event.WindowAdapter(){@Override public void windowClosing(java.awt.event.WindowEvent event){move(component,previous);}});
+        floating.put(component,window);
+        floatingPreferences.add(title);save();
+        window.setSize(600,420);window.setLocationRelativeTo(editor);window.setVisible(true);
+        rebuildIfNeeded();
+    }
     private JPopupMenu menu(Component component) {
         var menu=new JPopupMenu();
         for(var where:Position.values()){
@@ -352,6 +382,7 @@ final class DockManager {
             item.addActionListener(e->move(component,where));
             menu.add(item);
         }
+        var detach=new JMenuItem("Undock into window");detach.setEnabled(!floating.containsKey(component));detach.addActionListener(event->undock(component));menu.add(detach);
         menu.addSeparator();
         var hide=new JMenuItem("Hide tool");
         hide.addActionListener(e->remove(component));

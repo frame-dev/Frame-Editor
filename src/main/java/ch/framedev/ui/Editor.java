@@ -220,6 +220,7 @@ public class Editor extends JFrame {
         if (documents.isEmpty()) startScreen();
         layoutPanels();
         views.refresh();
+        extensions.workspaceChanged();
     }
 
     void register() {
@@ -414,6 +415,7 @@ public class Editor extends JFrame {
                         getRootPane().getActionMap().put(id, action);
                     }
                 });
+        refreshExtensionShortcuts();
         views.settings();
         setJMenuBar(Workspace.header(actions, config.layout, this));
         if (documents.isEmpty()) startScreen();
@@ -431,7 +433,7 @@ public class Editor extends JFrame {
                 l.str("explorerSide").equals("left") ? DockManager.Position.LEFT : DockManager.Position.RIGHT,
                 l.number("explorerWidth", 80, 2000)));
         var rail = navigation.rail();
-        if (!l.list("activityBar").isEmpty()) root.add(rail, BorderLayout.WEST);
+        if (!l.list("activityBar").isEmpty()||actions.values().stream().anyMatch(a->Boolean.TRUE.equals(a.getValue(Workspace.EXTENSION_ACTIVITY)))) root.add(rail, BorderLayout.WEST);
         root.add(workspace);
         root.addComponentListener(
                 new ComponentAdapter() {
@@ -716,7 +718,20 @@ public class Editor extends JFrame {
         terminals.run(d.path, runner);
     }
 
+    void refreshExtensionShortcuts(){
+        var input=getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW);
+        actions.forEach((id,action)->{
+            if(action.getValue(Workspace.EXTENSION_SHORTCUT) instanceof KeyStroke key){
+                Object existing=input.get(key);
+                if(existing==null||Objects.equals(existing,id)){
+                    input.put(key,id);getRootPane().getActionMap().put(id,action);
+                    action.putValue(Action.ACCELERATOR_KEY,key);
+                }
+            }
+        });
+    }
     void status() {
+        extensions.workspaceChanged();
         var d = current();
         views.refresh();
         navigation.changed();
