@@ -21,6 +21,13 @@ Make Frame a broadly extensible editor platform, not just a host for language se
 - Complete API reference, quick start and recipes; standalone Maven/JUnit sample projects showing custom docked/floating console, command/menu contributions, settings and custom runner with lifecycle cleanup; demonstrate update and incompatible-version handling.
 - Tests covering public API contracts, third-party JAR build/install/activate/disable/update, left/right/bottom and floating/redock UI behavior, user customization persistence, settings, process cancellation and profile isolation. Run actual Windows/macOS/Linux native and UI tests plus fresh-clone build and GitHub release workflow.
 
+## Language tooling and editor indentation (2026-12-31)
+
+- Provide safe XML, JSON and YAML document formatting, with undo and no destructive changes to invalid documents.
+- Provision independent real JSON and YAML language servers automatically; retain the Frame-managed runtime PATH and verify schema completion and diagnostics on Debian 13 and Windows.
+- Include a managed XML Language Server in the core editor, including Maven POM files, with genuine completion and diagnostics tests.
+- Expose a general clickable indentation control in the bottom-right editor status bar. Offer 1, 2, 3 and 4 spaces; XML and YAML default to two, with user-configurable indentation. Retain existing Java and other language defaults and preferences.
+
 ## Release sequence
 
 - Official Plugin Discovery and installable and uninstallable browser
