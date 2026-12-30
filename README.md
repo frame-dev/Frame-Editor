@@ -183,9 +183,57 @@ File > Close Project returns to the welcome screen after checking dirty buffers 
 
 Ctrl+Space requests real LSP completions. Eclipse JDT LS is bundled for Java; YAML and JSON are core language integrations. Optional language servers such as Python, JavaScript, HTML/CSS and PHP are activated only through trusted extension JARs. Server packages are installed locally after confirmation. See [Language extension developer guide](extensions/README.md) for architecture, setup, API examples, tests, and distribution.
 
-## Portable native releases
+## Building the native desktop executable
 
-Run mvn -Pdesktop install on each target OS with a full JDK 25. Windows produces a ZIP containing FrameEditor.exe and the Java runtime, macOS a .app ZIP, Linux a tar.gz and ZIP with executable launcher. All target artifacts land in target/desktop. Build extension JARs with mvn -f extensions/pom.xml package after the main mvn install. Manual Desktop packages GitHub Actions creates downloadable artifacts for Windows, macOS and Linux; native builds require their host OS. No publication is automatic. Optional FRAME_PACKAGE_RUNTIME points to an alternative compatible Windows runtime. JDT LS is embedded and verified. See THIRD-PARTY-NOTICES.txt.
+A normal Maven package **only creates the Java JAR**. Native executables and bundled Java runtimes are built by the optional `desktop` profile in Maven's **verify** phase.
+
+### 1. Java JAR only
+
+```sh
+mvn clean package
+java -jar target/FrameEditor.jar
+```
+
+Output: `target/FrameEditor.jar`. This requires Java 25 (or a compatible later Java version) on the destination computer.
+
+### 2. Native desktop package for the current operating system
+
+Use a full JDK 25 with `jpackage`, then run:
+
+```sh
+mvn clean verify -Pdesktop
+```
+
+Alternatively, to also install the Maven artifact into your local Maven repository for extension development:
+
+```sh
+mvn clean install -Pdesktop
+```
+
+**Do not stop at `mvn clean package -Pdesktop`:** `package` finishes before the native `verify` step runs.
+
+| Build host | Output under `target/desktop/` | How to launch |
+| --- | --- | --- |
+| Windows | Windows ZIP with `FrameEditor.exe` and bundled Java runtime | Extract the entire ZIP, double-click `FrameEditor.exe` |
+| macOS | ZIP containing `FrameEditor.app` and bundled Java runtime | Extract and open the app |
+| Linux | Runnable `.tar.gz` and ZIP with Java runtime | Extract and execute the included launcher |
+
+Each native executable is generated on its own target OS and architecture. The Windows command does not cross-build macOS or Linux executables. An optional `FRAME_PACKAGE_RUNTIME` selects an alternative compatible Windows Java runtime. The bundled Eclipse JDT LS is included and verified; see [third-party notices](THIRD-PARTY-NOTICES.txt).
+
+### 3. Build the optional extension JARs
+
+After installing the main Maven artifact in the local repository:
+
+```sh
+mvn clean install
+mvn -f extensions/pom.xml clean package
+```
+
+Each extension module produces a separate JAR in its own `target/` directory. This does not require the native desktop profile.
+
+### 4. Build all operating systems on GitHub Actions
+
+The manual **Desktop packages** workflow builds downloadable artifacts on native Windows, macOS and Linux runners. Open the repository's Actions tab, select the workflow and run it when you need packages for multiple operating systems. No public release is published automatically.
 
 ## Run configuration manager
 
