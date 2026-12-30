@@ -95,11 +95,56 @@ class PackageDesktop {
             Files.move(pending, destination, StandardCopyOption.REPLACE_EXISTING);
             System.out.println("Portable Windows bundle: " + destination);
         } finally {
-            if (pending != null) Files.deleteIfExists(pending);
-            // stage is a newly created, verified directory under java.io.tmpdir.
-            try (var files = Files.walk(stage)) {
-                for (Path path : files.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
-            }
+            // Cleanup must not turn an already published ZIP into a failed build,
+            // nor obscure the original packaging exception. Windows may briefly lock
+            // a freshly created executable while another process examines it.
+            if (pending != null) deleteTemporaryPath(pending);
+            cleanupStage(stage);
         }
     }
+
+    private static void cleanupStage(Path stage) {
+        // stage is a newly created, verified directory under java.io.tmpdir.
+        try (var files = Files.walk(stage)) {
+            for (Path path : files.sorted(Comparator.reverseOrder()).toList())
+                deleteTemporaryPath(path);
+        } catch (IOException | java.io.UncheckedIOException failure) {
+            System.err.println("Warning: could not finish temporary packaging cleanup: " + failure);
+        }
+    }
+
+    private static void deleteTemporaryPath(Path path) {
+        IOException last = null;
+        for (int attempt = 0; attempt < 4; attempt++) {
+            try {
+                Files.deleteIfExists(path);
+                return;
+            } catch (IOException failure) {
+                last = failure;
+                // jpackage may leave read-only files; only change attributes of
+                // non-link entries inside our own validated temporary output.
+                if (failure instanceof AccessDeniedException && !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)
+                        && !Files.isSymbolicLink(path)) {
+                    try {
+                        var attributes = Files.getFileAttributeView(path,
+                                java.nio.file.attribute.DosFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+                        if (attributes != null && attributes.readAttributes().isReadOnly())
+                            attributes.setReadOnly(false);
+                    } catch (IOException | UnsupportedOperationException ignored) {
+                        // A lock or inaccessible entry will be retried below.
+                    }
+                }
+                if (attempt < 3) {
+                    try {
+                        Thread.sleep(200L * (attempt + 1));
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+            }
+        }
+        System.err.println("Warning: could not remove temporary packaging path " + path + ": " + last);
+    }
+
 }
