@@ -29,6 +29,90 @@ class LanguageServersTest {
     }
 
     @Test
+    void jdtOpensLibraryMethodSource(@TempDir Path root) throws Exception {
+        requireServer(BundledJdt.available() || LanguageServers.findJdtHome().isPresent(), "JDT LS required");
+        String source = "class Main { void run() { javax.swing.JOptionPane.showMessageDialog(null, \"hello\"); } }";
+        Path file = Files.writeString(root.resolve("Main.java"), source);
+        try (var servers = new LanguageServers(); var doc = servers.connect(file,root,"java",Map.of("java",List.of("jdtls")))) {
+            org.eclipse.lsp4j.Location target = null;
+            for (int i=0; i<8 && target==null; i++) {
+                var result=doc.query(source,(service,id)->service.definition(new org.eclipse.lsp4j.DefinitionParams(id,
+                        new Position(0,source.indexOf("showMessageDialog")+3)))).get(48,TimeUnit.SECONDS);
+                if(result!=null && result.isLeft())
+                    target=result.getLeft().stream().filter(l->l.getUri().startsWith("jdt:")).findFirst().orElse(null);
+                else if(result!=null && result.isRight())
+                    target=result.getRight().stream().filter(l->l.getTargetUri().startsWith("jdt:"))
+                            .map(l->new org.eclipse.lsp4j.Location(l.getTargetUri(),l.getTargetSelectionRange())).findFirst().orElse(null);
+                if(target==null) Thread.sleep(700);
+            }
+            assertNotNull(target,"JDT definition must point to the library class");
+            String contents = doc.classFileContents(target.getUri()).get(40,TimeUnit.SECONDS);
+            assertTrue(contents.contains("showMessageDialog"),"Actual class contents should expose the requested method: " + target.getUri() + " / " + contents.substring(0,Math.min(contents.length(),300)));
+            System.out.println("JDT LIBRARY METHOD SOURCE VERIFIED");
+        }
+    }
+    @Test
+    void realJdtRefreshesMavenDependency(@TempDir Path root) throws Exception { refreshDependency(root, false); }
+
+    @Test
+    void realJdtRefreshesGradleDependency(@TempDir Path root) throws Exception {
+        requireExecutable("gradle");
+        refreshDependency(root, true);
+    }
+
+    private static void refreshDependency(Path root, boolean gradle) throws Exception {
+        requireServer(BundledJdt.available() || LanguageServers.findJdtHome().isPresent(), "No JDT LS");
+        var src = Files.createDirectories(root.resolve("src/main/java/demo"));
+        String pom = "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion>"
+                + "<groupId>demo</groupId><artifactId>indexing</artifactId><version>1.0</version>"
+                + "<properties><maven.compiler.source>17</maven.compiler.source><maven.compiler.target>17</maven.compiler.target></properties>%s</project>";
+        Path config = gradle ? Files.writeString(root.resolve("build.gradle"), "plugins { id 'java' }\n")
+                : Files.writeString(root.resolve("pom.xml"), pom.formatted(""));
+        if (gradle) Files.writeString(root.resolve("settings.gradle"), "rootProject.name = 'indexing'\n");
+        String text = "package demo; class Main { void run() { new lib.Indexed().refreshedM; } }";
+        Path source = Files.writeString(src.resolve("Main.java"), text);
+        Path compiled = Files.createDirectory(root.resolve("target"));
+        Path lib = Files.writeString(compiled.resolve("Indexed.java"),
+                "package lib; public class Indexed { public String refreshedMethod(){return \"ok\";} }");
+        assertEquals(0, javax.tools.ToolProvider.getSystemJavaCompiler().run(null, null, null,
+                "--release", "17", "-d", compiled.toString(), lib.toString()));
+        Path jar = root.resolve("test-dependency.jar");
+        try (var out = new java.util.jar.JarOutputStream(Files.newOutputStream(jar))) {
+            out.putNextEntry(new java.util.jar.JarEntry("lib/Indexed.class"));
+            Files.copy(compiled.resolve("lib/Indexed.class"), out);
+            out.closeEntry();
+        }
+        try (var servers = new LanguageServers();
+                var doc = servers.connect(source, root, "java", Map.of("java", List.of("jdtls")))) {
+            assertNotNull(doc);
+            for (int i = 0; i < 8; i++) {
+                assertFalse(refreshedMethod(doc, text), "Unexpected dependency before refresh");
+                Thread.sleep(200);
+            }
+            String path = jar.toString().replace(java.io.File.separatorChar, '/').replace("&", "&amp;").replace("<", "&lt;");
+            String dep = "<dependencies><dependency><groupId>demo</groupId><artifactId>test-dependency</artifactId>"
+                    + "<version>1.0</version><scope>system</scope><systemPath>" + path + "</systemPath></dependency></dependencies>";
+            Files.writeString(config, gradle ? "plugins { id 'java' }\ndependencies { implementation files('test-dependency.jar') }\n" : pom.formatted(dep));
+            servers.fileSaved(config);
+            boolean found = false;
+            for (int i = 0; i < 35 && !found; i++) {
+                found = refreshedMethod(doc, text);
+                if (!found) Thread.sleep(1000);
+            }
+            assertTrue(found, "JDT must discover the dependency without restarting the workspace");
+            System.out.println((gradle ? "GRADLE" : "MAVEN") + " DEPENDENCY LIVE REINDEX VERIFIED");
+        }
+    }
+
+    private static boolean refreshedMethod(LanguageServers.Document doc, String text) throws Exception {
+        int caret = text.indexOf("refreshedM") + "refreshedM".length();
+        var reply = doc.query(text, (svc, id) -> svc.completion(
+                new org.eclipse.lsp4j.CompletionParams(id, new Position(0, caret)))).get(48, TimeUnit.SECONDS);
+        if (reply == null) return false;
+        var choices = reply.isLeft() ? reply.getLeft() : reply.getRight().getItems();
+        return choices != null && choices.stream().anyMatch(item -> item.getLabel().contains("refreshedMethod"));
+    }
+    @Test
     void javaPackageInitialization(@TempDir Path project) throws Exception {
         Path folder = Files.createDirectories(project.resolve("src/main/java/ch/framedev"));
         Path file =

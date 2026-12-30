@@ -122,7 +122,7 @@ def notes(assets, version, build, sha, repo, run_url):
     lines += [
         f"| Extensions | [{ext}]({by_name[ext]['url']}) | Install optional JARs in Extension Manager |",
         "",
-        f"All {len(extension_names())} language extensions are also available as individual JARs.",
+        f"All {len(extension_names())} extensions are also available as individual JARs.",
         "The bundled desktop Java runtime includes the compiler and debugger. Additional language servers may need their own runtime.",
         "",
         "## Changes in recent commits",

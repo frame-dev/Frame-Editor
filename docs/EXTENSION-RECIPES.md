@@ -177,7 +177,7 @@ context.registerLanguageServer("toml", java.util.List.of("taplo", "lsp", "stdio"
 context.registerLanguageServer("shellscript", java.util.List.of("bash-language-server", "start"));
 ```
 
-See the 17 source modules in the [extensions directory](../extensions/) for Kotlin, Lua, Ruby, Markdown, Dart, C#, Swift, Zig and more. Compilation alone does not prove the server works; install the actual executable and test. Use upstream documentation to check server arguments and licenses.
+See the 18 source modules in the [extensions directory](../extensions/) for Kotlin, Lua, Ruby, Markdown, Dart, C#, Swift, Zig and more. Compilation alone does not prove the server works; install the actual executable and test. Use upstream documentation to check server arguments and licenses.
 
 ### Why use a list instead of a command string?
 

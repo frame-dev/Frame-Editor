@@ -136,6 +136,7 @@
     <build>
         <directory>${frame.build.directory}</directory>
         <finalName>FrameEditor</finalName>
+        <resources><resource><directory>src/main/resources</directory></resource><resource><directory>${project.basedir}</directory><includes><include>LICENSE.txt</include><include>THIRD-PARTY-NOTICES.txt</include></includes><targetPath>META-INF/frame-editor</targetPath></resource></resources>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

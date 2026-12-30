@@ -50,24 +50,56 @@ public final class CodeCompletion extends AutoCompletion {
                         putClientProperty("html.disable", true);
                         super.getListCellRendererComponent(
                                 list,
-                                c.getInputText() + "    ·    " + c.getShortDescription(),
+                                rowLabel(c),
                                 index,
                                 selected,
                                 focus);
+                        setToolTipText(c.getShortDescription());
                         setBorder(BorderFactory.createEmptyBorder(4, 10, 4, 10));
                         return this;
                     }
                 });
     }
 
+    static String rowLabel(BasicCompletion completion) {
+        String label = completion.getInputText();
+        if (completion instanceof ServerProposal proposal && proposal.item.getLabelDetails() != null) {
+            String detail = proposal.item.getLabelDetails().getDetail();
+            if (detail != null && detail.startsWith("(") && !label.contains("(")) label += detail;
+        }
+        return label.replaceAll("[\\r\\n\\t]+", " ");
+    }
+
     @Override
     public void install(JTextComponent component) {
         super.install(component);
         component.addKeyListener(inputGuard);
-        if (ch.framedev.config.Platform.LINUX && component instanceof RSyntaxTextArea area) {
+        if (component instanceof RSyntaxTextArea area) {
             inline = new InlineCompletionPopup(area, getListCellRenderer(),
-                    () -> getCompletionProvider().getCompletions(area), this::insertCompletion);
+                    () -> getCompletionProvider().getCompletions(area), this::insertCompletion, this::documentation);
         }
+    }
+
+    private java.util.concurrent.CompletableFuture<String> documentation(Completion completion) {
+        if (!(completion instanceof ServerProposal proposal)) {
+            String summary = completion.getSummary();
+            if (summary != null && summary.stripLeading().startsWith("<html")) summary = org.jsoup.Jsoup.parse(summary).text();
+            return java.util.concurrent.CompletableFuture.completedFuture(summary);
+        }
+        String existing = documentationText(proposal.item);
+        if (existing != null || server == null) return java.util.concurrent.CompletableFuture.completedFuture(existing == null ? proposal.getShortDescription() : existing);
+        var doc = server;
+        return doc.query(proposal.snapshot, (service, id) -> service.resolveCompletionItem(proposal.item))
+                .handle((resolved, error) -> {
+                    String text = error == null && resolved != null ? documentationText(resolved) : null;
+                    return text == null ? proposal.getShortDescription() : text;
+                });
+    }
+
+    static String documentationText(CompletionItem item) {
+        var value = item.getDocumentation();
+        if (value == null) return null;
+        return value.isLeft() ? value.getLeft() : value.getRight().getValue();
     }
 
     public void configure(

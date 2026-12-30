@@ -1,0 +1,53 @@
+import java.nio.file.Files
+
+gradle.projectsEvaluated {
+    def root = gradle.rootProject
+    def collectArtifacts = { ->
+        def artifacts = new LinkedHashSet<File>()
+        root.allprojects.each { project ->
+            project.configurations.findAll { it.canBeResolved }.each { config ->
+                try {
+                    def view = config.incoming.artifactView { lenient = true }
+                    artifacts.addAll(view.files.files)
+                    view.artifacts.failures.each { error -> logger.warn("Could not resolve ${project.path}:${config.name}: ${error.message}") }
+                } catch (Exception ex) {
+                    logger.warn("Could not resolve ${project.path}:${config.name}: ${ex.message}")
+                }
+            }
+        }
+        artifacts
+    }
+    root.tasks.register('framePurgeDependencies') {
+        group = 'Frame Editor'
+        description = 'Remove only resolved external artifact files from the Gradle dependency cache'
+        doLast {
+            def cache = new File(gradle.gradleUserHomeDir, 'caches/modules-2/files-2.1').canonicalFile.toPath()
+            def files = collectArtifacts().findAll { file ->
+                file.isFile() && file.canonicalFile.toPath().startsWith(cache) &&
+                    file.canonicalFile.toPath() != cache
+            }
+            files.each { file -> Files.deleteIfExists(file.canonicalFile.toPath()) }
+            logger.lifecycle("Frame removed ${files.size()} cached artifact file(s); source files and other caches were preserved.")
+        }
+    }
+    root.tasks.register('frameResolveDependencies') {
+        group = 'Frame Editor'
+        description = 'Re-resolve all project dependency artifacts'
+        doLast {
+            def failures = []
+            def artifacts = new LinkedHashSet<File>()
+            root.allprojects.each { project ->
+                project.configurations.findAll { it.canBeResolved }.each { config ->
+                    try {
+                        def view = config.incoming.artifactView { lenient = true }
+                        artifacts.addAll(view.files.files)
+                        failures.addAll(view.artifacts.failures)
+                    } catch (Exception ex) { failures.add(ex) }
+                }
+            }
+            failures.each { failure -> logger.error(failure.message) }
+            if (!failures.isEmpty()) throw new GradleException("Some configurations could not be resolved; check output and repository availability.")
+            logger.lifecycle("Frame resolved ${artifacts.size()} dependency artifact(s).")
+        }
+    }
+}

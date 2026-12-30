@@ -26,6 +26,9 @@ public class Editor extends JFrame {
     final Map<Component, DocumentTab> documents = new LinkedHashMap<>();
     final Explorer explorer;
     final JLabel status = new JLabel();
+    final JLabel lspStatus = new JLabel();
+    final JLabel projectUpdateStatus = new JLabel();
+    private final javax.swing.Timer projectStatusTimer = new javax.swing.Timer(6000, e -> projectUpdateStatus.setVisible(false));
     private final JButton languageSupport = new JButton();
     private final Map<String,Boolean> detectedLanguages=new HashMap<>();
     private final Set<String> checkingLanguages=new HashSet<>();
@@ -34,6 +37,7 @@ public class Editor extends JFrame {
     final Zoom zoom = new Zoom();
     final TerminalDock terminals;
     private final LanguageServers servers = new LanguageServers();
+    private boolean cleaningWorkspace;
     final JSplitPane workspace = new JSplitPane(JSplitPane.VERTICAL_SPLIT, null, null);
     final JFileChooser chooser = new JFileChooser();
     Config config;
@@ -88,6 +92,7 @@ public class Editor extends JFrame {
         views.init(views.other);
         center.setMinimumSize(new Dimension(222, 0));
         reload();
+        installFrameIcons();
         // Measure the first tree with the configured look and feel already installed.
         explorer.showFolder(Path.of(System.getProperty("user.home")), this::open);
         setMinimumSize(new Dimension(500, 350));
@@ -96,6 +101,22 @@ public class Editor extends JFrame {
         extensions.start();
         if (Platform.LINUX) KeyboardFocusManager.getCurrentKeyboardFocusManager()
                 .addKeyEventDispatcher(completionKeys);
+    }
+
+    private void installFrameIcons() {
+        var icons = new java.util.ArrayList<Image>();
+        for (int size : new int[]{16, 24, 32, 48, 64, 128, 256}) {
+            var image = new java.awt.image.BufferedImage(size, size, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+            var graphics = image.createGraphics();
+            new Glyph("brand",size).paintIcon(new JLabel(),graphics,0,0);
+            graphics.dispose();
+            icons.add(image);
+        }
+        setIconImages(icons);
+        if (Taskbar.isTaskbarSupported()) try {
+            var taskbar = Taskbar.getTaskbar();
+            if (taskbar.isSupported(Taskbar.Feature.ICON_IMAGE)) taskbar.setIconImage(icons.getLast());
+        } catch (UnsupportedOperationException | SecurityException ignored) {}
     }
 
     public void openPath(Path path) {
@@ -398,7 +419,7 @@ public class Editor extends JFrame {
             location.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 12));
             status.setFont(location.getFont());
             strip.add(location);
-            var right=Box.createHorizontalBox(); languageSupport.setFocusable(false);right.add(languageSupport);right.add(status);strip.add(right,BorderLayout.EAST);
+            var right=Box.createHorizontalBox(); languageSupport.setFocusable(false);right.add(languageSupport);lspStatus.setFont(location.getFont());projectUpdateStatus.setFont(location.getFont());right.add(projectUpdateStatus);right.add(lspStatus);right.add(status);strip.add(right,BorderLayout.EAST);
             root.add(strip, BorderLayout.SOUTH);
         }
         setContentPane(root);
@@ -531,14 +552,15 @@ public class Editor extends JFrame {
         var commands = new java.util.HashMap<>(config.servers);
         String id = LanguagePacks.id(d.language);
         if (commands.containsKey(id)) commands.put(id, ManagedLanguageServers.command(id, commands.get(id)));
-        d.server = languageExtensionEnabled(d.language) ? servers.connect(d.path, projectDirectory(), d.language, commands) : null;
+        d.server = !d.readOnly() && !cleaningWorkspace && languageExtensionEnabled(d.language) ? servers.connect(d.path, projectDirectory(), d.language, commands) : null;
         d.completion.status = status::setText;
         d.completion.configure(
                 config.completions.get(d.language),
                 d.keywords,
-                config.settings.flag("autoComplete"),
+                !d.readOnly() && config.settings.flag("autoComplete"),
                 d.server);
         code.attach(d);
+        if (d.server != null) d.server.listenProgress(progress -> { if (current() == d) showLspStatus(progress); });
         views.style(d);
         d.area.setLineWrap(wrap);
         boolean javaFile = "text/java".equals(d.area.getSyntaxEditingStyle());
@@ -612,10 +634,13 @@ public class Editor extends JFrame {
         debugger.updateControls();
         actions.get("run")
                 .setEnabled(
-                        d != null && (d.path == null || !config.runners.forFile(d.path).isEmpty()));
+                        d != null && !d.readOnly() && (d.path == null || !config.runners.forFile(d.path).isEmpty()));
+        if (d != null) for (String action : java.util.List.of("save","saveAs","undo","redo","cut","paste","format","formatWith","duplicate","complete","quickFix","renameSymbol","replace"))
+            if (actions.containsKey(action)) actions.get(action).setEnabled(!d.readOnly());
         suggestLanguage(d);
+        showLspStatus(d == null || d.server == null ? "" : d.server.progress());
         if (d == null) return;
-        location.setText(d.path == null ? "Untitled" : d.path.getFileName().toString());
+        location.setText(d.readOnly() ? d.title() : d.path == null ? "Untitled" : d.path.getFileName().toString());
         location.setIcon(Glyph.file(location.getText()));
         int line = d.area.getCaretLineNumber();
         status.setText(
@@ -633,6 +658,25 @@ public class Editor extends JFrame {
         setTitle((d.path == null ? d.title() : d.path.toString()) + " — Frame Editor");
     }
 
+    private void showLspStatus(String value) {
+        lspStatus.setName("languageServerStatus");
+        lspStatus.setVisible(value != null && !value.isBlank());
+        lspStatus.setToolTipText(value);
+        String text = value == null ? "" : value.replaceAll("[\\r\\n]+", " ");
+        if (text.length() > 48) text = text.substring(0, 45) + "...";
+        lspStatus.setText("  LSP: " + text + "  |");
+    }
+
+    void projectStatus(String value, boolean finished) {
+        projectStatusTimer.stop();
+        projectUpdateStatus.setName("projectUpdateStatus");
+        projectUpdateStatus.setText("  " + value + "  |");
+        projectUpdateStatus.setToolTipText(value);
+        projectUpdateStatus.setVisible(true);
+        if (finished) { projectStatusTimer.setRepeats(false); projectStatusTimer.restart(); }
+    }
+
+    java.util.List<ExtensionHost.FormatterEntry> formatters(String language) { return extensions.formatters(language); }
     boolean languageExtensionEnabled(String language) { return extensions.languageEnabled(language); }
     void openExtensions() { extensions.show(); }
     java.util.List<String> languageServerPackages(String language) { return extensions.languageServerPackages(language); }
@@ -758,62 +802,116 @@ public class Editor extends JFrame {
                                         && zoom.adjust(event, config.theme.fontSize()))
                                     refreshZoom();
                             });
-            configure(d);
-            if (documents.isEmpty()) {
-                editing(true);
-                center.removeAll();
-                center.add(views.container);
-                SwingUtilities.updateComponentTreeUI(views.container);
-                center.revalidate();
-                center.repaint();
-            }
-            documents.put(d.pane, d);
-            views.install(d);
-            views.active.addTab(
-                    d.title(),
-                    Glyph.file(d.title()),
-                    d.pane,
-                    file == null ? null : file.toString());
-            select(d);
-            d.area.getDocument()
-                    .addDocumentListener(
-                            new DocumentListener() {
-                                public void changedUpdate(DocumentEvent e) {}
-
-                                public void insertUpdate(DocumentEvent e) {
-                                    mark();
-                                }
-
-                                public void removeUpdate(DocumentEvent e) {
-                                    mark();
-                                }
-
-                                void mark() {
-                                    d.dirty = true;
-                                    var group = views.group(d);
-                                    if (group.indexOfComponent(d.pane) >= 0)
-                                        group.setTitleAt(group.indexOfComponent(d.pane), d.title());
-                                    d.revision++;
-                                    code.changed(d);
-                                    views.changed(d);
-                                    navigation.edited();
-                                }
-                            });
-            d.area.addCaretListener(e -> status());
-            bindShortcuts(d);
-            d.area.requestFocusInWindow();
-            status();
+            installDocument(d);
         } catch (IOException e) {
             error(e);
         }
     }
 
+    DocumentTab openReadOnlySource(String title, String uri, String text) throws IOException {
+        for (var d : documents.values()) if (uri.equals(d.virtualUri)) {
+            select(d);
+            return d;
+        }
+        var d = new DocumentTab(null, event -> {
+            if (config.settings.flag("zoomWithCtrl") && zoom.adjust(event,config.theme.fontSize())) refreshZoom();
+        });
+        d.virtualUri = uri;
+        d.virtualTitle = title;
+        d.override = "java";
+        d.area.setName("externalJavaSource");
+        d.area.setText(text);
+        d.area.setEditable(false);
+        d.area.discardAllEdits();
+        d.dirty = false;
+        installDocument(d);
+        return d;
+    }
+
+    private void installDocument(DocumentTab d) {
+        configure(d);
+        if (documents.isEmpty()) {
+            editing(true);
+            center.removeAll();
+            center.add(views.container);
+            SwingUtilities.updateComponentTreeUI(views.container);
+            center.revalidate();
+            center.repaint();
+        }
+        documents.put(d.pane, d);
+        views.install(d);
+        views.active.addTab(
+                d.title(),
+                Glyph.file(d.title()),
+                d.pane,
+                d.readOnly() ? d.virtualUri : d.path == null ? null : d.path.toString());
+        select(d);
+        d.area.getDocument()
+                .addDocumentListener(
+                        new DocumentListener() {
+                            public void changedUpdate(DocumentEvent e) {}
+
+                            public void insertUpdate(DocumentEvent e) {
+                                mark();
+                            }
+
+                            public void removeUpdate(DocumentEvent e) {
+                                mark();
+                            }
+
+                            void mark() {
+                                if (d.readOnly()) return;
+                                d.dirty = true;
+                                var group = views.group(d);
+                                if (group.indexOfComponent(d.pane) >= 0)
+                                    group.setTitleAt(group.indexOfComponent(d.pane), d.title());
+                                d.revision++;
+                                code.changed(d);
+                                views.changed(d);
+                                navigation.edited();
+                            }
+                        });
+        d.area.addCaretListener(e -> status());
+        bindShortcuts(d);
+        d.area.requestFocusInWindow();
+        status();
+    }
+
+    void cleanWorkspace() {
+        if (cleaningWorkspace) return;
+        Path root = projectDirectory();
+        if (root == null) { status.setText("Open a project first."); return; }
+        if (showConfirmDialog(this, "Stop language servers and clear Frame's index cache for this project?\n"
+                + "Source files, unsaved editor buffers, settings and installed extensions will be preserved.",
+                "Clean Workspace & Reindex", YES_NO_OPTION, WARNING_MESSAGE) != YES_OPTION) return;
+        cleaningWorkspace = true;
+        for (var doc : documents.values()) {
+            code.detach(doc);
+            doc.completion.hideChildWindows();
+            if (doc.server != null) doc.server.close();
+            doc.server = null;
+            doc.completion.configure(config.completions.get(doc.language), doc.keywords, false, null);
+        }
+        projectStatus("Cleaning workspace index...", false);
+        servers.cleanWorkspace(root).whenComplete((ignored, failure) -> SwingUtilities.invokeLater(() -> {
+            cleaningWorkspace = false;
+            if (!isDisplayable()) return;
+            documents.values().forEach(this::configure);
+            if (failure != null) {
+                projectStatus("Workspace clean failed: " + failure.getMessage(), true);
+                return;
+            }
+            projectStatus("Workspace cache cleared; reindexing...", true);
+        }));
+    }
+
     void refreshJavaProject(Path root) {
         servers.refreshProject(root);
-        status.setText("Dependencies resolved. Java workspace reloading...");
+        projectStatus("Dependencies resolved; reindexing...", true);
     }
 
     boolean save(DocumentTab d, boolean as) {
+        if (d.readOnly()) { status.setText("Library source is read-only"); return false; }
         try {
             Path target = d.path;
             if (as || target == null) {

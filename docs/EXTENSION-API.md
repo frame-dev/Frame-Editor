@@ -179,3 +179,13 @@ After enabling, choose it under **View > Themes**. The theme is imported into Fr
 
 **Security:** never include private keys or personal tokens in a JAR or run profile. Do not run commands as administrator. User approval is required for optional server installation. Plugin code has full user-level Java permissions; review any downloaded custom extensions before enabling them.
 
+
+## Formatter contributions
+
+Register a trusted formatter by language ID and display name. The callback receives the current text and tab width on a background thread, returns formatted text, and must not manipulate Swing or edit project files itself. Frame applies the result only if the document revision still matches. It removes contributions when the extension is disabled.
+
+`java
+context.registerFormatter("python", "Python Formatting (Ruff)",
+    (source, width) -> ch.framedev.editor.SourceFormatter.pythonFormat(source, true));
+``n
+Use **Code → Format document with...** to select an installed formatter. The separate Python Formatting JAR installs a pinned Ruff wheel into Frame's local tool directory if necessary. Python and pip are required. No global Python environment is modified.

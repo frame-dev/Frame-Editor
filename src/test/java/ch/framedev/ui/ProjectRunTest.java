@@ -25,6 +25,10 @@ class ProjectRunTest {
         assertEquals("run", ProjectTools.buildCommand(root, true, "build run").getLast());
         assertTrue(ProjectTools.buildCommand(root, false, ProjectTools.refreshTask(false)).contains("dependency:resolve"));
         assertTrue(ProjectTools.buildCommand(root, true, ProjectTools.refreshTask(true)).contains("--refresh-dependencies"));
+        assertTrue(ProjectTools.buildCommand(root, false, ProjectTools.mavenForceRefreshTask()).stream().anyMatch(arg -> arg.endsWith(":purge-local-repository")));
+        Path script = root.resolve("script with spaces.gradle");
+        assertTrue(ProjectTools.buildCommand(root,true,ProjectTools.gradleRepairArgs(script,true)).contains(script.toString()));
+        assertTrue(ProjectTools.gradleRepairArgs(script,false).contains("frameResolveDependencies"));
     }
 
     @Test void nativePickerResultsAndRunTemplates(@TempDir Path root) {

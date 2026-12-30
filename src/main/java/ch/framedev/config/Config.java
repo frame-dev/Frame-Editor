@@ -178,6 +178,11 @@ public class Config {
             viewItems.add(position<0?viewItems.size():position+1,"backToProject");
             menus.data().put("View",viewItems);
         }
+        if (menus.data().containsKey("Code")) {
+            var codeItems = new ArrayList<>(menus.list("Code"));
+            if (!codeItems.contains("formatWith")) codeItems.add("formatWith");
+            menus.data().put("Code", codeItems);
+        }
         var shortcuts = read("keybindings", true);
         if (menus.data().containsKey("Project")) {
             var projectItems = new ArrayList<>(menus.list("Project"));
@@ -186,6 +191,8 @@ public class Config {
             }
             if (!projectItems.contains("stopRun")) projectItems.add("stopRun");
             if (!projectItems.contains("refreshDependencies")) projectItems.add("refreshDependencies");
+            if (!projectItems.contains("forceRefreshDependencies")) projectItems.add("forceRefreshDependencies");
+            if (!projectItems.contains("cleanWorkspace")) projectItems.add("cleanWorkspace");
             menus.data().put("Project", projectItems);
         }
         if (!keys.data().containsKey("runProject") &&

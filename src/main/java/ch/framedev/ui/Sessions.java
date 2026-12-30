@@ -147,6 +147,7 @@ final class Sessions {
                 var d = e.documents.get(group.getComponentAt(i));
                 if (d == null || (clean && d.path == null && d.dirty)) continue;
                 if (d == e.current()) current = tabs.size();
+                if (d.readOnly()) continue;
                 String draft =
                         !clean && d.dirty && e.config.settings.flag("autosave")
                                 ? d.area.getText()

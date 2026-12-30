@@ -73,6 +73,9 @@ public final class ManagedLanguageServers {
     }
 
     public static boolean update(String id, List<String> declared, List<String> packages) throws Exception {
+        try {
+            if (Yaml.read(Yaml.HOME.resolve("executables.yml")).data().containsKey(declared.getFirst())) return false;
+        } catch (Exception ignored) {}
         Path previous = active(id);
         if (previous == null) {
             try {

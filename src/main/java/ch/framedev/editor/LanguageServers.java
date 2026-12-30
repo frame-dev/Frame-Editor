@@ -84,6 +84,7 @@ public final class LanguageServers implements AutoCloseable {
                 List.of(root),
                 "triggerFiles",
                 List.of(firstFile),
+                "extendedClientCapabilities", Map.of("classFileContentsSupport", true),
                 "settings",
                 Map.of("java", java));
     }
@@ -156,6 +157,41 @@ public final class LanguageServers implements AutoCloseable {
         sessions.clear();
     }
 
+    static Path indexCache(Path cacheRoot, Path workspace) {
+        var id = UUID.nameUUIDFromBytes(workspace.toString().getBytes(StandardCharsets.UTF_8));
+        return cacheRoot.resolve(id.toString());
+    }
+
+    static void clearIndexCache(Path cacheRoot, Path workspace) throws java.io.IOException {
+        Path cache = indexCache(cacheRoot.toAbsolutePath().normalize(), workspace);
+        if (!cache.getParent().equals(cacheRoot.toAbsolutePath().normalize()))
+            throw new java.io.IOException("Invalid workspace cache location");
+        if (!Files.exists(cache, LinkOption.NOFOLLOW_LINKS)) return;
+        // Do not follow symbolic links or remove any unrelated cache or project file.
+        try (var entries = Files.walk(cache)) {
+            for (Path path : entries.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
+        }
+    }
+
+    /** Close all connections; remove only Frame-owned indexes related to the selected root. */
+    public CompletableFuture<Void> cleanWorkspace(Path root) {
+        Path selected = root.toAbsolutePath().normalize();
+        var workspaces = new LinkedHashSet<Path>();
+        workspaces.add(selected);
+        for (Key key : sessions.keySet())
+            if (key.root().startsWith(selected) || selected.startsWith(key.root())) workspaces.add(key.root());
+        close();
+        return CompletableFuture.runAsync(() -> {
+            try {
+                awaitShutdowns();
+                for (Path workspace : workspaces) {
+                    clearIndexCache(Yaml.HOME.resolveSibling("jdtls-cache"), workspace);
+                    clearIndexCache(Yaml.HOME.resolveSibling("php-index-cache"), workspace);
+                }
+            } catch (Exception ex) { throw new CompletionException(ex); }
+        });
+    }
+
     /** Await asynchronous server shutdown before deleting workspace files (e.g. test fixtures). */
     public static void awaitShutdowns() throws Exception {
         CompletableFuture.allOf(SHUTDOWNS.toArray(CompletableFuture[]::new)).get(20, TimeUnit.SECONDS);
@@ -172,6 +208,7 @@ public final class LanguageServers implements AutoCloseable {
             this.session = session;
             this.uri = uri;
             this.language = language;
+            session.attached.add(this);
         }
 
         public boolean available() {
@@ -181,6 +218,9 @@ public final class LanguageServers implements AutoCloseable {
         private String snapshot;
         private volatile boolean closed;
         private Consumer<List<Diagnostic>> diagnostics;
+        private volatile Consumer<String> progressListener;
+        public String progress() { return session.progressState; }
+        public void listenProgress(Consumer<String> listener) { progressListener = listener; listener.accept(progress()); }
 
         public void saved(String text) {
             query(text, (service, id) -> {
@@ -257,6 +297,22 @@ public final class LanguageServers implements AutoCloseable {
             request(text, position, display, error -> {});
         }
 
+        public CompletableFuture<String> classFileContents(String uri) {
+            if (!"jdt".equals(java.net.URI.create(uri).getScheme()) || session.endpoint == null || closed)
+                return CompletableFuture.failedFuture(new IllegalArgumentException("External Java source unavailable"));
+            return session.endpoint.request("java/classFileContents", new TextDocumentIdentifier(uri))
+                    .orTimeout(30, TimeUnit.SECONDS).handleAsync((value,error) -> {
+                        String content = value instanceof String string ? string : value instanceof com.google.gson.JsonPrimitive primitive
+                                ? primitive.getAsString() : value == null ? "" : value.toString();
+                        if (error == null && !content.isBlank() && !content.toLowerCase(Locale.ROOT).contains("source not found")
+                                && (content.contains("class ") || content.contains("interface ") || content.contains("enum "))) return content;
+                        try {
+                            String fallback = JavaLibrarySource.read(uri,session.key.root());
+                            return fallback.isBlank() ? content : fallback;
+                        } catch (java.io.IOException ignored) { return content; }
+                    });
+        }
+
         public void request(String text, Position position, Consumer<List<CompletionItem>> display, Consumer<Throwable> failure) {
             int ticket = ++generation;
             query(text, (service, id) -> service.completion(new CompletionParams(id, position)))
@@ -272,6 +328,7 @@ public final class LanguageServers implements AutoCloseable {
         @Override
         public void close() {
             closed = true;
+            session.attached.remove(this);
             session.open.remove(Path.of(java.net.URI.create(uri)), this);
             generation++;
             if (!session.queue.isShutdown())
@@ -307,6 +364,9 @@ public final class LanguageServers implements AutoCloseable {
         final ExecutorService queue =
                 Executors.newSingleThreadExecutor(Thread.ofVirtual().factory());
         final Map<Path, Document> open = new ConcurrentHashMap<>();
+        final Set<Document> attached = ConcurrentHashMap.newKeySet();
+        final Map<Object, String> jobs = new ConcurrentHashMap<>();
+        volatile String progressState = "Starting language server";
         final Key key;
         volatile boolean stopped;
         private volatile Process process;
@@ -357,10 +417,59 @@ public final class LanguageServers implements AutoCloseable {
                     for (Document doc : open.values())
                         if ("java".equals(doc.language)) identifiers.add(new TextDocumentIdentifier(doc.uri));
                     for (Path file : descriptors) identifiers.add(new TextDocumentIdentifier(file.toUri().toString()));
-                    if (!identifiers.isEmpty()) endpoint.notify("java/projectConfigurationsUpdate", Map.of("identifiers", List.copyOf(identifiers)));
+                    if (!identifiers.isEmpty()) {
+                        state("Refreshing Java project");
+                        endpoint.notify("java/projectConfigurationsUpdate", Map.of("identifiers", List.copyOf(identifiers)));
+                    }
                 });
             } catch (RejectedExecutionException ignored) { /* workspace already closed */ }
         }
+
+        void state(String next) {
+            if (next == null || next.isBlank() || next.equals(progressState)) return;
+            progressState = next;
+            SwingUtilities.invokeLater(() -> {
+                for (Document doc : attached)
+                    if (!doc.closed && doc.progressListener != null) doc.progressListener.accept(progressState);
+            });
+        }
+
+        @Override public CompletableFuture<Void> createProgress(WorkDoneProgressCreateParams params) {
+            return CompletableFuture.completedFuture(null);
+        }
+
+        @Override public void notifyProgress(ProgressParams params) {
+            if (params.getValue() == null || !params.getValue().isLeft()) return;
+            Object token = params.getToken();
+            var value = params.getValue().getLeft();
+            if (value instanceof WorkDoneProgressBegin begin) {
+                String title = Objects.toString(begin.getTitle(), "Working");
+                jobs.put(token, title);
+                state(title + (begin.getPercentage() == null ? "" : " " + begin.getPercentage() + "%"));
+            } else if (value instanceof WorkDoneProgressReport report) {
+                String title = jobs.getOrDefault(token, "Working");
+                state(title + (report.getPercentage() == null ? "" : " " + report.getPercentage() + "%"));
+            } else if (value instanceof WorkDoneProgressEnd) {
+                jobs.remove(token);
+                state(jobs.isEmpty() ? "Ready" : jobs.values().iterator().next());
+            }
+        }
+
+        @Override public void javaStatus(Object message) {
+            try {
+                var value = new com.google.gson.Gson().toJsonTree(message).getAsJsonObject();
+                String type = value.has("type") ? value.get("type").getAsString() : "";
+                String detail = value.has("message") ? value.get("message").getAsString() : "";
+                switch (type.toLowerCase(Locale.ROOT)) {
+                    case "serviceready", "ready", "started" -> state("Ready");
+                    case "starting", "progress" -> state(detail.isBlank() ? "Indexing project" : detail);
+                    case "error" -> state("Error: " + detail);
+                    default -> { if (detail.toLowerCase(Locale.ROOT).contains("index")) state(detail); }
+                }
+            } catch (RuntimeException ignored) {}
+        }
+        @Override public void indexingStarted(Object message) { state("Indexing project"); }
+        @Override public void indexingEnded(Object message) { state("Ready"); }
 
         private boolean ready(String firstFile) {
             if (stopped) return false;
@@ -376,8 +485,7 @@ public final class LanguageServers implements AutoCloseable {
                     else if (BundledJdt.available()) installed=BundledJdt.ensure();
                     else installed=findJdtHome().orElse(null);
                 }
-                var id = UUID.nameUUIDFromBytes(key.root().toString().getBytes(StandardCharsets.UTF_8));
-                Path cache = Yaml.HOME.resolveSibling("jdtls-cache").resolve(id.toString());
+                Path cache = indexCache(Yaml.HOME.resolveSibling("jdtls-cache"), key.root());
                 Path executable;
                 if (command.equals(List.of("jdtls")) && installed != null) {
                     // Launch the bundled Eclipse server directly, including on Windows without Python wrappers.
@@ -421,7 +529,7 @@ public final class LanguageServers implements AutoCloseable {
                     process.destroyForcibly();
                     return false;
                 }
-                process.onExit().thenRun(() -> stopped = true);
+                process.onExit().thenRun(() -> { if (!stopped) state("Language server stopped"); stopped = true; });
                 var launcher =
                         LSPLauncher.createClientLauncher(
                                 this,
@@ -439,12 +547,15 @@ public final class LanguageServers implements AutoCloseable {
                 params.setWorkspaceFolders(
                         List.of(new WorkspaceFolder(root, key.root().toString())));
                 var caps = new ClientCapabilities();
+                var window = new WindowClientCapabilities(); window.setWorkDoneProgress(true); caps.setWindow(window);
                 var text = new TextDocumentClientCapabilities();
                 var symbols=new DocumentSymbolCapabilities();
                 symbols.setHierarchicalDocumentSymbolSupport(true);
                 text.setDocumentSymbol(symbols);
-                text.setCompletion(
-                        new CompletionCapabilities(new CompletionItemCapabilities(true)));
+                var completionItem = new CompletionItemCapabilities(true);
+                completionItem.setDocumentationFormat(List.of(MarkupKind.MARKDOWN, MarkupKind.PLAINTEXT));
+                completionItem.setResolveSupport(new CompletionItemResolveSupportCapabilities(List.of("documentation","detail","additionalTextEdits")));
+                text.setCompletion(new CompletionCapabilities(completionItem));
                 var actions = new CodeActionCapabilities();
                 actions.setCodeActionLiteralSupport(
                         new CodeActionLiteralSupportCapabilities(
@@ -461,6 +572,10 @@ public final class LanguageServers implements AutoCloseable {
                 params.setCapabilities(caps);
                 if (jdt) {
                     params.setInitializationOptions(javaOptions(root, firstFile));
+                } else if (key.command().getFirst().toLowerCase(Locale.ROOT).matches(".*intelephense(\\.(bat|cmd|exe))?")) {
+                    Path phpCache = indexCache(Yaml.HOME.resolveSibling("php-index-cache"), key.root());
+                    Files.createDirectories(phpCache);
+                    params.setInitializationOptions(Map.of("storagePath", phpCache.toString()));
                 }
                 var sync =
                         server.initialize(params)
@@ -472,6 +587,7 @@ public final class LanguageServers implements AutoCloseable {
                             (sync.isLeft() ? sync.getLeft() : sync.getRight().getChange())
                                     == TextDocumentSyncKind.Incremental;
                 server.initialized(new InitializedParams());
+                if (progressState.equals("Starting language server")) state("Connected");
                 if (!stopped) try { watcher = new WorkspaceWatcher(key.root(), this::changed); if (stopped) watcher.close(); } catch (java.io.IOException ignored) {}
                 return !stopped;
             } catch (Exception e) {
@@ -481,6 +597,7 @@ public final class LanguageServers implements AutoCloseable {
         }
 
         void fail(Exception e) {
+            state("Error: " + Objects.toString(e.getMessage(), e.getClass().getSimpleName()));
             if (!stopped && !(e instanceof NoSuchFileException))
                 System.err.println(key.command().getFirst() + ": " + e);
             stopped = true;

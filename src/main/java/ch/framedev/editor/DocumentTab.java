@@ -18,6 +18,8 @@ public class DocumentTab {
     public final RSyntaxTextArea area = new CodeArea();
     public final RTextScrollPane pane;
     public Path path;
+    public String virtualUri, virtualTitle;
+    public boolean readOnly() { return virtualUri != null; }
     public boolean dirty;
     public int revision;
     public long stamp;
@@ -80,6 +82,7 @@ public class DocumentTab {
     }
 
     public String title() {
+        if (readOnly()) return virtualTitle + " [Read-only]";
         return (path == null ? "Untitled" : path.getFileName().toString()) + (dirty ? " •" : "");
     }
 
@@ -90,6 +93,7 @@ public class DocumentTab {
     }
 
     public void save(Path target) throws IOException {
+        if (readOnly()) throw new IOException("Library source is read-only");
         String text = (bom ? "\uFEFF" : "") + area.getText().replace("\n", newline);
         TextFileIO.write(target, text);
         savedDigest = digest(text);

@@ -192,7 +192,10 @@ final class TerminalDock extends JTabbedPane {
                                         process -> {
                                             int tab = indexOfComponent(session);
                                             if (!stopping.contains(session)) {
-                                                if (tab >= 0 && process.exitValue() == 0 && onSuccess != null) onSuccess.run();
+                                                if (tab >= 0 && onSuccess != null) {
+                                                    if (process.exitValue() == 0) onSuccess.run();
+                                                    else editor.projectStatus("Dependency refresh failed (" + process.exitValue() + ")", true);
+                                                }
                                                 runs.remove(session);
                                                 updateStop();
                                                 if (tab >= 0)

@@ -23,7 +23,7 @@ try{
     if(!(Test-Path -LiteralPath "$runtime/bin/java.exe") -or !(Test-Path -LiteralPath "$runtime/bin/javac.exe")){throw 'Runtime must include Java and javac'}
     $packArgs+=@('--runtime-image',$runtime)
   }else{
-    $packArgs+=@('--add-modules','java.se,jdk.unsupported,jdk.jdi,jdk.compiler,jdk.zipfs,jdk.crypto.ec,jdk.charsets,jdk.localedata,jdk.jartool,jdk.management',
+    $packArgs+=@('--add-modules','java.se,jdk.unsupported,jdk.jdi,jdk.compiler,jdk.zipfs,jdk.crypto.ec,jdk.charsets,jdk.localedata,jdk.jartool,jdk.management,jdk.jdeps',
        '--jlink-options','--strip-debug --no-man-pages --no-header-files')
   }
   & $jpackage @packArgs

@@ -35,6 +35,8 @@ final class ProjectTools {
         a.register("runConfig", "Run configurations…", this::configurations);
         a.register("build", "Maven / Gradle tasks…", this::build);
         a.register("refreshDependencies", "Refresh Maven / Gradle dependencies", this::refreshDependencies);
+        a.register("forceRefreshDependencies", "Force Refresh Dependencies", () -> refreshDependencies(true));
+        a.register("cleanWorkspace", "Clean Workspace & Reindex", e::cleanWorkspace);
         a.register("runProject", "Run Project", this::runProject);
         a.register("servers", "Language server manager…", () -> ServerManager.show(e));
     }
@@ -348,6 +350,9 @@ final class ProjectTools {
     private void configurations() { RunConfigurations.show(e); }
 
     static List<String> buildCommand(Path root, boolean gradle, String task) {
+        return buildCommand(root, gradle, List.of(task.strip().split("\\s+")));
+    }
+    static List<String> buildCommand(Path root, boolean gradle, List<String> tasks) {
         boolean windows = java.io.File.separatorChar == '\\';
         var wrapper = root.resolve(gradle ? (windows ? "gradlew.bat" : "gradlew") : (windows ? "mvnw.cmd" : "mvnw"));
         var args = new ArrayList<String>();
@@ -359,7 +364,7 @@ final class ProjectTools {
             args.addAll(List.of("java", "-classpath", root.resolve("gradle/wrapper/gradle-wrapper.jar").toString(),
                     "org.gradle.wrapper.GradleWrapperMain"));
         } else args.add(gradle ? "gradle" : "mvn");
-        args.addAll(List.of(task.strip().split("\\s+")));
+        args.addAll(tasks);
         return args;
     }
 
@@ -460,7 +465,17 @@ final class ProjectTools {
         return gradle ? "--refresh-dependencies dependencies" : "-U dependency:resolve";
     }
 
-    void refreshDependencies() {
+    void refreshDependencies() { refreshDependencies(false); }
+
+    static String mavenForceRefreshTask() {
+        return "-U org.apache.maven.plugins:maven-dependency-plugin:3.8.1:purge-local-repository -DreResolve=false -DactTransitively=true -DresolutionFuzziness=version";
+    }
+
+    static List<String> gradleRepairArgs(Path script, boolean purge) {
+        return List.of("--no-daemon", "--no-configuration-cache", "--init-script",script.toString(),
+                "--refresh-dependencies", purge ? "framePurgeDependencies" : "frameResolveDependencies");
+    }
+    void refreshDependencies(boolean force) {
         var current = e.current();
         var root = buildRoot(e.projectDirectory(), current == null ? null : current.path);
         boolean maven = Files.isRegularFile(root.resolve("pom.xml"));
@@ -476,7 +491,32 @@ final class ProjectTools {
             if (choice != 0 && choice != 1) return;
             gradle = choice == 1;
         }
-        launchBuild(root, gradle, refreshTask(gradle), () -> e.refreshJavaProject(root));
+        if (!force) {
+            launchBuild(root, gradle, refreshTask(gradle), () -> e.refreshJavaProject(root));
+            return;
+        }
+        if (JOptionPane.showConfirmDialog(e,
+                "Force refresh removes cached dependencies used by this project and downloads them again.\n"
+                        + "The shared cache may also be used by other projects. Local-only artifacts may not be downloadable.\n"
+                        + "Continue only if all build scripts and repositories are trusted.",
+                "Force Refresh Dependencies", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.OK_OPTION)
+            return;
+        if (!gradle) {
+            launchBuild(root, false, mavenForceRefreshTask(), () -> launchBuild(root, false,
+                    "-U org.apache.maven.plugins:maven-dependency-plugin:3.8.1:resolve", () -> e.refreshJavaProject(root)));
+            return;
+        }
+        try {
+            Path scripts = Yaml.HOME.resolveSibling("tools").resolve("scripts");
+            Files.createDirectories(scripts);
+            Path script = scripts.resolve("force-refresh.gradle");
+            try (var in = Yaml.openResource("force-refresh.gradle")) {
+                Files.copy(in, script, StandardCopyOption.REPLACE_EXISTING);
+            }
+            launchBuild(root, true, gradleRepairArgs(script, true), "Force purge cached artifacts",
+                    () -> launchBuild(root, true, gradleRepairArgs(script, false), "Force resolve dependencies",
+                            () -> e.refreshJavaProject(root)));
+        } catch (IOException ex) { e.error(ex); }
     }
 
     void launchBuild(Path root, boolean gradle, String task) {
@@ -485,10 +525,15 @@ final class ProjectTools {
 
     void launchBuild(Path root, boolean gradle, String task, Runnable onSuccess) {
         if (task.isBlank()) return;
+        launchBuild(root, gradle, List.of(task.strip().split("\\s+")), task, onSuccess);
+    }
+
+    void launchBuild(Path root, boolean gradle, List<String> tasks, String label, Runnable onSuccess) {
+        if (tasks.isEmpty()) return;
         for (var d : e.documents.values())
             if (d.path != null && d.path.startsWith(root) && d.dirty && !e.save(d, false)) return;
         var env = new HashMap<String, String>();
-        var command = new ArrayList<>(buildCommand(root, gradle, task));
+        var command = new ArrayList<>(buildCommand(root, gradle, tasks));
         try {
             if (gradle) {
                 Path java = ch.framedev.config.JdkHomes.choose(8,
@@ -502,9 +547,10 @@ final class ProjectTools {
             e.error(ex);
             return;
         }
+        if (onSuccess != null) e.projectStatus("Refreshing dependencies...", false);
         e.terminals.execute(
                 root,
-                (gradle ? "Gradle" : "Maven") + " · " + task,
+                (gradle ? "Gradle" : "Maven") + " · " + label,
                 command,
                 env, onSuccess);
     }

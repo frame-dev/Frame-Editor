@@ -47,7 +47,7 @@ fi
 jpackage --type app-image --name "$name" --vendor FrameDev --app-version "$version" \
     --input "$stage/input" --main-jar FrameEditor.jar --main-class ch.framedev.Main \
     --dest "$stage" --java-options "--enable-native-access=ALL-UNNAMED" \
-    --add-modules java.se,jdk.unsupported,jdk.jdi,jdk.compiler,jdk.zipfs,jdk.crypto.ec,jdk.charsets,jdk.localedata,jdk.jartool,jdk.management \
+    --add-modules java.se,jdk.unsupported,jdk.jdi,jdk.compiler,jdk.zipfs,jdk.crypto.ec,jdk.charsets,jdk.localedata,jdk.jartool,jdk.management,jdk.jdeps \
     --jlink-options "--strip-debug --no-man-pages --no-header-files" "${options[@]}"
 if [[ "$os" == Darwin ]]; then
     test -x "$image/Contents/runtime/Contents/Home/bin/java"

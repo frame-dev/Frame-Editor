@@ -74,6 +74,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.2.1'
+          cache-disabled: true
+      - name: Expose Gradle home to Java language server
+        shell: bash
+        run: |
+          gradle_home="$(dirname "$(dirname "$(realpath "$(command -v gradle)")")")"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then gradle_home="$(cygpath -w "$gradle_home")"; fi
+          echo "GRADLE_HOME=$gradle_home" >> "$GITHUB_ENV"
       - name: Install pinned language servers for real completion tests
         shell: bash
         run: |
@@ -89,6 +99,11 @@ jobs:
           xvfb-run -a -s '-screen 0 1440x1000x24' mvn -B -Pdesktop install
       - if: runner.os != 'Linux'
         run: mvn -B -Pdesktop install
+      - name: Verify force-refresh against isolated dependency caches
+        if: runner.os == 'Linux'
+        run: python -B scripts/test_dependency_repair.py
+      - name: Verify managed LSP installation, completion and version switch
+        run: java -cp target/FrameEditor.jar scripts/ManagedLspSmoke.java
       - name: Windows locked-file regression
         if: runner.os == 'Windows'
         shell: pwsh

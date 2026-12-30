@@ -34,6 +34,21 @@ class ReleaseGateTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Missing release checksum"):
             release.validate_assets(assets)
 
+    def test_native_archive_requires_application_license(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "FrameEditor-Windows-x64.zip"
+            required = ["FrameEditor/FrameEditor.exe", "FrameEditor/runtime/bin/java.exe",
+                        "FrameEditor/runtime/bin/javac.exe", "FrameEditor/app/FrameEditor.jar",
+                        "FrameEditor/THIRD-PARTY-NOTICES.txt"]
+            with zipfile.ZipFile(path, "w") as archive:
+                for name in required:
+                    archive.writestr(name, b"test")
+            with self.assertRaisesRegex(ValueError, "LICENSE.txt"):
+                release.verify_archive(path)
+            with zipfile.ZipFile(path, "a") as archive:
+                archive.writestr("FrameEditor/LICENSE.txt", b"Frame Editor License")
+            release.verify_archive(path)
+
     def test_incomplete_native_archive(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "FrameEditor-Windows-x64.zip"

@@ -21,6 +21,12 @@ final class InlineCompletionPopup {
     private Dimension customSize;
     private final Supplier<List<Completion>> choices;
     private final Consumer<Completion> accept;
+    private final java.util.function.Function<Completion, java.util.concurrent.CompletableFuture<String>> docs;
+    private final JTextArea documentation = new JTextArea();
+    private final JScrollPane documentationPane = new JScrollPane(documentation);
+    private boolean docsOpen;
+    private long docsTicket;
+    private String docsSelection;
     private final Map<KeyStroke, Object> old = new HashMap<>();
     private final Map<KeyStroke, String> keys = new LinkedHashMap<>();
     private InputMap bindings;
@@ -38,10 +44,19 @@ final class InlineCompletionPopup {
     };
 
     InlineCompletionPopup(RSyntaxTextArea area, ListCellRenderer<? super Completion> renderer,
-            Supplier<List<Completion>> choices, Consumer<Completion> accept) {
+            Supplier<List<Completion>> choices, Consumer<Completion> accept,
+            java.util.function.Function<Completion, java.util.concurrent.CompletableFuture<String>> docs) {
         this.area = area;
         this.choices = choices;
         this.accept = accept;
+        this.docs = docs;
+        documentation.setName("completionDocumentationText");
+        documentationPane.setName("completionDocumentation");
+        documentation.setEditable(false); documentation.setFocusable(false);
+        documentation.setLineWrap(true); documentation.setWrapStyleWord(true);
+        documentation.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
+        documentationPane.setFocusable(false);documentationPane.getVerticalScrollBar().setFocusable(false);
+        documentationPane.getHorizontalScrollBar().setFocusable(false);
         list.setCellRenderer((items, value, index, selected, focus) -> {
             Component cell = renderer.getListCellRendererComponent(items, value, index, selected, focus);
             // The editor must retain focus; FlatLaf otherwise uses its inactive selection palette.
@@ -75,6 +90,8 @@ final class InlineCompletionPopup {
         grip.addMouseListener(resize);
         grip.addMouseMotionListener(resize);
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        list.addListSelectionListener(event -> { if (!event.getValueIsAdjusting() && docsOpen) showDocumentation(); });
+        list.setLayoutOrientation(JList.VERTICAL);
         list.setFocusable(false);
         list.setFixedCellHeight(28);
         panel.setBorder(BorderFactory.createEmptyBorder());
@@ -150,6 +167,7 @@ final class InlineCompletionPopup {
             list.ensureIndexIsVisible(list.getSelectedIndex());
             overlay.revalidate();
             overlay.repaint();
+            if (docsOpen) showDocumentation();
             layer.repaint();
         } catch (javax.swing.text.BadLocationException ignored) { hide(); }
     }
@@ -176,6 +194,54 @@ final class InlineCompletionPopup {
         if (size == 0) return;
         list.setSelectedIndex(Math.clamp(list.getSelectedIndex() + delta, 0, size - 1));
         list.ensureIndexIsVisible(list.getSelectedIndex());
+        if (docsOpen) showDocumentation();
+    }
+
+    private void showDocumentation() {
+        if (!visible() || list.getSelectedValue() == null) return;
+        docsOpen = true;
+        Completion selected = list.getSelectedValue();
+        if (documentationPane.getParent() != layer) layer.add(documentationPane, JLayeredPane.POPUP_LAYER);
+        documentation.setFont(area.getFont());
+        documentation.setForeground(area.getForeground());
+        documentation.setBackground(area.getBackground());
+        int width = Math.min(370, Math.max(180, layer.getWidth() / 2));
+        int height = Math.min(Math.max(150, overlay.getHeight()), layer.getHeight());
+        int right = overlay.getX() + overlay.getWidth() + 5;
+        int x, y;
+        if (right + width <= layer.getWidth()) {
+            x = right; y = overlay.getY();
+        } else if (overlay.getX() >= width + 5) {
+            x = overlay.getX() - width - 5; y = overlay.getY();
+        } else {
+            // Narrow windows: keep the list visible by placing documentation above or below.
+            x = Math.min(overlay.getX(), Math.max(0,layer.getWidth()-width));
+            int below = layer.getHeight() - (overlay.getY()+overlay.getHeight()+5);
+            int above = overlay.getY()-5;
+            if (below >= above) { y=overlay.getY()+overlay.getHeight()+5; height=Math.min(height, Math.max(0,below)); }
+            else { height=Math.min(height, Math.max(0,above)); y=overlay.getY()-height-5; }
+        }
+        y=Math.clamp(y,0,Math.max(0,layer.getHeight()-height));
+        documentationPane.setBounds(x, y, width, height);
+        String key = selected.getInputText() + "|" + selected.toString() + "|" + selected.getSummary();
+        if (!key.equals(docsSelection)) {
+            docsSelection = key;
+            documentation.setText("Loading documentation...");
+            long ticket = ++docsTicket;
+            docs.apply(selected).whenCompleteAsync((text,error) -> {
+                if (!docsOpen || ticket != docsTicket || !visible()) return;
+                documentation.setText(error != null || text == null || text.isBlank() ? "No documentation available." : text);
+                documentation.setCaretPosition(0);
+            }, SwingUtilities::invokeLater);
+        }
+        documentationPane.revalidate();
+        layer.repaint();
+    }
+
+    private void hideDocumentation() {
+        docsOpen = false; docsSelection = null; docsTicket++;
+        var parent = documentationPane.getParent();
+        if (parent != null) { parent.remove(documentationPane); parent.repaint(); }
     }
 
     private void installBindings() {
@@ -184,6 +250,8 @@ final class InlineCompletionPopup {
         bind("DOWN", () -> move(1));
         bind("PAGE_UP", () -> move(-6));
         bind("PAGE_DOWN", () -> move(6));
+        bind("RIGHT", this::showDocumentation);
+        bind("LEFT", this::hideDocumentation);
         bind("ENTER", this::choose);
         bind("TAB", this::choose);
         bind("ESCAPE", this::hide);
@@ -203,6 +271,7 @@ final class InlineCompletionPopup {
 
     boolean hide() {
         if (!visible()) return false;
+        hideDocumentation();
         // Restore only our own mappings. Preserve shortcuts changed by another component.
         keys.forEach((stroke, id) -> {
             if (Objects.equals(bindings.get(stroke), id)) {

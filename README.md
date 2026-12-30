@@ -297,6 +297,10 @@ For the complete public API, theme schema, lifecycle, command examples and LSP c
 - [Complete theme palette and verification guide](docs/THEME-REFERENCE.md)
 - [Language extension developer guide](extensions/README.md)
 
+## Project repair
+
+Use **Project → Force Refresh Dependencies** when cached artifacts are corrupt. Maven purges the project dependency versions and re-resolves them; Gradle removes only resolved artifact files from its dependency cache and runs a second resolution. Both prompt before touching the shared dependency cache. **Project → Clean Workspace & Reindex** restarts active language servers and clears only Frame-owned Java/PHP indexes for the project without removing source files, editor buffers, settings, or extensions.
+
 ## Managed language servers
 
 Enabled npm-backed extensions automatically prepare missing servers and check compatible patch updates when their language is opened. New servers are installed with lifecycle scripts disabled into isolated versioned Frame directories; the active version is switched only after package and executable checks pass. Existing external commands are left alone. Disable automatic installation/updates in Settings if desired. JDT LS remains bundled; native/external servers use their own installation mechanisms. An npm installation requires Node.js and npm.

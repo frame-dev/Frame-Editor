@@ -36,8 +36,8 @@ class EditorTest {
         }
     }
 
-    @AfterAll
-    static void awaitServerShutdown() throws Exception {
+    @AfterEach
+    void awaitServerShutdown() throws Exception {
         ch.framedev.editor.LanguageServers.awaitShutdowns();
     }
 
@@ -932,6 +932,7 @@ class EditorTest {
                     public String name() { return "Test"; }
                     public void activate(ExtensionContext context) throws Exception {
                         context.registerCommand("hello", "Hello", () -> context.replaceSelection("extension works"));
+                        context.registerFormatter("python","Test Python Formatter",(text,width)->text.strip()+Character.toString(10));
                         context.registerNpmLanguageServer("python", java.util.List.of("pyright-langserver", "--stdio"), java.util.List.of("pyright@1.1.414"));
                         try (var in = getClass().getResourceAsStream("/test-theme.yml")) {
                             context.registerTheme(new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
@@ -971,6 +972,8 @@ class EditorTest {
                 editor.open(null);
                 editor.actions.get("extension.test.hello").actionPerformed(null);
                 assertEquals("extension works", editor.current().area.getText());
+                assertEquals("Test Python Formatter", host.formatters("PYTHON").getFirst().title());
+                assertEquals("def x(): pass\n", host.formatters("PYTHON").getFirst().formatter().format("def x(): pass  ",4));
                 assertTrue(editor.config.themes.containsKey("Test Extension Purple"));
             } finally { editor.dispose(); }
             return null;
@@ -1165,13 +1168,128 @@ class EditorTest {
                 java.util.List.of("sh", project.resolve("gradlew").toString(), "test"),
                 ProjectTools.buildCommand(project, true, "test"));
     }
+    private static <T extends Component> T findComponent(Component root, Class<T> type, String name) {
+        if (type.isInstance(root) && (name == null || name.equals(root.getName()))) return type.cast(root);
+        if (root instanceof Container container) for (Component child : container.getComponents()) {
+            T found = findComponent(child, type, name);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    @Test
+    void libraryDefinitionOpensReadOnlyMethod(@TempDir Path project) throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        String source = "class Main { void run() { javax.swing.JOptionPane.showMessageDialog(null, \"hello\"); } }";
+        Path file = Files.writeString(project.resolve("Main.java"),source);
+        Editor editor=onEdt(()->{
+            var e=new Editor(new String[0]); e.folder(project); e.open(file); e.setVisible(true); return e;
+        });
+        try {
+            var tab=onEdt(editor::current);
+            assertFalse(onEdt(editor::getIconImages).isEmpty());
+            onEdt(()->{
+                var menu=tab.area.getPopupMenu();
+                assertTrue(java.util.Arrays.stream(menu.getComponents()).anyMatch(c->c instanceof JMenu m && "Navigate".equals(m.getText())));
+                return null;
+            });
+            int position=source.indexOf("showMessageDialog")+3;
+            var definition=tab.server.query(source,(service,id)->service.definition(new org.eclipse.lsp4j.DefinitionParams(id,
+                    new org.eclipse.lsp4j.Position(0,position)))).get(48,TimeUnit.SECONDS);
+            assertNotNull(definition);
+            onEdt(()->{
+                var r=tab.area.modelToView2D(position);
+                int modifier=Platform.MAC?InputEvent.META_DOWN_MASK:InputEvent.CTRL_DOWN_MASK;
+                tab.area.dispatchEvent(new MouseEvent(tab.area,MouseEvent.MOUSE_CLICKED,System.currentTimeMillis(),modifier,
+                        (int)r.getX()+1,(int)(r.getY()+r.getHeight()/2),1,false,MouseEvent.BUTTON1));
+                return null;
+            });
+            await(()->{
+                var target=editor.current();
+                if(target!=null && target.readOnly()){
+                    assertNull(target.path);
+                    assertFalse(target.area.isEditable());
+                    assertTrue(target.area.getText().contains("showMessageDialog"));
+                    assertNotNull(target.area.getSelectedText());
+                    assertTrue(target.area.getSelectedText().contains("showMessageDialog"),target.area.getSelectedText());
+                    return true;
+                }
+                return false;
+            });
+            System.out.println("CTRL-CLICK LIBRARY METHOD TAB VERIFIED");
+        } finally { onEdt(()->{for(Window window:editor.getOwnedWindows()) window.dispose(); editor.dispose();return null;}); }
+    }
+    @Test
+    void diagnosticHoverOffersRealJavaQuickFix(@TempDir Path project) throws Exception {
+        diagnosticFix(project, "class Main { void run() { Exception e = new Exception(); e.toStrinsg(); } }",
+                "toStrinsg", "toString", null, "e.toString()");
+    }
+
+    @Test
+    void quickFixOffersMultipleImports(@TempDir Path project) throws Exception {
+        diagnosticFix(project, "class Main { Date value; }", "Date", "java.util", "java.sql", "import java.util.Date;");
+    }
+
+    private static void diagnosticFix(Path project, String source, String symbol, String wanted, String alternative, String result) throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        Path file = Files.writeString(project.resolve("Main.java"), source);
+        Editor editor = onEdt(() -> {
+            var e = new Editor(new String[0]);
+            e.folder(project);
+            e.open(file);
+            e.setVisible(true);
+            e.toFront();
+            return e;
+        });
+        try {
+            var tab = onEdt(editor::current);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(90);
+            while (!onEdt(() -> tab.area.getParserNotices().stream().anyMatch(n -> n.getMessage().contains(symbol)))) {
+                if (System.nanoTime() >= deadline) fail("JDT did not report the misspelled method");
+                Thread.sleep(200);
+            }
+            onEdt(() -> {
+                var rect = tab.area.modelToView2D(source.indexOf(symbol) + 1);
+                tab.area.dispatchEvent(new MouseEvent(tab.area, MouseEvent.MOUSE_MOVED, System.currentTimeMillis(),
+                        0, (int) rect.getX() + 1, (int) (rect.getY() + rect.getHeight() / 2), 0, false));
+                return null;
+            });
+            await(() -> findComponent(editor.getLayeredPane(), JPanel.class, "diagnosticHover") != null);
+            var fix = onEdt(() -> findComponent(editor.getLayeredPane(), JButton.class, "diagnosticQuickFix"));
+            assertNotNull(fix);
+            SwingUtilities.invokeLater(fix::doClick);
+            await(() -> {
+                for (Window window : editor.getOwnedWindows()) {
+                    if (window instanceof JDialog dialog && dialog.isShowing() && "Quick fixes".equals(dialog.getTitle())) {
+                        var options = findComponent(dialog, JOptionPane.class, null);
+                        if (options == null) continue;
+                        if (alternative != null) assertTrue(java.util.Arrays.stream(options.getSelectionValues()).anyMatch(v -> v.toString().contains(alternative)), "Expected the other import option");
+                        for (Object choice : options.getSelectionValues()) {
+                            if (choice.toString().contains(wanted)) {
+                                options.setInputValue(choice);
+                                options.setValue(JOptionPane.OK_OPTION);
+                                return true;
+                            }
+                        }
+                        options.setValue(JOptionPane.CANCEL_OPTION);
+                        fail("Expected JDT quick fix: " + wanted);
+                    }
+                }
+                return false;
+            });
+            await(() -> tab.area.getText().contains(result));
+            System.out.println("DIAGNOSTIC HOVER QUICK FIX VERIFIED: " + wanted);
+        } finally {
+            onEdt(() -> { for (Window window : editor.getOwnedWindows()) window.dispose(); editor.dispose(); return null; });
+        }
+    }
     @Test
     void nativeLinuxCompletionAndTyping(@TempDir Path project) throws Exception {
         Assumptions.assumeTrue(Platform.LINUX && "true".equals(System.getenv("FRAME_REQUIRE_NATIVE_KEYS")));
         assertFalse(GraphicsEnvironment.isHeadless(), "Linux keyboard test requires Xvfb");
         Path sourceFolder = Files.createDirectories(project.resolve("src/demo"));
         Files.writeString(sourceFolder.resolve("Helper.java"),
-                "package demo; public class Helper { public String frameUniqueMethod() { return \"ok\"; } }");
+                "package demo; public class Helper { /** Returns the Frame documentation test value. */ public String frameUniqueMethod() { return \"ok\"; } }");
         String source = "package demo; class Main { void run() { new Helper().frameUniqueM; } }";
         Path file = Files.writeString(sourceFolder.resolve("Main.java"), source);
         Editor editor = onEdt(() -> {
@@ -1229,6 +1347,13 @@ class EditorTest {
                            "Completion must be an inline overlay");
                 return null;
             });
+            tap(robot, KeyEvent.VK_RIGHT);
+            await(() -> {
+                var docs = findComponent(editor.getLayeredPane(), JTextArea.class, "completionDocumentationText");
+                return docs != null && docs.getText().contains("Frame documentation test value");
+            });
+            tap(robot, KeyEvent.VK_LEFT);
+            await(() -> findComponent(editor.getLayeredPane(), JScrollPane.class, "completionDocumentation") == null);
             tap(robot, KeyEvent.VK_T);
             robot.waitForIdle();
             assertEquals(source.replace("frameUniqueM", "frameUniqueMet"), onEdt(tab.area::getText));

@@ -53,10 +53,14 @@ class PackageDesktop {
             Path input = Files.createDirectory(stage.resolve("input"));
             Path images = Files.createDirectory(stage.resolve("image"));
             Files.copy(jar, input.resolve("FrameEditor.jar"));
+            Path ico = stage.resolve("FrameEditor.ico");
+            Path bin = jpackage.getParent();
+            if (new ProcessBuilder(bin.resolve("javac.exe").toString(), "-cp", jar.toString(), "-d", stage.toString(), root.resolve("scripts/FrameIcon.java").toString()).inheritIO().start().waitFor() != 0) throw new IOException("Icon compiler failed");
+            if (new ProcessBuilder(bin.resolve("java.exe").toString(), "-Djava.awt.headless=true", "-cp", stage + java.io.File.pathSeparator + jar, "ch.framedev.ui.FrameIcon", "256", ico.toString()).inheritIO().start().waitFor() != 0) throw new IOException("Icon generation failed");
             var command = new ArrayList<>(List.of(jpackage.toString(), "--type", "app-image", "--name", "FrameEditor",
                     "--vendor", "FrameDev", "--app-version", version, "--input", input.toString(),
                     "--main-jar", "FrameEditor.jar", "--main-class", "ch.framedev.Main", "--dest", images.toString(),
-                    "--java-options", "--enable-native-access=ALL-UNNAMED"));
+                    "--java-options", "--enable-native-access=ALL-UNNAMED", "--icon", ico.toString()));
             String configuredRuntime = System.getenv("FRAME_PACKAGE_RUNTIME");
             if (configuredRuntime != null && !configuredRuntime.isBlank()) {
                 Path runtime = Path.of(configuredRuntime).toRealPath();
@@ -66,7 +70,7 @@ class PackageDesktop {
                 command.addAll(List.of("--runtime-image", runtime.toString()));
             } else {
                 command.addAll(List.of("--add-modules",
-                        "java.se,jdk.unsupported,jdk.jdi,jdk.compiler,jdk.zipfs,jdk.crypto.ec,jdk.charsets,jdk.localedata,jdk.jartool,jdk.management",
+                        "java.se,jdk.unsupported,jdk.jdi,jdk.compiler,jdk.zipfs,jdk.crypto.ec,jdk.charsets,jdk.localedata,jdk.jartool,jdk.management,jdk.jdeps",
                         "--jlink-options", "--strip-debug --no-man-pages --no-header-files"));
             }
             int exit = new ProcessBuilder(command).directory(root.toFile()).inheritIO().start().waitFor();

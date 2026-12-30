@@ -21,6 +21,9 @@ final class ExtensionHost implements AutoCloseable {
     private final Map<String, Loaded> loaded = new LinkedHashMap<>();
     private final Map<String,Map<String,List<String>>> languages = new LinkedHashMap<>();
     private final Map<String,Map<String,List<String>>> npmInstallers = new LinkedHashMap<>();
+    record FormatterEntry(String language, String title, ExtensionContext.Formatter formatter) {}
+    private final Map<String,List<FormatterEntry>> formatters = new LinkedHashMap<>();
+    List<FormatterEntry> formatters(String language) { return formatters.values().stream().flatMap(List::stream).filter(f -> f.language().equalsIgnoreCase(language)).toList(); }
     private record Loaded(URLClassLoader loader, List<FrameExtension> plugins, List<String> actions) {}
     private static final String PROVIDERS = "META-INF/services/ch.framedev.extensions.FrameExtension";
 
@@ -96,6 +99,11 @@ final class ExtensionHost implements AutoCloseable {
                             throw new IllegalArgumentException("Invalid language server declaration");
                         contributed.put(language,List.copyOf(command));
                     }
+                    public void registerFormatter(String language,String title,ExtensionContext.Formatter formatter) {
+                        if (!language.matches("[a-zA-Z0-9_-]+") || title.isBlank() || formatter == null)
+                            throw new IllegalArgumentException("Invalid formatter");
+                        formatters.computeIfAbsent(name,k->new ArrayList<>()).add(new FormatterEntry(language,title,formatter));
+                    }
                     public void registerNpmLanguageServer(String language,List<String> command,List<String> packages) {
                         if(packages.isEmpty() || packages.stream().anyMatch(p -> !p.matches("(@[a-z0-9._-]+/)?[a-z0-9._-]+(@[0-9][a-zA-Z0-9.+-]*)?")))
                             throw new IllegalArgumentException("Expected npm package names and optional pinned versions");
@@ -139,6 +147,7 @@ final class ExtensionHost implements AutoCloseable {
             applyLanguages();
             editor.refreshLanguageSupport();
         } catch (Exception | LinkageError | ServiceConfigurationError ex) {
+            formatters.remove(name);
             for (String command : commands) editor.actions.remove(command);
             for (var plugin : plugins) try { plugin.close(); } catch (Exception ignored) {}
             loader.close();
@@ -148,6 +157,7 @@ final class ExtensionHost implements AutoCloseable {
     private void unload(String name) {
         languages.remove(name);
         npmInstallers.remove(name);
+        formatters.remove(name);
         var entry = loaded.remove(name);
         if (entry == null) return;
         entry.actions().forEach(editor.actions::remove);

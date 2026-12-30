@@ -12,6 +12,7 @@ import org.fife.ui.rsyntaxtextarea.RSyntaxDocument;
 import org.fife.ui.rsyntaxtextarea.parser.*;
 
 import java.awt.event.*;
+import java.io.IOException;
 import java.net.URI;
 import java.nio.file.*;
 import java.util.*;
@@ -36,9 +37,13 @@ final class CodeTools {
     void register() {
         var a = e.actions;
         a.register("definition", "Go to definition", this::definition);
-        a.register("references", "Find usages", this::references);
+        a.register("references", "Go to References", this::references);
+        a.register("declaration", "Go to Declaration", this::declaration);
+        a.register("typeDefinition", "Go to Type Definition", this::typeDefinition);
+        a.register("implementation", "Go to Implementation", this::implementation);
         a.register("renameSymbol", "Rename symbol…", this::rename);
         a.register("format", "Format document", this::format);
+        a.register("formatWith", "Format document with...", () -> format(true));
         a.register("quickFix", "Quick fixes and imports…", this::fix);
         a.register(
                 "problems",
@@ -71,7 +76,140 @@ final class CodeTools {
     private final class Feedback extends AbstractParser {
         final DocumentTab d;
         final Timer timer;
+        final Timer hoverTimer = new Timer(350, event -> showHover());
+        final Timer hideTimer = new Timer(260, event -> hideHover());
         List<Diagnostic> issues = List.of();
+        Diagnostic hovered;
+        JPanel hoverPanel;
+        java.awt.Point hoverPoint;
+        final MouseAdapter hoverMouse = new MouseAdapter() {
+            @Override public void mouseMoved(MouseEvent event) {
+                hoverPoint = event.getPoint();
+                hoverTimer.restart();
+                hideTimer.stop();
+                if (hoverPanel != null && diagnosticAt(hoverPoint) != hovered) hideHover();
+            }
+            @Override public void mouseExited(MouseEvent event) { hoverTimer.stop(); hideTimer.restart(); }
+            @Override public void mousePressed(MouseEvent event) { hideHover(); }
+        };
+        final KeyAdapter hoverKey = new KeyAdapter() {
+            @Override public void keyPressed(KeyEvent event) { hideHover(); }
+        };
+
+        Diagnostic diagnosticAt(java.awt.Point point) {
+            if (point == null || d.server == null) return null;
+            int pos = d.area.viewToModel2D(point);
+            for (Diagnostic diagnostic : issues) {
+                try {
+                    int start = offset(d, diagnostic.getRange().getStart());
+                    int end = Math.max(start + 1, offset(d, diagnostic.getRange().getEnd()));
+                    if (pos >= start && pos < end) {
+                        var location = d.area.modelToView2D(pos);
+                        if (location != null && Math.abs(location.getY() - point.y) < location.getHeight())
+                            return diagnostic;
+                    }
+                } catch (IllegalArgumentException | javax.swing.text.BadLocationException ignored) {}
+            }
+            return null;
+        }
+
+        void installHover() {
+            hoverTimer.setRepeats(false);
+            hideTimer.setRepeats(false);
+            d.area.addMouseMotionListener(hoverMouse);
+            d.area.addMouseListener(hoverMouse);
+            d.area.addKeyListener(hoverKey);
+            ToolTipManager.sharedInstance().unregisterComponent(d.area);
+        }
+
+        void hideHover() {
+            hoverTimer.stop();
+            hideTimer.stop();
+            if (hoverPanel != null) {
+                var parent = hoverPanel.getParent();
+                if (parent != null) { parent.remove(hoverPanel); parent.repaint(); }
+                hoverPanel = null;
+            }
+            hovered = null;
+        }
+
+        void showHover() {
+            if (feedback.get(d) != this || !d.area.isShowing() || d.completion.isPopupVisible()) return;
+            Diagnostic diagnostic = diagnosticAt(hoverPoint);
+            if (diagnostic == null) { hideHover(); return; }
+            if (hoverPanel != null && diagnostic == hovered) return;
+            hideHover();
+            hovered = diagnostic;
+            var layer = d.area.getRootPane().getLayeredPane();
+            var card = new JPanel(new java.awt.BorderLayout(6, 5));
+            card.setName("diagnosticHover");
+            card.setFocusable(false);
+            card.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createLineBorder(e.config.theme.color("accent")),
+                    BorderFactory.createEmptyBorder(8, 10, 6, 10)));
+            String severity = diagnostic.getSeverity() == null ? "Problem" : diagnostic.getSeverity().toString();
+            var message = new JTextArea(severity + ": " + diagnostic.getMessage()
+                    + (diagnostic.getSource() == null ? "" : " (" + diagnostic.getSource() + ")"));
+            message.setName("diagnosticMessage");
+            message.setEditable(false);
+            message.setFocusable(false);
+            message.setLineWrap(true);
+            message.setWrapStyleWord(true);
+            message.setFont(d.area.getFont());
+            card.add(message, java.awt.BorderLayout.CENTER);
+            var buttons = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEFT, 4, 0));
+            var view = new JButton("View Problem");
+            view.setFocusable(false);
+            view.addActionListener(event -> {
+                hideHover();
+                e.select(d);
+                d.area.setCaretPosition(offset(d, diagnostic.getRange().getStart()));
+                update();
+                e.terminals.panel("Problems", panel);
+            });
+            var fix = new JButton("Quick Fix...");
+            fix.setName("diagnosticQuickFix");
+            fix.setFocusable(false);
+            fix.addActionListener(event -> {
+                hideHover();
+                if (feedback.get(d) != this || !issues.contains(diagnostic)) return;
+                e.select(d);
+                d.area.setCaretPosition(offset(d, diagnostic.getRange().getStart()));
+                fix(d, List.of(diagnostic), diagnostic.getRange());
+            });
+            var copy = new JButton("Copy");
+            copy.setFocusable(false);
+            copy.addActionListener(event -> java.awt.Toolkit.getDefaultToolkit().getSystemClipboard()
+                    .setContents(new java.awt.datatransfer.StringSelection(diagnostic.getMessage()), null));
+            buttons.add(view); buttons.add(fix); buttons.add(copy);
+            card.add(buttons, java.awt.BorderLayout.SOUTH);
+            var stay = new MouseAdapter() {
+                @Override public void mouseEntered(MouseEvent event) { hideTimer.stop(); }
+                @Override public void mouseExited(MouseEvent event) { hideTimer.restart(); }
+            };
+            card.addMouseListener(stay); message.addMouseListener(stay); buttons.addMouseListener(stay);
+            view.addMouseListener(stay); fix.addMouseListener(stay); copy.addMouseListener(stay);
+            e.config.theme.paintToolPanel(card);
+            int width = Math.min(520, Math.max(180, layer.getWidth() - 16));
+            message.setSize(width - 24, Short.MAX_VALUE);
+            int height = Math.min(layer.getHeight(), Math.max(75, message.getPreferredSize().height + 49));
+            var pos = SwingUtilities.convertPoint(d.area, hoverPoint, layer);
+            int x = Math.clamp(pos.x, 0, Math.max(0, layer.getWidth() - width));
+            int y = pos.y >= height + 12 ? pos.y - height - 9 : Math.min(pos.y + 20, Math.max(0, layer.getHeight() - height));
+            hoverPanel = card;
+            layer.add(card, JLayeredPane.POPUP_LAYER);
+            card.setBounds(x, y, width, height);
+            card.revalidate();
+            layer.repaint();
+        }
+
+        void uninstallHover() {
+            hideHover();
+            d.area.removeMouseListener(hoverMouse);
+            d.area.removeMouseMotionListener(hoverMouse);
+            d.area.removeKeyListener(hoverKey);
+            ToolTipManager.sharedInstance().registerComponent(d.area);
+        }
 
         Feedback(DocumentTab d) {
             this.d = d;
@@ -127,6 +265,7 @@ final class CodeTools {
         boolean first = !Boolean.TRUE.equals(d.area.getClientProperty("navigation"));
         if (first) {
             d.area.putClientProperty("navigation", true);
+            installNavigationMenu(d);
             d.area.addMouseListener(
                     new MouseAdapter() {
                         public void mouseClicked(MouseEvent event) {
@@ -146,6 +285,7 @@ final class CodeTools {
         if (d.server != null) {
             d.area.addParser(f);
             d.server.listen(f::publish);
+            f.installHover();
             f.timer.restart();
             d.completion.accepted = item -> imports(d, item);
         }
@@ -155,6 +295,7 @@ final class CodeTools {
         var f = feedback.remove(d);
         if (f != null) {
             f.timer.stop();
+            f.uninstallHover();
             d.area.removeParser(f);
             update();
         }
@@ -164,6 +305,7 @@ final class CodeTools {
     void changed(DocumentTab d) {
         var f = feedback.get(d);
         if (f != null && d.server != null) {
+            f.hideHover();
             if (!f.issues.isEmpty()) {
                 f.issues = List.of();
                 update();
@@ -232,55 +374,134 @@ final class CodeTools {
                         SwingUtilities::invokeLater);
     }
 
+    private void installNavigationMenu(DocumentTab d) {
+        JPopupMenu popup = d.area.getPopupMenu();
+        if (popup == null) return;
+        var navigate = new JMenu("Navigate");
+        for (String[] option : new String[][] {
+            {"Go to Definition", "definition"}, {"Go to Declaration", "declaration"},
+            {"Go to Type Definition", "typeDefinition"}, {"Go to Implementation", "implementation"},
+            {"Go to References", "references"}, {"Quick Fix...", "quickFix"}
+        }) {
+            var item = new JMenuItem(option[0]);
+            item.addActionListener(event -> { e.select(d); e.actions.get(option[1]).actionPerformed(event); });
+            navigate.add(item);
+        }
+        popup.addSeparator();
+        popup.add(navigate);
+        popup.addPopupMenuListener(new javax.swing.event.PopupMenuListener() {
+            public void popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent event) { navigate.setEnabled(d.server != null); }
+            public void popupMenuWillBecomeInvisible(javax.swing.event.PopupMenuEvent event) {}
+            public void popupMenuCanceled(javax.swing.event.PopupMenuEvent event) {}
+        });
+        d.area.addMouseListener(new MouseAdapter() {
+            private void selectAt(MouseEvent event) {
+                if (event.isPopupTrigger() && d.area.getSelectionStart() == d.area.getSelectionEnd()) {
+                    d.area.setCaretPosition(Math.max(0, d.area.viewToModel2D(event.getPoint())));
+                }
+            }
+            @Override public void mousePressed(MouseEvent event) { selectAt(event); }
+            @Override public void mouseReleased(MouseEvent event) { selectAt(event); }
+        });
+    }
+
     void definition() {
         var d = e.current();
+        if (d == null) return;
         var p = position(d);
-        request(
-                d,
-                (s, id) -> s.definition(new DefinitionParams(id, p)),
-                value -> {
-                    if (value.isLeft()) locations("Definitions", value.getLeft(), true);
-                    else
-                        locations(
-                                "Definitions",
-                                value.getRight().stream()
-                                        .map(
-                                                l ->
-                                                        new Location(
-                                                                l.getTargetUri(),
-                                                                l.getTargetSelectionRange()))
-                                        .toList(),
-                                true);
-                });
+        request(d, (s, id) -> s.definition(new DefinitionParams(id, p)), value -> locationResult(d, "Definitions", value));
+    }
+
+    void declaration() {
+        var d = e.current(); if (d == null) return;
+        request(d, (s,id) -> s.declaration(new DeclarationParams(id,position(d))), value -> locationResult(d,"Declarations",value));
+    }
+
+    void typeDefinition() {
+        var d = e.current(); if (d == null) return;
+        request(d, (s,id) -> s.typeDefinition(new TypeDefinitionParams(id,position(d))), value -> locationResult(d,"Type definitions",value));
+    }
+
+    void implementation() {
+        var d = e.current(); if (d == null) return;
+        request(d, (s,id) -> s.implementation(new ImplementationParams(id,position(d))), value -> locationResult(d,"Implementations",value));
     }
 
     void references() {
-        var d = e.current();
+        var d = e.current(); if (d == null) return;
         var p = position(d);
-        request(
-                d,
-                (s, id) -> s.references(new ReferenceParams(id, p, new ReferenceContext(true))),
-                values -> locations("Usages", values, false));
+        request(d, (s,id) -> s.references(new ReferenceParams(id,p,new ReferenceContext(true))),
+                values -> locations(d,"References",values,false));
     }
 
-    private void locations(String title, List<? extends Location> values, boolean jump) {
+    private void locationResult(DocumentTab d, String title,
+            org.eclipse.lsp4j.jsonrpc.messages.Either<List<? extends Location>, List<? extends LocationLink>> value) {
+        if (value.isLeft()) locations(d,title,value.getLeft(),true);
+        else locations(d,title,value.getRight().stream()
+                .map(link -> new Location(link.getTargetUri(),link.getTargetSelectionRange())).toList(),true);
+    }
+
+    private void locations(DocumentTab source, String title, List<? extends Location> values, boolean jump) {
         var hits = new ArrayList<ProjectTools.Item>();
         for (var loc : values) {
             var uri = URI.create(loc.getUri());
-            if (!"file".equals(uri.getScheme())) continue;
             var pos = loc.getRange().getStart();
-            hits.add(
-                    e.project.hit(
-                            e.projectDirectory(),
-                            Path.of(uri),
-                            pos.getLine(),
-                            pos.getCharacter(),
-                            ""));
+            if ("jdt".equals(uri.getScheme())) {
+                hits.add(new ProjectTools.Item(uri.getPath() + ":" + (pos.getLine()+1), () -> openClassReference(source,loc)));
+                continue;
+            }
+            if (!"file".equals(uri.getScheme())) continue;
+            var hit = e.project.hit(e.projectDirectory(),Path.of(uri),pos.getLine(),pos.getCharacter(),"");
+            hits.add(new ProjectTools.Item(hit.label(), () -> {
+                hit.action().run();
+                var target = e.current();
+                if (target != null && jump) try {
+                    target.area.select(offset(target,loc.getRange().getStart()),offset(target,loc.getRange().getEnd()));
+                } catch (IllegalArgumentException ignored) {}
+            }));
         }
+        if (hits.isEmpty()) { e.status.setText("No " + title.toLowerCase(Locale.ROOT) + " available"); return; }
         if (jump && hits.size() == 1) hits.getFirst().action().run();
-        else ProjectTools.results(e, title, hits);
+        else ProjectTools.results(e,title,hits);
     }
 
+    private void openClassReference(DocumentTab source, Location location) {
+        if (source.server == null) return;
+        e.status.setText("Opening library source...");
+        String editedText = source.area.getText();
+        int point = source.area.getCaretPosition(), left = point, right = point;
+        while (left > 0 && Character.isJavaIdentifierPart(editedText.charAt(left-1))) left--;
+        while (right < editedText.length() && Character.isJavaIdentifierPart(editedText.charAt(right))) right++;
+        final String symbol = editedText.substring(left,right);
+        source.server.classFileContents(location.getUri()).whenCompleteAsync((text, error) -> {
+            if (error != null || text == null || text.isBlank()) {
+                e.status.setText("Library source unavailable");
+                return;
+            }
+            String path = URI.create(location.getUri()).getPath();
+            String title = path.substring(path.lastIndexOf('/')+1);
+            DocumentTab target;
+            try { target=e.openReadOnlySource(title,location.getUri(),text); }
+            catch (IOException ex) { e.error(ex); return; }
+            var area=target.area;
+            try {
+                int start = textOffset(area,location.getRange().getStart());
+                int end = textOffset(area,location.getRange().getEnd());
+                area.select(start,Math.max(start,end));
+                if (!symbol.isBlank() && (area.getSelectedText()==null || !area.getSelectedText().contains(symbol))) {
+                    var match=java.util.regex.Pattern.compile("\\b"+java.util.regex.Pattern.quote(symbol)+"\\s*\\(").matcher(text);
+                    if (match.find()) area.select(match.start(),match.start()+symbol.length());
+                }
+            } catch (Exception ignored) { area.setCaretPosition(0); }
+            area.requestFocusInWindow();
+            try { area.scrollRectToVisible(area.modelToView2D(area.getCaretPosition()).getBounds()); } catch(Exception ignored) {}
+            e.status.setText("Opened " + title);
+        },SwingUtilities::invokeLater);
+    }
+
+    private static int textOffset(org.fife.ui.rsyntaxtextarea.RSyntaxTextArea area, Position position) throws javax.swing.text.BadLocationException {
+        return Math.min(area.getDocument().getLength(),area.getLineStartOffset(position.getLine()) + position.getCharacter());
+    }
     void rename() {
         var d = e.current();
         var p = position(d);
@@ -289,8 +510,24 @@ final class CodeTools {
         request(d, (s, id) -> s.rename(new RenameParams(id, p, name)), edit -> workspace(d, edit));
     }
 
-    void format() {
+    void format() { format(false); }
+
+    void format(boolean choose) {
         var d = e.current();
+        if (d == null || d.readOnly()) return;
+        var available = e.formatters(d.language);
+        ExtensionHost.FormatterEntry selected = null;
+        if (!available.isEmpty()) {
+            if (choose || available.size() > 1) {
+                var names = new ArrayList<String>(); names.add("Built-in / language server");
+                available.forEach(f -> names.add(f.title()));
+                Object pick = JOptionPane.showInputDialog(e,"Select formatter","Format document with",JOptionPane.PLAIN_MESSAGE,null,names.toArray(),names.get(1));
+                if (pick == null) return;
+                int index = names.indexOf(pick);
+                if (index>0) selected=available.get(index-1);
+            } else selected=available.getFirst();
+        }
+        var formatter = selected;
         var source = d.area.getText();
         int revision = d.revision;
         String language = d.language;
@@ -300,7 +537,7 @@ final class CodeTools {
                 e,
                 () -> {
                     try {
-                        return SourceFormatter.format(language, source, width);
+                        return formatter == null ? SourceFormatter.format(language, source, width) : formatter.formatter().format(source,width);
                     } catch (NoSuchFileException missing) {
                         return null;
                     }
@@ -389,6 +626,7 @@ final class CodeTools {
 
     void fix() {
         var d = e.current();
+        if (d == null || !feedback.containsKey(d)) return;
         var p = position(d);
         var diagnostics =
                 feedback.get(d).issues.stream()
@@ -398,6 +636,10 @@ final class CodeTools {
                                                 && i.getRange().getEnd().getLine() >= p.getLine())
                         .toList();
         var range = diagnostics.isEmpty() ? new Range(p, p) : diagnostics.getFirst().getRange();
+        fix(d, diagnostics, range);
+    }
+
+    void fix(DocumentTab d, List<Diagnostic> diagnostics, Range range) {
         request(
                 d,
                 (s, id) ->
@@ -410,13 +652,13 @@ final class CodeTools {
                         var action = entry.getRight();
                         var command = entry.isLeft() ? entry.getLeft() : action.getCommand();
                         if (action != null && action.getEdit() != null)
-                            actions.put(action.getTitle(), action.getEdit());
+                            actions.put(uniqueActionTitle(actions, action.getTitle()), action.getEdit());
                         else if (command != null
                                 && "java.apply.workspaceEdit".equals(command.getCommand())
                                 && !command.getArguments().isEmpty()) {
                             var gson = new Gson();
                             actions.put(
-                                    command.getTitle(),
+                                    uniqueActionTitle(actions, command.getTitle()),
                                     gson.fromJson(
                                             gson.toJsonTree(command.getArguments().getFirst()),
                                             WorkspaceEdit.class));
@@ -437,6 +679,12 @@ final class CodeTools {
                                     actions.keySet().iterator().next());
                     if (pick != null) workspace(d, actions.get(pick));
                 });
+    }
+
+    static String uniqueActionTitle(Map<String, WorkspaceEdit> actions, String title) {
+        String result = title;
+        for (int index = 2; actions.containsKey(result); index++) result = title + " (" + index + ")";
+        return result;
     }
 
     void workspace(DocumentTab original, WorkspaceEdit edit) {
