@@ -93,17 +93,23 @@ final class TerminalDock extends JTabbedPane {
         addChangeListener(e -> { focusShell(); updateStop(); });
     }
 
+    boolean automaticRunBusy(){Component tab=automaticTab();return tab!=null&&(!(tab instanceof Session)||runs.containsKey(tab)||stopping.contains(tab));}
+    boolean externalDebugActive(){Component tab=automaticTab();int i=tab==null?-1:indexOfComponent(tab);return i>=0&&automaticRunBusy()&&getTitleAt(i).startsWith(ProjectRunners.DEBUG_TITLE);}
+    void stopAutomatic(){Component tab=automaticTab();if(tab!=null){setSelectedComponent(tab);stopSelected();}}
+
     boolean hasActiveRuns() { return runs.values().stream().anyMatch(shell -> shell.process.isAlive()) || !stopping.isEmpty(); }
 
     private void updateStop() {
         Component tab = getSelectedComponent();
         Shell shell = runs.get(tab);
-        editor.actions.get("stopRun").setEnabled(shell != null && shell.process.isAlive() && !stopping.contains(tab));
+        editor.actions.get("stopRun").setEnabled(editor.projectRunners.hasPending() || shell != null && shell.process.isAlive() && !stopping.contains(tab) || tab!=null && automaticTabs.contains(tab) && "frameTerminalPending".equals(tab.getName()));
+        editor.debugger.updateControls();
     }
 
     void stopSelected() {
         Component tab = getSelectedComponent();
         Shell shell = runs.get(tab);
+        if(shell==null&&tab!=null&&automaticTabs.contains(tab)&&"frameTerminalPending".equals(tab.getName())){close(tab);return;}
         if (shell == null || !shell.process.isAlive() || !stopping.add(tab)) return;
         int index = indexOfComponent(tab);
         if (index < 0) return;

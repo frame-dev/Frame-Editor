@@ -15,6 +15,14 @@ java -jar target/FrameEditor.jar README.md pom.xml
 
 In IntelliJ, run `ch.framedev.Main`. The Swing integration test runs when a graphical display is available.
 
+## Updates and extension versions
+
+Frame checks the latest stable GitHub release on startup. Use **Help > Check for Updates** (also in the Command Palette or Settings > Updates) to download the native package manually, or enable installation on restart for supported writable portable installations. Downloads are SHA-256 verified before automatic installation; one previous working image is retained for rollback. Source checkouts and protected system installations are not overwritten. **Help > What's New** reopens the changelog shown once after installing a new build.
+
+Official optional extensions are downloadable separately from the release assets. Already installed official JARs can update automatically to a compatible release; uninstalled extensions are never silently installed. A custom extension is manually installed or updated, with its own stable identity and compatible Frame/API version range. See [Extension API](docs/EXTENSION-API.md), [Runner API](docs/RUNNER-API.md), the [Hello example](examples/hello-extension/README.md) and the [custom Lua runner](examples/runner-extension/README.md).
+
+The optional Codex and GitHub Copilot extensions expose right-side chat panels and separate edit mode with review. Sign in using the provider's official account flow; no API key is entered into Frame. AI usage depends on provider account eligibility and limits. See each [Codex](extensions/codex/README.md) and [Copilot](extensions/copilot/README.md) module for setup, privacy boundaries and current limitations.
+
 ## Java projects
 
 Open **File → New Java project**. Choose a parent directory, a new folder name and a base package. Maven and Gradle templates also let you set the group ID, artifact ID, version and Java release (17, 21 or 25). Frame opens the project and its starter class.

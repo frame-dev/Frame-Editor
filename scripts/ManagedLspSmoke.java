@@ -19,53 +19,12 @@ public class ManagedLspSmoke {
             {"html", "vscode-html-language-server", "vscode-langservers-extracted@4.10.0", "index.html", "<but", "button"},
             {"css", "vscode-css-language-server", "vscode-langservers-extracted@4.10.0", "style.css", "body { displ", "display"}
         };
-        for (var c : cases) {
-            var declared = List.of(c[1], "--stdio");
-            ManagedLanguageServers.update(c[0], declared, List.of(c[2]));
-            var command = ManagedLanguageServers.command(c[0], declared);
-            if (command.equals(declared)) throw new IllegalStateException("No isolated installation for " + c[0]);
-            Path root = Files.createTempDirectory(home, c[0] + "-");
-            if (c[0].equals("python")) Files.writeString(root.resolve("helper.py"),
-                    "class Helper:\n    def managed_smoke_method(self):\n        return 42\n");
-            Path file = Files.writeString(root.resolve(c[3]), c[4]);
-            String text = c[4];
-            int line = (int) text.chars().filter(ch -> ch == 10).count();
-            int column = text.length() - text.lastIndexOf(10) - 1;
-            boolean found = false;
-            try (var servers = new LanguageServers();
-                    var doc = servers.connect(file, root, c[0], Map.of(c[0], command))) {
-                for (int i = 0; i < 8; i++) {
-                    var reply = doc.query(text, (svc, id) -> svc.completion(
-                            new CompletionParams(id, new Position(line, column)))).get(48, TimeUnit.SECONDS);
-                    if (reply != null) {
-                        var choices = reply.isLeft() ? reply.getLeft() : reply.getRight().getItems();
-                        if (choices != null && choices.stream().anyMatch(item -> item.getLabel().contains(c[5]))) {
-                            found = true;
-                            break;
-                        }
-                    }
-                    Thread.sleep(900);
-                }
-                if (found && c[0].equals("python")) {
-                    // Change an unopened source file on disk. No manual refresh or server restart.
-                    Files.writeString(root.resolve("helper.py"), "class Helper:\n    def new_indexed_method(self):\n        return 43\n");
-                    String revised = "from helper import Helper\nHelper().new_indexed_m";
-                    boolean indexed = false;
-                    for (int attempt = 0; attempt < 15 && !indexed; attempt++) {
-                        var response = doc.query(revised, (svc, id) -> svc.completion(
-                                new CompletionParams(id, new Position(1, "Helper().new_indexed_m".length())))).get(48, TimeUnit.SECONDS);
-                        if (response != null) {
-                            var items = response.isLeft() ? response.getLeft() : response.getRight().getItems();
-                            indexed = items != null && items.stream().anyMatch(item -> item.getLabel().contains("new_indexed_method"));
-                        }
-                        if (!indexed) Thread.sleep(600);
-                    }
-                    if (!indexed) throw new IllegalStateException("Python external file reindex failed");
-                    System.out.println("PYTHON EXTERNAL FILE LIVE REINDEX VERIFIED");
-                }
-            }
-            if (!found) throw new IllegalStateException("Missing completion " + c[0]);
-            System.out.println("MANAGED " + c[0] + " COMPLETION VERIFIED");
+        // Different language IDs have isolated install roots and process owners.
+        // Bound concurrency to two to avoid exhausting Windows/macOS CI runners.
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var tasks = new ArrayList<Future<?>>();
+            for (var c : cases) tasks.add(pool.submit(() -> { verifyCase(home, c); return null; }));
+            for (var task : tasks) task.get();
         }
 
         // Verify upgrading from a real previous install leaves the old executable in place.
@@ -88,5 +47,54 @@ public class ManagedLspSmoke {
         String formatted = SourceFormatter.pythonFormat("class Example:\n def total(self,x,y):\n  return x+y\n",true);
         if (!formatted.contains("    def total(self, x, y):") || !formatted.contains("        return x + y")) throw new IllegalStateException("Python formatting failed");
         System.out.println("PYTHON FORMATTING VERIFIED");
+    }
+
+    private static void verifyCase(Path home, String[] c) throws Exception {
+        var declared = List.of(c[1], "--stdio");
+        ManagedLanguageServers.update(c[0], declared, List.of(c[2]));
+        var command = ManagedLanguageServers.command(c[0], declared);
+        if (command.equals(declared)) throw new IllegalStateException("No isolated installation for " + c[0]);
+        Path root = Files.createTempDirectory(home, c[0] + "-");
+        if (c[0].equals("python")) Files.writeString(root.resolve("helper.py"),
+                "class Helper:\n    def managed_smoke_method(self):\n        return 42\n");
+        Path file = Files.writeString(root.resolve(c[3]), c[4]);
+        String text = c[4];
+        int line = (int) text.chars().filter(ch -> ch == 10).count();
+        int column = text.length() - text.lastIndexOf(10) - 1;
+        boolean found = false;
+        try (var servers = new LanguageServers();
+                var doc = servers.connect(file, root, c[0], Map.of(c[0], command))) {
+            for (int i = 0; i < 8; i++) {
+                var reply = doc.query(text, (svc, id) -> svc.completion(
+                        new CompletionParams(id, new Position(line, column)))).get(48, TimeUnit.SECONDS);
+                if (reply != null) {
+                    var choices = reply.isLeft() ? reply.getLeft() : reply.getRight().getItems();
+                    if (choices != null && choices.stream().anyMatch(item -> item.getLabel().contains(c[5]))) {
+                        found = true;
+                        break;
+                    }
+                }
+                Thread.sleep(900);
+            }
+            if (found && c[0].equals("python")) {
+                // Change an unopened source file on disk. No manual refresh or server restart.
+                Files.writeString(root.resolve("helper.py"), "class Helper:\n    def new_indexed_method(self):\n        return 43\n");
+                String revised = "from helper import Helper\nHelper().new_indexed_m";
+                boolean indexed = false;
+                for (int attempt = 0; attempt < 15 && !indexed; attempt++) {
+                    var response = doc.query(revised, (svc, id) -> svc.completion(
+                            new CompletionParams(id, new Position(1, "Helper().new_indexed_m".length())))).get(48, TimeUnit.SECONDS);
+                    if (response != null) {
+                        var items = response.isLeft() ? response.getLeft() : response.getRight().getItems();
+                        indexed = items != null && items.stream().anyMatch(item -> item.getLabel().contains("new_indexed_method"));
+                    }
+                    if (!indexed) Thread.sleep(600);
+                }
+                if (!indexed) throw new IllegalStateException("Python external file reindex failed");
+                System.out.println("PYTHON EXTERNAL FILE LIVE REINDEX VERIFIED");
+            }
+        }
+        if (!found) throw new IllegalStateException("Missing completion " + c[0]);
+        System.out.println("MANAGED " + c[0] + " COMPLETION VERIFIED");
     }
 }

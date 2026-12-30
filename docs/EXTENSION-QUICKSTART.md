@@ -44,7 +44,7 @@ Gehe im Terminal in den Ordner des Frame Editor-Projekts und führe einmal aus:
 mvn install
 ```
 
-Das kompiliert Frame Editor, führt die Tests aus und installiert das Artefakt `ch.framedev:frame-editor:1.0-SNAPSHOT` in deinem lokalen Maven-Repository. Erst dadurch kann ein eigenständiges Extension-Projekt die Java-Schnittstellen verwenden. Ein lokales Maven-Repository ist kein öffentliches GitHub-Repository.
+Das kompiliert Frame Editor, führt die Tests aus und installiert das Artefakt `ch.framedev:frame-editor:1.0.2` in deinem lokalen Maven-Repository. Erst dadurch kann ein eigenständiges Extension-Projekt die Java-Schnittstellen verwenden. Ein lokales Maven-Repository ist kein öffentliches GitHub-Repository.
 
 ## 3. Erstelle deine erste Extension
 
@@ -90,7 +90,7 @@ Kopiere folgende Datei als `pom.xml` in deinen neuen Ordner:
         <dependency>
             <groupId>ch.framedev</groupId>
             <artifactId>frame-editor</artifactId>
-            <version>1.0-SNAPSHOT</version>
+            <version>1.0.2</version>
             <scope>provided</scope>
         </dependency>
     </dependencies>
@@ -287,3 +287,7 @@ Für npm-basierte Server muss Node.js/npm installiert sein. Andere Server instal
 - [Bestehende Extension-Projekte](../extensions/)
 - [Frame Editor README](../README.md)
 
+
+## Versionskompatibilität und Update (ab Frame 1.0.2)
+
+Jede neue Extension enthält `src/main/resources/META-INF/frame-editor/extension.properties` mit stabiler ID, Autor, eigener Version sowie minimaler (inklusiv) und maximaler (exklusiv) Frame-/API-Version. Eine neue Version baut man mit `mvn package` und installiert die JAR bewusst als Update in Frame. Einstellungen bleiben an der Extension-ID erhalten. Offizielle, bereits installierte Frame-Extensions können automatisch aktualisiert werden, eigene Extensions nie ungefragt. Siehe [Metadaten](EXTENSION-API.md#independent-extension-versions-and-compatibility) und das [vollständige Runner-Beispiel](../examples/runner-extension/README.md).

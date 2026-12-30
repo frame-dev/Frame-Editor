@@ -29,6 +29,11 @@ final class ExtensionHost implements AutoCloseable {
     private final Map<String,Map<String,List<String>>> npmInstallers = new LinkedHashMap<>();
     private final Map<String,Map<String,List<ExtensionContext.ManagedArtifact>>> nativeInstallers = new LinkedHashMap<>();
     record FormatterEntry(String language, String title, ExtensionContext.Formatter formatter) {}
+    record RunnerEntry(String language,String title,Set<ProjectRunner.Mode> modes,ProjectRunner runner) {
+        @Override public String toString(){return title;}
+    }
+    private final Map<String,List<RunnerEntry>> runners = new LinkedHashMap<>();
+    List<RunnerEntry> runners(String language){return runners.values().stream().flatMap(List::stream).filter(r->r.language().equalsIgnoreCase(language)).toList();}
     private final Map<String,List<FormatterEntry>> formatters = new LinkedHashMap<>();
     List<FormatterEntry> formatters(String language) { return formatters.values().stream().flatMap(List::stream).filter(f -> f.language().equalsIgnoreCase(language)).toList(); }
     private record Loaded(URLClassLoader loader, Lifetime lifetime, List<FrameExtension> plugins, List<String> actions, List<ProvisionTask> provisioners, Map<String,String> panels) {}
@@ -118,6 +123,7 @@ final class ExtensionHost implements AutoCloseable {
         Path current=directory.resolve(name);
         if(!Files.isRegularFile(current)||!digest(current).equals(update.oldHash()))throw new IOException("Installed extension changed while checking updates");
         OfficialExtensionUpdates.verify(staged.file(),update.asset().hash());
+        if(!OfficialExtensionUpdates.compatibleUpdate(current,staged.file(),update.asset()))throw new IOException("Extension update is incompatible or identity/version does not match");
         Path backup=Files.createTempFile(directory,".official-backup-",".tmp");
         Files.copy(current,backup,StandardCopyOption.REPLACE_EXISTING);
         Set<String> migrated=Set.of();boolean retainBackup=false;
@@ -152,6 +158,7 @@ final class ExtensionHost implements AutoCloseable {
         var desired = enabled();
         var failures = new ArrayList<String>();
         var newlyFailed = new ArrayList<String>();
+        var newlyIncompatible = new ArrayList<String>();
         var verified = new LinkedHashMap<String, String>();
         for (var entry : desired.entrySet()) {
             Path jar = directory.resolve(entry.getKey());
@@ -176,6 +183,13 @@ final class ExtensionHost implements AutoCloseable {
                 continue;
             }
             try {
+                var metadata=ExtensionMetadata.read(directory.resolve(name));
+                if(metadata!=null&&!metadata.compatible(ExtensionMetadata.frameVersion(),ExtensionMetadata.API)){
+                    failedHashes.put(name,entry.getValue());
+                    activationFailures.put(name,metadata.incompatibility());
+                    newlyIncompatible.add(name+": "+metadata.incompatibility());
+                    failures.add(name);continue;
+                }
                 activateInternal(directory.resolve(name));
                 trustedLoaded.put(name, entry.getValue());
                 failedHashes.remove(name);
@@ -196,6 +210,7 @@ final class ExtensionHost implements AutoCloseable {
         }
         if (!failures.isEmpty()) editor.status.setText("Profile " + profiles.active()
                 + ": " + failures.size() + " extension(s) need review (see Extensions)");
+        if(!newlyIncompatible.isEmpty())editor.notifyUser("Incompatible extensions",String.join("\n",newlyIncompatible),true,"Check updates",()->checkOfficialUpdates(true));
         if (!newlyFailed.isEmpty()) editor.notifyUser("Extension activation failed", String.join("\n", newlyFailed), true, "Extensions", this::show);
     }
     static String digest(Path path) throws IOException {
@@ -223,10 +238,12 @@ final class ExtensionHost implements AutoCloseable {
         String name = jar.getFileName().toString();
         if (loaded.containsKey(name)) return;
         checkJar(jar);
+        ExtensionMetadata.requireCompatible(jar);
         var loader = new URLClassLoader(new java.net.URL[]{jar.toUri().toURL()}, FrameExtension.class.getClassLoader());
         var lifetime = new Lifetime();
         var plugins = new ArrayList<FrameExtension>();
         var stagedFormatters = new ArrayList<FormatterEntry>();
+        var stagedRunners = new ArrayList<RunnerEntry>();
         var stagedProvisioners = new ArrayList<ProvisionTask>();
         var stagedThemes = new LinkedHashMap<String,ThemeContribution>();
         var installedThemes = new ArrayList<ThemeContribution>();
@@ -263,6 +280,7 @@ final class ExtensionHost implements AutoCloseable {
                     }
                     public Optional<ExtensionContext.DocumentSnapshot> activeDocument(){requireUi();return Optional.ofNullable(editor.current()).map(this::snapshot);}
                     public List<ExtensionContext.DocumentSnapshot> openDocuments(){requireUi();return editor.documents.values().stream().map(this::snapshot).toList();}
+                    public Set<Path> dirtyDocumentPaths(){requireUi();return editor.documents.values().stream().filter(tab->tab.dirty && !tab.readOnly() && tab.path!=null).map(tab->tab.path.toAbsolutePath().normalize()).collect(java.util.stream.Collectors.toUnmodifiableSet());}
                     public boolean editDocument(String id,int revision,int start,int end,String replacement){
                         requireUi();Objects.requireNonNull(replacement);
                         var d=editor.documents.values().stream().filter(tab->Objects.equals(id,documentIds.get(tab))&&id!=null).findFirst().orElse(null);
@@ -305,6 +323,13 @@ final class ExtensionHost implements AutoCloseable {
                         String previous=panels.put(panelKey,caption);
                         if(previous!=null)editor.terminals.removeTool(previous);
                         editor.terminals.panel(caption,Objects.requireNonNull(panel));
+                    }
+                    public void showRightToolPanel(String id,String title,JComponent panel){
+                        requireUi();
+                        String panelKey=plugin.id()+"."+key(id);
+                        String caption=plugin.name()+": "+title+" ["+panelKey+"]";
+                        if(!editor.terminals.docks.hasPreference(caption))editor.terminals.docks.pin(caption,DockManager.Position.RIGHT);
+                        showToolPanel(id,title,panel);
                     }
                     public void hideToolPanel(String id){
                         requireUi();String caption=panels.remove(plugin.id()+"."+key(id));
@@ -349,6 +374,16 @@ final class ExtensionHost implements AutoCloseable {
                         String key=plugin.id()+"."+id;
                         if(stagedProvisioners.stream().anyMatch(task->task.id.equals(key)))throw new IllegalArgumentException("Duplicate provisioner "+key);
                         stagedProvisioners.add(new ProvisionTask(key,title,callback));
+                    }
+                    public void registerProjectRunner(String language,String title,Set<ProjectRunner.Mode> modes,ProjectRunner runner){
+                        lifetime.check();
+                        if(!lifetime.initializing||!language.matches("[a-zA-Z0-9_-]+")||title.isBlank()||modes.isEmpty()||runner==null)
+                            throw new IllegalArgumentException("Invalid project runner");
+                        stagedRunners.add(new RunnerEntry(language,title,Set.copyOf(modes),(request,tools)->{
+                            lifetime.check();
+                            try{var result=runner.prepare(request,tools);lifetime.check();return Objects.requireNonNull(result);}
+                            catch(LinkageError|ServiceConfigurationError|AssertionError ex){rethrowFatal(ex);throw new IOException("Extension runner failed: "+failureMessage(ex),ex);}
+                        }));
                     }
                     public void registerFormatter(String language,String title,ExtensionContext.Formatter formatter) {
                         lifetime.check();
@@ -434,6 +469,7 @@ final class ExtensionHost implements AutoCloseable {
             npmInstallers.put(name,npm);
             nativeInstallers.put(name,artifacts);
             formatters.put(name,stagedFormatters);
+            runners.put(name,stagedRunners);
         } catch (Exception | LinkageError | ServiceConfigurationError | AssertionError ex) {
             rethrowFatal(ex);
             lifetime.stop();
@@ -482,6 +518,7 @@ final class ExtensionHost implements AutoCloseable {
         npmInstallers.remove(name);
         nativeInstallers.remove(name);
         formatters.remove(name);
+        runners.remove(name);
         var entry = loaded.remove(name);
         if (entry == null) return;
         entry.lifetime().stop();
@@ -657,8 +694,18 @@ final class ExtensionHost implements AutoCloseable {
                 String name = value.toString();
                 String state = loaded.containsKey(name) ? "Enabled" : enabled().containsKey(name)
                         ? (Files.isRegularFile(directory.resolve(name)) ? "Needs review" : "Missing") : "Disabled";
-                var cell = super.getListCellRendererComponent(owner, state + "  |  " + name, index,selected,focus);
-                setToolTipText(activationFailures.get(name));
+                String details=name; String metadataProblem=null;
+                try {
+                    if(Files.isRegularFile(directory.resolve(name))){
+                        var metadata=ExtensionMetadata.read(directory.resolve(name));
+                        if(metadata!=null){
+                            details=metadata.id()+" "+metadata.version()+" - "+metadata.author();
+                            if(!metadata.compatible(ExtensionMetadata.frameVersion(),ExtensionMetadata.API)){state="Incompatible";metadataProblem=metadata.incompatibility();}
+                        }else details+=" (legacy API 1)";
+                    }
+                }catch(IOException ex){state="Invalid metadata";metadataProblem=ex.getMessage();}
+                var cell = super.getListCellRendererComponent(owner, state + "  |  " + details, index,selected,focus);
+                setToolTipText(metadataProblem!=null?metadataProblem:activationFailures.get(name));
                 return cell;
             }
         });

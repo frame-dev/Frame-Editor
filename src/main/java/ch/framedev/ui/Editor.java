@@ -57,6 +57,7 @@ public class Editor extends JFrame {
     final Views views = new Views(this);
     final Sessions sessions = new Sessions(this);
     final ProjectTools project = new ProjectTools(this);
+    final ProjectRunners projectRunners = new ProjectRunners(this);
     final CodeTools code = new CodeTools(this);
     final Debugger debugger = new Debugger(this);
     final TestExplorer tests = new TestExplorer(this);
@@ -143,6 +144,7 @@ public class Editor extends JFrame {
     }
 
     public void integrateDesktop() {
+        UpdateUi.startup(this);
         if (!Desktop.isDesktopSupported()) return;
         var desktop = Desktop.getDesktop();
         if (desktop.isSupported(Desktop.Action.APP_OPEN_FILE))
@@ -255,9 +257,11 @@ public class Editor extends JFrame {
                         if (chooser.showOpenDialog(this) == 0) folder(chooser.getSelectedFile().toPath());
                     });
                 });
+        actions.register("checkUpdates", "Check for Updates", () -> UpdateUi.show(this));
+        actions.register("whatsNew", "What's New", () -> UpdateUi.whatsNew(this));
         actions.register("memorySettings", "Memory settings", () -> MemoryIndicator.showSettings(this));
         actions.register("run", "Run", this::runFile);
-        actions.register("stopRun", "Stop selected run", () -> terminals.stopSelected());
+        actions.register("stopRun", "Stop selected run", () -> { if(!projectRunners.stopPending()) terminals.stopSelected(); });
         actions.get("stopRun").setEnabled(false);
         actions.register("save", "Save", () -> save(current(), false));
         actions.register("saveAs", "Save as…", () -> save(current(), true));
@@ -652,11 +656,13 @@ public class Editor extends JFrame {
         status();
     }
 
+    java.util.List<ExtensionHost.RunnerEntry> extensionRunners(String language){return extensions.runners(language);}
     private void runFile() {
         var d = current();
         if (d == null || d.readOnly() || ((d.path == null || d.dirty) && !save(d, false))) return;
         var runner = config.runners.forFile(d.path);
         if (runner.equals(java.util.List.of("java")) && project.runManagedJava(d)) return;
+        if (projectRunners.start(ch.framedev.extensions.ProjectRunner.Mode.RUN,d)) return;
         if (d.path.getFileName().toString().toLowerCase(java.util.Locale.ROOT).endsWith(".py")
                 && !runner.isEmpty() && java.util.List.of("python", "python3", "py").contains(runner.getFirst())) {
             var source = d.path; var root = projectDirectory(); var arguments = java.util.List.copyOf(runner);
@@ -712,7 +718,7 @@ public class Editor extends JFrame {
         debugger.updateControls();
         actions.get("run")
                 .setEnabled(
-                        d != null && !d.readOnly() && (d.path == null || !config.runners.forFile(d.path).isEmpty()));
+                        d != null && !d.readOnly() && (d.path == null || !config.runners.forFile(d.path).isEmpty() || projectRunners.supports(ch.framedev.extensions.ProjectRunner.Mode.RUN,d)));
         if (d != null) for (String action : java.util.List.of("save","saveAs","undo","redo","cut","paste","format","formatWith","duplicate","complete","quickFix","renameSymbol","replace"))
             if (actions.containsKey(action)) actions.get(action).setEnabled(!d.readOnly());
         suggestLanguage(d);
@@ -1173,6 +1179,7 @@ public class Editor extends JFrame {
         if (Platform.LINUX) KeyboardFocusManager.getCurrentKeyboardFocusManager()
                 .removeKeyEventDispatcher(completionKeys);
         if (windowPreferences != null) windowPreferences.close();
+        projectRunners.stopPending();
         sessions.close();
         extensions.close();
         debugger.stop();

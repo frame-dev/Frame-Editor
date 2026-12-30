@@ -1,5 +1,7 @@
 """Validate native packages and prepare readable GitHub release notes."""
 import argparse
+import hashlib
+import shutil
 import json
 import re
 import subprocess
@@ -14,20 +16,78 @@ NS = {"m": "http://maven.apache.org/POM/4.0.0"}
 
 
 def app_version():
-    value = ET.parse(ROOT / "pom.xml").findtext("m:properties/m:frame.release.version", namespaces=NS)
+    pom = ET.parse(ROOT / "pom.xml")
+    value = pom.findtext("m:version", namespaces=NS)
+    release = pom.findtext("m:properties/m:frame.release.version", namespaces=NS)
     if not value or not re.fullmatch(r"\d+\.\d+\.\d+", value):
-        raise ValueError("Expected numeric frame.release.version in pom.xml")
+        raise ValueError("Expected numeric Maven application version in pom.xml")
+    if release not in (value, "${project.version}"):
+        raise ValueError("POM application version and release version must match")
     return value
 
 
-def extension_names():
+def extension_modules():
     pom = ET.parse(ROOT / "extensions/pom.xml")
-    version = pom.findtext("m:version", namespaces=NS)
-    return {
-        ET.parse(ROOT / "extensions" / module.text / "pom.xml").findtext("m:artifactId", namespaces=NS)
-        + "-" + version + ".jar"
-        for module in pom.findall("m:modules/m:module", NS)
-    }
+    parent = pom.findtext("m:version", namespaces=NS)
+    result = []
+    for module in pom.findall("m:modules/m:module", NS):
+        folder = ROOT / "extensions" / module.text
+        xml = ET.parse(folder / "pom.xml")
+        artifact = xml.findtext("m:artifactId", namespaces=NS)
+        version = xml.findtext("m:version", namespaces=NS) or parent
+        if not artifact or not re.fullmatch(r"frame-[a-z0-9-]+", artifact):
+            raise ValueError(f"Invalid extension artifact ID: {artifact}")
+        if not version or not re.fullmatch(r"\d+\.\d+\.\d+", version):
+            raise ValueError(f"Expected independent semantic extension version: {artifact}")
+        result.append((folder, artifact, version))
+    if len({item[1] for item in result}) != len(result):
+        raise ValueError("Duplicate extension ID")
+    return result
+
+
+def extension_names():
+    return {artifact + ".jar" for _, artifact, _ in extension_modules()}
+
+
+def stage_extensions(output):
+    """Create stable asset names plus a digest-bound official compatibility index."""
+    output.mkdir(parents=True, exist_ok=False)
+    entries = []
+    properties = "META-INF/frame-editor/extension.properties"
+    required = ("id", "version", "author", "minFrameVersion", "maxFrameVersion",
+                "minApiVersion", "maxApiVersion")
+    for folder, artifact, version in extension_modules():
+        source = folder / "target" / f"{artifact}-{version}.jar"
+        name = artifact + ".jar"
+        with zipfile.ZipFile(source) as archive:
+            metadata = {}
+            for line in archive.read(properties).decode("utf-8").splitlines():
+                line = line.strip()
+                if not line or line.startswith(("#", "!")):
+                    continue
+                key, sep, value = line.partition("=")
+                if not sep:
+                    raise ValueError(f"Invalid metadata line in {source.name}")
+                metadata[key.strip()] = value.strip()
+            if any(not metadata.get(key) for key in required):
+                raise ValueError(f"Missing metadata in {source.name}")
+            if metadata["id"] != artifact or metadata["version"] != version:
+                raise ValueError(f"Maven and extension metadata mismatch: {source.name}")
+            if "META-INF/services/ch.framedev.extensions.FrameExtension" not in archive.namelist():
+                raise ValueError(f"Missing extension service entry: {source.name}")
+            if bad := archive.testzip():
+                raise ValueError(f"Invalid JAR CRC: {bad}")
+        target = output / name
+        shutil.copyfile(source, target)
+        sha = hashlib.sha256(target.read_bytes()).hexdigest()
+        entries.append({**{key: metadata[key] for key in required}, "asset": name, "sha256": sha})
+    entries.sort(key=lambda entry: entry["id"])
+    (output / "FrameEditor-Extensions.json").write_text(
+        json.dumps({"schema": 1, "extensions": entries}, indent=2) + "\n", encoding="utf-8")
+    with zipfile.ZipFile(output / "FrameEditor-Language-Extensions.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+        for entry in entries:
+            archive.write(output / entry["asset"], entry["asset"])
+    print(f"Staged {len(entries)} versioned extensions and compatibility index")
 
 
 def expected_native(names):
@@ -85,7 +145,7 @@ def validate_assets(assets):
     if len(by_name) != len(assets):
         raise ValueError("Duplicate release asset names")
     native = expected_native(by_name)
-    required = set(native) | extension_names() | {"FrameEditor-Language-Extensions.zip"}
+    required = set(native) | extension_names() | {"FrameEditor-Language-Extensions.zip", "FrameEditor-Extensions.json"}
     if missing := required - by_name.keys():
         raise ValueError(f"Missing release assets: {', '.join(sorted(missing))}")
     for name in required:
@@ -132,6 +192,7 @@ def notes(assets, version, build, sha, repo, run_url):
         f"| Extensions | [{ext}]({download_url(ext)}) | Install optional JARs in Extension Manager |",
         "",
         f"All {len(extension_names())} extensions are also available as individual JARs.",
+        f"[Official extension compatibility and checksum index]({download_url('FrameEditor-Extensions.json')}).",
         "The bundled desktop Java runtime includes the compiler and debugger. Additional language servers may need their own runtime.",
         "",
         "## Changes in recent commits",
@@ -167,7 +228,7 @@ def notes(assets, version, build, sha, repo, run_url):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("version", "verify", "notes"))
+    parser.add_argument("command", choices=("version", "verify", "notes", "stage-extensions"))
     parser.add_argument("--directory", type=Path, default=ROOT / "target/desktop")
     parser.add_argument("--assets", type=Path)
     parser.add_argument("--build")
@@ -178,6 +239,8 @@ def main():
     args = parser.parse_args()
     if args.command == "version":
         print(app_version())
+    elif args.command == "stage-extensions":
+        stage_extensions(args.output)
     elif args.command == "verify":
         archives = sorted(args.directory.glob("FrameEditor-*.zip")) + sorted(args.directory.glob("FrameEditor-*.tar.gz"))
         if not archives:

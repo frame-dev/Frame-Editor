@@ -114,13 +114,13 @@ jobs:
         env:
           FRAME_REQUIRE_NATIVE_KEYS: 'true'
         run: |
-          if ! command -v xvfb-run >/dev/null || ! command -v Xvfb >/dev/null || ! command -v xauth >/dev/null || ! command -v zip >/dev/null; then
+          if ! command -v xvfb-run >/dev/null || ! command -v Xvfb >/dev/null || ! command -v xauth >/dev/null || ! command -v zip >/dev/null || ! command -v g++ >/dev/null || ! command -v gdb >/dev/null || ! command -v cmake >/dev/null; then
             sudo apt-get update
-            sudo apt-get install -y xvfb xauth zip
+            sudo apt-get install -y xvfb xauth zip g++ gdb cmake
           fi
-          xvfb-run -a -s '-screen 0 1440x1000x24' mvn -B -Pdesktop -Dframe.live.extension.activation=true -Dframe.live.managed.tools=true install
+          xvfb-run -a -s '-screen 0 1440x1000x24' mvn -B -Pdesktop "-Dframe.build.number=${{ github.run_number }}" -Dframe.live.extension.activation=true -Dframe.live.managed.tools=true install
       - if: runner.os != 'Linux'
-        run: mvn -B -Pdesktop "-Dframe.live.extension.activation=true" "-Dframe.live.managed.tools=true" install
+        run: mvn -B -Pdesktop "-Dframe.build.number=${{ github.run_number }}" "-Dframe.live.extension.activation=true" "-Dframe.live.managed.tools=true" install
       - name: Verify force-refresh against isolated dependency caches
         if: runner.os == 'Linux'
         run: python -B scripts/test_dependency_repair.py
@@ -139,7 +139,16 @@ jobs:
           python -B scripts/test_cleanup_release_drafts.py
       - name: Verify native archive integrity and contents
         run: python scripts/release_metadata.py verify
-      - run: mvn -B -f extensions/pom.xml package
+      - name: Build and verify optional extensions
+        env:
+          FRAME_TEST_CODEX_NATIVE: 'true'
+        run: mvn -B -f extensions/pom.xml package
+
+      - name: Build and test standalone custom extension examples
+        if: runner.os == 'Linux'
+        run: |
+          mvn -B -f examples/hello-extension/pom.xml package
+          mvn -B -f examples/runner-extension/pom.xml package
 
       - name: Upload native packages to draft release
         if: inputs.distribution == 'release'
@@ -152,6 +161,22 @@ jobs:
           test "$(gh api "repos/$GH_REPO" --jq .full_name)" = "$GH_REPO"
           test "$(gh release view "$TAG" --repo "$GH_REPO" --json isDraft --jq .isDraft)" = true
           gh release upload "$TAG" target/desktop/* --repo "$GH_REPO" --clobber
+      - name: Stage official extension assets
+        if: runner.os == 'Linux'
+        run: python scripts/release_metadata.py stage-extensions --output target/release-extensions
+      - name: Set up .NET for genuine project runner smoke
+        if: runner.os == 'Linux'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify official packaged project runners
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          cp="target/FrameEditor.jar:target/release-extensions/frame-python-lsp.jar:target/release-extensions/frame-csharp-lsp.jar:target/release-extensions/frame-cpp-lsp.jar"
+          out=$(mktemp -d)
+          javac --release 25 -cp "$cp" -d "$out" scripts/RunnerSmoke.java
+          java -Dframe.runner.smoke.require=python,cpp,cmake,gdb,dotnet -cp "$out:$cp" ch.framedev.ui.RunnerSmoke
       - name: Upload individual extension JARs and combined ZIP
         if: inputs.distribution == 'release' && runner.os == 'Linux'
         shell: bash
@@ -160,9 +185,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.prepare-release.outputs.tag }}
         run: |
-          zip -j target/FrameEditor-Language-Extensions.zip extensions/*/target/*.jar
-          unzip -t target/FrameEditor-Language-Extensions.zip
-          gh release upload "$TAG" target/FrameEditor-Language-Extensions.zip extensions/*/target/*.jar \
+          unzip -t target/release-extensions/FrameEditor-Language-Extensions.zip
+          gh release upload "$TAG" target/release-extensions/* \
             --repo "$GH_REPO" --clobber
 
       - uses: actions/upload-artifact@v4
@@ -176,7 +200,7 @@ jobs:
         if: inputs.distribution == 'artifact' && runner.os == 'Linux'
         with:
           name: FrameEditor-language-extensions
-          path: extensions/**/target/*.jar
+          path: target/release-extensions/*
           if-no-files-found: error
           retention-days: 1
 

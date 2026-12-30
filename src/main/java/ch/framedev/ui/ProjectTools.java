@@ -336,7 +336,7 @@ final class ProjectTools {
         }
     }
 
-    private void configurations() { RunConfigurations.show(e); }
+    private void configurations() { if(!e.projectRunners.configure(e.current())) RunConfigurations.show(e); }
 
     static List<String> buildCommand(Path root, boolean gradle, String task) {
         return buildCommand(root, gradle, List.of(task.strip().split("\\s+")));
@@ -436,6 +436,7 @@ final class ProjectTools {
     void runProject() {
         var current = e.current();
         if (runManagedJava(current)) return;
+        if (e.projectRunners.start(ch.framedev.extensions.ProjectRunner.Mode.RUN,current)) return;
         Path file = current == null ? null : current.path;
         Path root = buildRoot(e.projectDirectory(), file);
         boolean maven = Files.isRegularFile(root.resolve("pom.xml"));
@@ -468,6 +469,7 @@ final class ProjectTools {
 
     void build() {
         var current = e.current();
+        if(e.projectRunners.start(ch.framedev.extensions.ProjectRunner.Mode.BUILD,current))return;
         var root = buildRoot(e.projectDirectory(), current == null ? null : current.path);
         var tool = new JComboBox<>(new String[] {"Maven", "Gradle"});
         var task = new JComboBox<String>();

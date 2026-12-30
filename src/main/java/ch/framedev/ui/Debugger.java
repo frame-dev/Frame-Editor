@@ -170,7 +170,7 @@ final class Debugger {
     JPanel debugPanel(){return panel;}
     void register() {
         e.actions.register("breakpoint", "Toggle breakpoint", this::toggleBreakpoint);
-        e.actions.register("debug", "Debug Java file", this::start);
+        e.actions.register("debug", "Debug current file or project", this::start);
         e.actions.register("resume", "Resume debugger", this::resume);
         e.actions.register("step", "Step over", () -> step(StepRequest.STEP_OVER));
         e.actions.register("stepInto", "Step into", () -> step(StepRequest.STEP_INTO));
@@ -664,6 +664,7 @@ final class Debugger {
     }
 
     void stop() {
+        if(worker==null && e.projectRunners.stopDebug())return;
         if (worker == null && (debugProcess == null || !debugProcess.isAlive())) return;
         stopping.set(true);
         suspended = null;
@@ -700,6 +701,7 @@ final class Debugger {
     private void start() {
         var d = e.current();
         if (d == null) return;
+        if (!"text/java".equals(d.area.getSyntaxEditingStyle()) && e.projectRunners.start(ch.framedev.extensions.ProjectRunner.Mode.DEBUG,d))return;
         if (d.path == null || !"text/java".equals(d.area.getSyntaxEditingStyle())) {
             e.error(new IOException("Open a saved Java source file to debug"));
             return;
@@ -1212,10 +1214,10 @@ final class Debugger {
         boolean alive = worker != null && !worker.isDone();
         for (String action : java.util.List.of("resume", "step", "stepInto", "stepOut"))
             e.actions.get(action).setEnabled(alive && suspended != null && pausedEvents != null);
-        e.actions.get("stopDebug").setEnabled((alive && !stopping.get()) || (debugProcess != null && debugProcess.isAlive()));
+        e.actions.get("stopDebug").setEnabled(e.projectRunners.debugActive() || (alive && !stopping.get()) || (debugProcess != null && debugProcess.isAlive()));
         boolean java = e.current() != null && !e.current().readOnly()
                 && "text/java".equals(e.current().area.getSyntaxEditingStyle());
-        e.actions.get("debug").setEnabled(java && !alive && (debugProcess == null || !debugProcess.isAlive()));
+        e.actions.get("debug").setEnabled((java || e.projectRunners.supports(ch.framedev.extensions.ProjectRunner.Mode.DEBUG,e.current())) && !e.projectRunners.debugActive() && !alive && (debugProcess == null || !debugProcess.isAlive()));
         e.actions.get("breakpoint").setEnabled(java);
         e.actions.get("clearBreakpoints").setEnabled(!breakpoints.isEmpty());
     }

@@ -1,0 +1,6 @@
+Copilot SDK 2.0.0 (com.microsoft:copilot-sdk) — MIT; Copyright GitHub, Inc.
+https://github.com/microsoft/copilot-sdk (license reproduced in COPILOT-SDK-LICENSE.txt)
+Jackson 2.23.x — Apache 2.0; upstream embedded META-INF/LICENSE and NOTICE are retained by the shaded package.
+JNA 5.19.1 — Apache 2.0 (or LGPL 2.1+ at recipient option); upstream embedded META-INF/LICENSE is retained.
+JSpecify 1.0.1 — Apache 2.0; upstream embedded META-INF/LICENSE is retained.
+The separately installed GitHub Copilot CLI is governed by its own terms; this extension's MIT license does not alter those terms.

@@ -2,6 +2,20 @@
 
 ## Current development build
 
+### Application updates
+- Check stable GitHub releases on startup and report available native packages. Choose manual download or opt-in verified installation on restart. Portable installations keep the previous working app and recover when the updated app cannot start. Unsupported or protected installations use manual download.
+- Show the What's New changelog once for a newly installed published build, including offline startup, with manual access afterwards. Align embedded application/build versions and release tags with Maven.
+
+### Extensions and project runners
+- Version official extension JARs independently; publish the compatibility index and SHA-256 checksums. Installed extensions are checked against Frame/API compatibility ranges. Incompatible extensions remain installed but inactive; custom extensions are updated manually.
+- Add an extension-owned Build, Run, Debug and Stop API, with official Python, C#/.NET and C/C++ runners. Debugging uses genuine interactive language debuggers; Java retains its existing graphical debugger. Document required runtimes and include versioned Hello and custom Lua runner examples with their own Maven/JUnit tests. .NET build/run and Debian NetCoreDbg breakpoint execution are verified; the external Windows NetCoreDbg runtime can be unstable, and is not claimed as fully verified.
+- Add the separate Codex and GitHub Copilot assistant extensions with provider account authentication, right-docked panels and staged, reviewable multi-file changes. No manually entered API key is required for supported account sign-in. Provider access and usage are subject to account entitlements. Native no-account protocol checks do not exercise live sign-in or model turns; Windows Codex Edit requires explicit official restricted-sandbox setup.
+
+### Release and validation
+- Stage stable extension asset names from independently versioned Maven artifacts and publish a verified index. Run independent managed language-server smoke checks with bounded parallelism while retaining live completion, reindex, version switch and formatting checks. A local Windows comparison on the same packaged runtime completed in 59.7 seconds versus 72.3 seconds sequentially (single paired measurement; CI timings may differ).
+
+## Frame Editor 1.0.1 (Build 17)
+
 ### Language tooling and extension activation
 - Add Python import diagnostic actions for confirmed installation of matching pinned project dependencies, the complete requirements.txt, or an explicitly selected distribution. Install only into the selected virtual environment, refresh Pyright, and record newly installed dependencies without overwriting existing requirements.
 - Expand the public extension API with dockable tool panels, revision-checked document snapshots and edits, extension-specific settings, actionable notifications, explicit provisioning and checksum-pinned managed tool installation; preserve existing extension API compatibility.

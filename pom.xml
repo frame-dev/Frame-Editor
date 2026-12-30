@@ -7,12 +7,12 @@
     <groupId>ch.framedev</groupId>
     <artifactId>frame-editor</artifactId>
     <name>Frame Editor</name>
-    <version>1.0-SNAPSHOT</version>
+    <version>1.0.2</version>
     <licenses><license><name>Frame Editor License</name><url>https://github.com/frame-dev/Frame-Editor/blob/main/LICENSE.txt</url><distribution>repo</distribution></license></licenses>
 
     <properties>
         <maven.compiler.release>25</maven.compiler.release>
-        <frame.release.version>1.0.1</frame.release.version>
+        <frame.release.version>${project.version}</frame.release.version><frame.build.number>0</frame.build.number>
         <frame.build.directory>${project.basedir}/target</frame.build.directory>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <jediterm.version>3.76</jediterm.version>
@@ -137,7 +137,7 @@
     <build>
         <directory>${frame.build.directory}</directory>
         <finalName>FrameEditor</finalName>
-        <resources><resource><directory>src/main/resources</directory></resource><resource><directory>${project.basedir}</directory><includes><include>LICENSE.txt</include><include>THIRD-PARTY-NOTICES.txt</include></includes><targetPath>META-INF/frame-editor</targetPath></resource></resources>
+        <resources><resource><directory>src/main/resources</directory></resource><resource><directory>src/main/version</directory><filtering>true</filtering></resource><resource><directory>${project.basedir}</directory><includes><include>LICENSE.txt</include><include>THIRD-PARTY-NOTICES.txt</include><include>CHANGELOG.md</include></includes><targetPath>META-INF/frame-editor</targetPath></resource></resources>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

@@ -204,7 +204,7 @@ The API currently does not provide methods to inject arbitrary Swing panels, rep
 ## E. Release checklist
 
 - [ ] Unique plugin ID, meaningful extension name, correct provider file.
-- [ ] Maven dependency uses `ch.framedev:frame-editor:1.0-SNAPSHOT` and scope `provided`.
+- [ ] Maven dependency uses `ch.framedev:frame-editor:1.0.2` and scope `provided`.
 - [ ] Build succeeds on a supported JDK.
 - [ ] Enable the JAR and run every registered command.
 - [ ] Verify deactivation and reactivation.

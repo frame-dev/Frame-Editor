@@ -35,6 +35,27 @@ class ExtensionActivationSmokeTest {
         assertNull(failure,()->"Actual provisioning failure: "+failure);
     }
 
+    private static void compileExtension(javax.tools.JavaCompiler compiler,String module,Path classes,Path destination) throws Exception {
+        Path base=Path.of("extensions",module,"src/main");
+        Files.createDirectories(classes);
+        var args=new java.util.ArrayList<>(List.of("--release","25","-cp",System.getProperty("java.class.path"),"-d",classes.toString()));
+        try(var sources=Files.walk(base.resolve("java"))){
+            sources.filter(f->f.toString().endsWith(".java")).map(Path::toString).forEach(args::add);
+        }
+        assertTrue(args.size()>6,"Missing extension sources for "+module);
+        assertEquals(0,compiler.run(null,null,null,args.toArray(String[]::new)),"Compile complete "+module+" extension");
+        try(var jar=new JarOutputStream(Files.newOutputStream(destination))){
+            for(Path folder:List.of(classes,base.resolve("resources"))){
+                try(var paths=Files.walk(folder)){
+                    for(Path file:paths.filter(Files::isRegularFile).toList()){
+                        jar.putNextEntry(new JarEntry(folder.relativize(file).toString().replace('\\','/')));
+                        Files.copy(file,jar);jar.closeEntry();
+                    }
+                }
+            }
+        }
+    }
+
     @Test void enablingPythonInOpenEditorInstallsAndConnectsRealServer(@TempDir Path project) throws Exception {
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
         var compiler=ToolProvider.getSystemJavaCompiler();
@@ -47,32 +68,8 @@ class ExtensionActivationSmokeTest {
             Files.writeString(settings,Files.readString(settings).replace("autoUpdateLanguageServers: true","autoUpdateLanguageServers: false"));
         } finally { System.setProperty("user.home",original); }
         Path dir=Files.createDirectories(Yaml.HOME.resolve("extensions"));
-        Path classes=Files.createDirectory(home.resolve("classes"));
-        Path source=Path.of("extensions/python/src/main/java/ch/framedev/extensions/python/LanguageExtension.java");
-        assertTrue(Files.isRegularFile(source));
-        assertEquals(0,compiler.run(null,null,null,"--release","25","-cp",System.getProperty("java.class.path"),
-                "-d",classes.toString(),source.toString()));
-        Path installed=dir.resolve("python.jar");
-        try (var jar=new JarOutputStream(Files.newOutputStream(installed));var files=Files.walk(classes)) {
-            for(Path f:files.filter(Files::isRegularFile).toList()){
-                jar.putNextEntry(new JarEntry(classes.relativize(f).toString().replace('\\','/')));
-                Files.copy(f,jar);jar.closeEntry();
-            }
-            jar.putNextEntry(new JarEntry("META-INF/services/ch.framedev.extensions.FrameExtension"));
-            jar.write("ch.framedev.extensions.python.LanguageExtension".getBytes(StandardCharsets.UTF_8));jar.closeEntry();
-        }
-        Path phpClasses=Files.createDirectory(home.resolve("php-classes"));
-        Path phpSource=Path.of("extensions/php/src/main/java/ch/framedev/extensions/php/LanguageExtension.java");
-        assertEquals(0,compiler.run(null,null,null,"--release","25","-cp",System.getProperty("java.class.path"),
-                "-d",phpClasses.toString(),phpSource.toString()));
-        try(var jar=new JarOutputStream(Files.newOutputStream(dir.resolve("php.jar")));var files=Files.walk(phpClasses)){
-            for(Path f:files.filter(Files::isRegularFile).toList()){
-                jar.putNextEntry(new JarEntry(phpClasses.relativize(f).toString().replace('\\','/')));
-                Files.copy(f,jar);jar.closeEntry();
-            }
-            jar.putNextEntry(new JarEntry("META-INF/services/ch.framedev.extensions.FrameExtension"));
-            jar.write("ch.framedev.extensions.php.LanguageExtension".getBytes(StandardCharsets.UTF_8));jar.closeEntry();
-        }
+        compileExtension(compiler,"python",home.resolve("classes"),dir.resolve("python.jar"));
+        compileExtension(compiler,"php",home.resolve("php-classes"),dir.resolve("php.jar"));
         var phpCommand=List.of("intelephense","--stdio");
         boolean phpWasInstalled=LanguagePacks.installed(phpCommand);
         String phpText="<?php\nfunction frameEagerPhpFunction(): string { return 'ok'; }\nframeEagerPhpF";

@@ -1,0 +1,138 @@
+package ch.framedev.extensions.copilot;
+
+import ch.framedev.assistant.ProjectEditSession;
+import ch.framedev.extensions.ExtensionContext;
+import javax.swing.*;
+import java.awt.*;
+import java.net.URI;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.*;
+import java.util.concurrent.Callable;
+
+final class CopilotPanel extends JPanel implements AutoCloseable {
+    private final ExtensionContext context;
+    private final CopilotProvider provider;
+    private final JLabel status=new JLabel("GitHub Copilot · disconnected"), selection=new JLabel("No project files selected");
+    private final JTextArea output=new JTextArea(), prompt=new JTextArea(4,16);
+    private final JComboBox<String> mode=new JComboBox<>(new String[]{"Chat · read only","Edit · review first"});
+    private final JButton login=new JButton("Sign in"), logout=new JButton("Sign out"), files=new JButton("Select files"),
+            send=new JButton("Send"), stop=new JButton("Stop"), reviewButton=new JButton("Review changes"),
+            discard=new JButton("Discard"), device=new JButton("Open GitHub");
+    private List<Path> selected=List.of();
+    private Path selectedRoot;
+    private volatile boolean closed, cancelled;
+    private volatile ProjectEditSession completedProposal;
+    private boolean busy, signedIn;
+    private ProjectEditSession pending;
+    private ProjectEditSession.Review review;
+    private String prior="";
+    CopilotPanel(ExtensionContext context,CopilotProvider provider){
+        super(new BorderLayout(6,6));this.context=context;this.provider=provider;
+        setBorder(BorderFactory.createEmptyBorder(8,8,8,8));
+        JPanel top=new JPanel();top.setLayout(new BoxLayout(top,BoxLayout.Y_AXIS));
+        status.setAlignmentX(LEFT_ALIGNMENT);top.add(status);
+        top.add(row(login,logout,device));
+        JLabel disclosure=new JLabel("<html>Selected files and messages are sent to GitHub Copilot. Account access and usage limits apply.</html>");
+        disclosure.setAlignmentX(LEFT_ALIGNMENT);top.add(disclosure);
+        add(top,BorderLayout.NORTH);
+        output.setEditable(false);output.setLineWrap(true);output.setWrapStyleWord(true);
+        add(new JScrollPane(output),BorderLayout.CENTER);
+        JPanel bottom=new JPanel();bottom.setLayout(new BoxLayout(bottom,BoxLayout.Y_AXIS));
+        mode.setAlignmentX(LEFT_ALIGNMENT);bottom.add(mode);bottom.add(row(files));selection.setAlignmentX(LEFT_ALIGNMENT);bottom.add(selection);
+        prompt.setLineWrap(true);prompt.setWrapStyleWord(true);JScrollPane sc=new JScrollPane(prompt);sc.setAlignmentX(LEFT_ALIGNMENT);bottom.add(sc);
+        bottom.add(row(send,stop));bottom.add(row(reviewButton,discard));add(bottom,BorderLayout.SOUTH);
+        login.addActionListener(e->run(()->provider.login(this::append),this::showAuth));
+        logout.addActionListener(e->{if(JOptionPane.showConfirmDialog(this,"Sign out of the GitHub Copilot CLI account? Other CLI clients may also be affected.","Sign out",JOptionPane.YES_NO_OPTION)==JOptionPane.YES_OPTION)run(provider::logout,this::showAuth);});
+        device.addActionListener(e->{try{Desktop.getDesktop().browse(URI.create("https://github.com/login/device"));}catch(Exception ex){append("Open https://github.com/login/device in your browser.\n");}});
+        files.addActionListener(e->selectFiles());send.addActionListener(e->send());stop.addActionListener(e->{cancelled=true;provider.cancel();status.setText("Cancelling…");});
+        reviewButton.addActionListener(e->showReview());discard.addActionListener(e->discard());mode.addActionListener(e->update());
+        update();
+    }
+    private static JPanel row(Component... items){JPanel p=new JPanel(new FlowLayout(FlowLayout.LEFT,4,2));p.setAlignmentX(LEFT_ALIGNMENT);for(Component c:items)p.add(c);return p;}
+    void checkStatus(){if(!busy&&!closed)run(provider::status,this::showAuth);}
+    private void showAuth(CopilotProvider.Auth a){signedIn=a.authenticated();status.setText(a.authenticated()?"Signed in · "+a.login():a.detail());update();}
+    private void ui(Runnable r){if(!closed)context.runOnUiThread(()->{if(!closed)r.run();});}
+    private void append(String text){ui(()->{if(output.getDocument().getLength()<300_000){output.append(CopilotBackend.redact(text));output.setCaretPosition(output.getDocument().getLength());}});}
+    private void update(){
+        login.setEnabled(!busy&&!signedIn);logout.setEnabled(!busy&&signedIn);files.setEnabled(!busy&&pending==null);
+        send.setEnabled(!busy&&signedIn&&pending==null);stop.setEnabled(busy&&pending==null);mode.setEnabled(!busy&&pending==null);
+        reviewButton.setEnabled(!busy&&pending!=null);discard.setEnabled(!busy&&pending!=null);
+    }
+    private <T> void run(Callable<T> work,java.util.function.Consumer<T> completed){
+        if(closed||busy)return;busy=true;cancelled=false;status.setText("Working…");update();
+        Thread.startVirtualThread(()->{
+            try{T result=work.call();if(result instanceof Result r&&r.session()!=null){completedProposal=r.session();if(cancelled||closed){r.session().close();completedProposal=null;}}ui(()->{busy=false;if(!cancelled)completed.accept(result);else{discardCompleted();status.setText("Cancelled");}update();});}
+            catch(Exception ex){ui(()->{busy=false;status.setText(cancelled?"Cancelled":"Error · "+CopilotBackend.redact(ex.getMessage()));update();});}
+        });
+    }
+    private void selectFiles(){
+        Path root=context.projectFolder();
+        if(root==null){status.setText("Open a project first");return;}
+        run(()->ProjectEditSession.suggestedFiles(root), candidates->{
+            JList<Path> choices=new JList<>(candidates.toArray(Path[]::new));
+            choices.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
+            if(Objects.equals(selectedRoot,root))for(int i=0;i<candidates.size();i++)if(selected.contains(candidates.get(i)))choices.addSelectionInterval(i,i);
+            JScrollPane scroll=new JScrollPane(choices);scroll.setPreferredSize(new Dimension(480,300));
+            if(JOptionPane.showConfirmDialog(this,scroll,"Choose files to send to GitHub Copilot",JOptionPane.OK_CANCEL_OPTION)==JOptionPane.OK_OPTION){
+                selected=List.copyOf(choices.getSelectedValuesList());selectedRoot=root;selection.setText(selected.size()+" selected file(s)");selection.setToolTipText(selected.toString());
+            }status.setText("Ready");
+        });
+    }
+    private record Result(String answer,ProjectEditSession session,ProjectEditSession.Review proposal){}
+    private void send(){
+        String question=prompt.getText().strip();
+        if(question.isEmpty())return;
+        if(question.length()>16_000){status.setText("Message too long (16,000 characters maximum)");return;}
+        boolean edit=mode.getSelectedIndex()==1;
+        Path root=context.projectFolder();
+        List<Path> chosen=Objects.equals(root,selectedRoot)?List.copyOf(selected):List.of();
+        if(edit&&root==null){status.setText("Open a project for Edit mode");return;}
+        if(edit&&chosen.isEmpty()){status.setText("Select project files first");return;}
+        Set<Path> dirty=context.dirtyDocumentPaths();
+        if(chosen.stream().anyMatch(p->dirty.contains(root.resolve(p).toAbsolutePath().normalize()))){status.setText("Save selected files before sending");return;}
+        prompt.setText("");output.append("\nYou: "+question+"\nCopilot: ");
+        String history=edit?"":prior;
+        run(()->{
+            ProjectEditSession snapshot=null;boolean retain=false;
+            try{
+                if(root!=null&&!chosen.isEmpty())snapshot=ProjectEditSession.create(root,chosen);
+                String request=EditProposal.prompt(history.isEmpty()?question:"Previous conversation:\n"+history+"\nCurrent request:\n"+question,
+                        snapshot==null?Map.of():snapshot.readOnlyContext(),edit);
+                if(cancelled||closed)throw new java.io.IOException("Cancelled");
+                java.util.concurrent.atomic.AtomicBoolean streamed=new java.util.concurrent.atomic.AtomicBoolean();
+                String reply=provider.request(request,edit?chunk->{}:chunk->{streamed.set(true);append(chunk);});
+                if(!edit&&!streamed.get())append(reply);
+                if(cancelled||closed)throw new java.io.IOException("Cancelled");
+                if(!edit)return new Result(reply,null,null);
+                String summary=EditProposal.stage(reply,snapshot);
+                var proposal=snapshot.review();retain=true;
+                return new Result(summary,snapshot,proposal);
+            }finally{if(snapshot!=null&&!retain)snapshot.close();}
+        },result->{
+            if(result.session()!=null){pending=result.session();completedProposal=null;review=result.proposal();output.append(result.answer()+"\n"+review.changes().size()+" proposed file change(s). Review before applying.\n");}
+            else {output.append("\n");prior=(history+"\nYou: "+question+"\nCopilot: "+result.answer());if(prior.length()>12000)prior=prior.substring(prior.length()-12000);}
+            status.setText("Ready");
+        });
+    }
+    private void showReview(){
+        if(pending==null||review==null)return;
+        if(review.changes().isEmpty()){discard();return;}
+        JList<ProjectEditSession.Change> list=new JList<>(review.changes().toArray(ProjectEditSession.Change[]::new));
+        list.setCellRenderer((l,c,i,s,f)->new DefaultListCellRenderer().getListCellRendererComponent(l,c.kind()+" "+c.relativePath(),i,s,f));
+        JTextArea before=new JTextArea(),after=new JTextArea();for(JTextArea t:List.of(before,after)){t.setEditable(false);t.setFont(new Font(Font.MONOSPACED,Font.PLAIN,12));}
+        JSplitPane diff=new JSplitPane(JSplitPane.HORIZONTAL_SPLIT,new JScrollPane(before),new JScrollPane(after));diff.setResizeWeight(.5);
+        list.addListSelectionListener(e->{var c=list.getSelectedValue();if(c!=null){before.setText(c.before());after.setText(c.after());before.setCaretPosition(0);after.setCaretPosition(0);}});
+        list.setSelectedIndex(0);
+        JPanel view=new JPanel(new BorderLayout());view.add(new JLabel("Before (left) · Proposed (right) — review all changes before applying"),BorderLayout.NORTH);view.add(new JScrollPane(list),BorderLayout.WEST);view.add(diff,BorderLayout.CENTER);view.setPreferredSize(new Dimension(860,450));
+        if(JOptionPane.showConfirmDialog(this,view,"Review "+review.changes().size()+" file change(s)",JOptionPane.OK_CANCEL_OPTION,JOptionPane.PLAIN_MESSAGE)!=JOptionPane.OK_OPTION)return;
+        if(JOptionPane.showConfirmDialog(this,"Apply exactly these reviewed changes to the project? Tests will not be run automatically.","Apply changes",JOptionPane.YES_NO_OPTION)==JOptionPane.YES_OPTION){
+            ProjectEditSession s=pending;var r=review;Set<Path> dirty=Set.copyOf(context.dirtyDocumentPaths());
+            // Bounded, local writes only. Keep the EDT occupied for the atomic reviewed apply so no buffer can become dirty between validation and write.
+            try{s.apply(r,dirty);pending=null;review=null;status.setText("Applied "+r.changes().size()+" change(s)");output.append("\nApplied reviewed changes. Run tests from Frame when ready.\n");Thread.startVirtualThread(()->{try{s.close();}catch(Exception ignored){}});update();}catch(Exception ex){status.setText("Apply failed · "+CopilotBackend.redact(ex.getMessage()));}
+        }
+    }
+    private void discard(){var s=pending;pending=null;review=null;if(s!=null)run(()->{s.close();return true;},ignored->status.setText("Proposal discarded"));update();}
+    private void discardCompleted(){var s=completedProposal;completedProposal=null;if(s!=null)Thread.startVirtualThread(()->{try{s.close();}catch(Exception ignored){}});}
+    @Override public void close(){closed=true;provider.close();discardCompleted();var s=pending;pending=null;if(s!=null)Thread.startVirtualThread(()->{try{s.close();}catch(Exception ignored){}});}
+}

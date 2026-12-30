@@ -41,6 +41,8 @@ public interface ExtensionContext {
     /** EDT-only document access, including untitled and read-only tabs. */
     default Optional<DocumentSnapshot> activeDocument() { throw new UnsupportedOperationException(); }
     default java.util.List<DocumentSnapshot> openDocuments() { throw new UnsupportedOperationException(); }
+    /** EDT-only canonical paths of open writable files containing unsaved edits. */
+    default java.util.Set<Path> dirtyDocumentPaths() { throw new UnsupportedOperationException(); }
     /** Replace a range only if the identified document is still open, writable and at the expected revision. */
     default boolean editDocument(String id, int revision, int start, int end, String replacement) { throw new UnsupportedOperationException(); }
     /** Dispatch a short UI callback; callbacks from disabled extensions are ignored. */
@@ -53,12 +55,19 @@ public interface ExtensionContext {
     default void writeSetting(String key,String value) throws java.io.IOException { throw new UnsupportedOperationException(); }
     /** Show a dockable Swing tool panel after activation, normally from a registered command. */
     default void showToolPanel(String id,String title,javax.swing.JComponent panel) { throw new UnsupportedOperationException(); }
+    /** Show a tool panel on the right by default; user docking preferences remain authoritative. */
+    default void showRightToolPanel(String id,String title,javax.swing.JComponent panel) { showToolPanel(id,title,panel); }
     /** Remove the extension-owned panel without affecting other tools. */
     default void hideToolPanel(String id) { throw new UnsupportedOperationException(); }
     /** Install a platform-selected, checksum-pinned tool into the extension's Frame-local directory. Worker thread only. */
     default Path installManagedTool(String id,java.util.List<ManagedArtifact> artifacts) throws Exception { throw new UnsupportedOperationException(); }
     /** Check for an already verified installed tool, without downloading. Worker thread only. */
     default Optional<Path> availableManagedTool(String id,java.util.List<ManagedArtifact> artifacts) throws java.io.IOException { throw new UnsupportedOperationException(); }
+
+    /** Register an extension-local project runner during activation. Callbacks prepare
+     * immutable process plans on a background thread. */
+    default void registerProjectRunner(String language,String title,java.util.Set<ProjectRunner.Mode> modes,
+                                       ProjectRunner runner) { throw new UnsupportedOperationException("Project runners are not supported by this Frame version"); }
 
     /** A formatter transforms text off the Swing thread; no editor UI access from the callback. */
     @FunctionalInterface interface Formatter {

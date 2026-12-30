@@ -38,8 +38,12 @@ class WorkspaceWatcherTest {
                 Files.writeString(manifest, "changed"+i);
                 Thread.sleep(2);
             }
+            // Some native WatchService implementations poll at a slower cadence.
+            // Require a real event within the same deadline used by the other tests.
+            assertTrue(awaitEvent(manifest, org.eclipse.lsp4j.FileChangeType.Changed, events),
+                    "Manifest burst must produce an actual notification");
             Thread.sleep(200);
-            long callbacks = events.stream().filter(event -> event.getKey().equals(manifest)).count();
+            long callbacks = 1 + events.stream().filter(event -> event.getKey().equals(manifest)).count();
             assertTrue(callbacks > 0 && callbacks < 100, "Expected a bounded coalesced burst, got "+callbacks);
             Path source = root.resolve("New.java");
             Files.writeString(source, "class New {}");

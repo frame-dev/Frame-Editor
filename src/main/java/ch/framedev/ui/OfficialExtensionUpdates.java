@@ -12,7 +12,22 @@ import java.util.*;
 final class OfficialExtensionUpdates {
     static final Set<String> NAMES=Set.of("cpp","csharp","dart","go","html-css","javascript-typescript","kotlin","lua","markdown","php","python","ruby","rust","shell","swift","toml","zig").stream()
             .map(id->"frame-"+id+"-lsp-1.0-SNAPSHOT.jar").collect(java.util.stream.Collectors.toUnmodifiableSet());
-    static boolean officialName(String name){return NAMES.contains(name)||name.equals("frame-python-formatting-1.0-SNAPSHOT.jar");}
+    private static final Set<String> IDS;
+    static {
+        var ids=new HashSet<String>();for(String name:NAMES)ids.add(name.replace("-1.0-SNAPSHOT.jar",""));
+        ids.addAll(Set.of("frame-python-formatting","frame-codex","frame-copilot"));IDS=Set.copyOf(ids);
+    }
+    static String identity(String name){
+        for(String id:IDS)if(name.equals(id+".jar")||name.equals(id+"-1.0-SNAPSHOT.jar")||name.matches(java.util.regex.Pattern.quote(id)+"-[0-9]+\\.[0-9]+\\.[0-9]+\\.jar"))return id;
+        return null;
+    }
+    static boolean officialName(String name){return identity(name)!=null;}
+    private static Asset byIdentity(Release release,String name){
+        var direct=release.assets().get(name);
+        if(direct!=null)return direct;
+        String id=identity(name);if(id==null)return null;
+        return release.assets().get(id+".jar");
+    }
     private static final String API="https://api.github.com/repos/frame-dev/Frame-Editor/releases";
     private static final String REPO="https://github.com/frame-dev/Frame-Editor/releases/download/";
     private static final HttpClient HTTP=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10))
@@ -21,14 +36,49 @@ final class OfficialExtensionUpdates {
     record Release(Instant published,Map<String,Asset> assets) {}
     record Update(String name,String oldHash,Asset asset) {}
     record Staged(Update update,Path file) {}
+    record Indexed(ExtensionMetadata metadata,Asset asset) {}
+    static final String INDEX="FrameEditor-Extensions.json";
+
+    static Map<String,Indexed> parseIndex(JsonObject index,Release release)throws IOException{
+        try{
+            if(index.get("schema").getAsInt()!=1)throw new IllegalArgumentException("Unsupported extension index schema");
+            var result=new LinkedHashMap<String,Indexed>();
+            for(var item:index.getAsJsonArray("extensions")){
+                var e=item.getAsJsonObject();String id=e.get("id").getAsString();
+                if(!IDS.contains(id))continue;
+                String name=e.get("asset").getAsString(),hash=e.get("sha256").getAsString();
+                Asset asset=release.assets().get(name);
+                if(asset==null||!id.equals(identity(name))||!hash.equals(asset.hash()))throw new IllegalArgumentException("Extension index asset/hash mismatch: "+id);
+                var m=new ExtensionMetadata(id,e.get("version").getAsString(),e.get("author").getAsString(),e.get("minFrameVersion").getAsString(),e.get("maxFrameVersion").getAsString(),e.get("minApiVersion").getAsInt(),e.get("maxApiVersion").getAsInt());
+                if(m.author().isBlank()||ExtensionMetadata.compare(m.minFrameVersion(),m.maxFrameVersion())>=0||m.minApiVersion()<1||m.maxApiVersion()<=m.minApiVersion())throw new IllegalArgumentException("Invalid indexed compatibility");
+                ExtensionMetadata.compare(m.version(),m.version());
+                if(result.put(id,new Indexed(m,asset))!=null)throw new IllegalArgumentException("Duplicate extension identity "+id);
+            }
+            return Map.copyOf(result);
+        }catch(RuntimeException error){throw new IOException("Invalid official extension index",error);}
+    }
+    static boolean newerCompatible(Indexed candidate,ExtensionMetadata installed,String frame){
+        var m=candidate.metadata();
+        return m.compatible(frame,ExtensionMetadata.API)&&(installed==null||installed.id().equals(m.id())&&ExtensionMetadata.compare(m.version(),installed.version())>0);
+    }
+    private static Map<String,Indexed> fetchIndex(Release release,Path directory)throws Exception{
+        var asset=release.assets().get(INDEX);
+        if(asset==null)return Map.of();
+        Path temp=Files.createTempFile(directory,".official-index-",".tmp");
+        try{
+            download(asset.url(),temp,1024*1024);
+            if(!ExtensionHost.digest(temp).equals(asset.hash()))throw new IOException("Official extension index checksum mismatch");
+            return parseIndex(JsonParser.parseString(Files.readString(temp)).getAsJsonObject(),release);
+        }finally{Files.deleteIfExists(temp);}
+    }
 
     static List<Update> plan(Map<String,String> installed,Release latest,List<Release> history){
         var result=new ArrayList<Update>();
         installed.forEach((name,hash)->{
-            Asset next=latest.assets().get(name);
+            Asset next=byIdentity(latest,name);
             if(!officialName(name)||next==null||hash.equals(next.hash()))return;
             boolean known=history.stream().filter(release->release.published().isBefore(latest.published()))
-                    .map(release->release.assets().get(name)).filter(Objects::nonNull).anyMatch(asset->asset.hash().equals(hash));
+                    .flatMap(release->release.assets().values().stream()).anyMatch(asset->Objects.equals(identity(asset.name()),identity(name))&&asset.hash().equals(hash));
             if(known)result.add(new Update(name,hash,next));
         });
         return result;
@@ -41,27 +91,69 @@ final class OfficialExtensionUpdates {
                 installed.put(path.getFileName().toString(),ExtensionHost.digest(path));
         }
         if(installed.isEmpty())return List.of();
-        var latest=parseRelease(json(API+"/latest").getAsJsonObject());
-        if(latest==null)throw new IOException("No published stable Frame Editor release");
-        if(installed.entrySet().stream().allMatch(entry->latest.assets().containsKey(entry.getKey())&&latest.assets().get(entry.getKey()).hash().equals(entry.getValue())))return List.of();
         List<Release> history=new ArrayList<>();
         for(var item:json(API+"?per_page=100").getAsJsonArray()){
             var release=parseRelease(item.getAsJsonObject());if(release!=null)history.add(release);
         }
+        history.sort(Comparator.comparing(Release::published).reversed());
+        var pending=new LinkedHashMap<String,String>();
+        // Never install a missing adapter or automatically manipulate ambiguous duplicate installs.
+        installed.forEach((name,hash)->{
+            if(installed.keySet().stream().filter(other->Objects.equals(identity(other),identity(name))).count()!=1)return;
+            if(history.stream().flatMap(r->r.assets().values().stream()).anyMatch(a->Objects.equals(identity(a.name()),identity(name))&&hash.equals(a.hash())))pending.put(name,hash);
+        });
+        var updates=new ArrayList<Update>();
+        var expected=new HashMap<String,ExtensionMetadata>();
+        for(var release:history){
+            if(pending.isEmpty())break;
+            // Historical hashes are provenance only. Never downgrade to a release older than the installed artifact's most recent occurrence.
+            for(var name:List.copyOf(pending.keySet())){
+                String hash=pending.get(name);
+                if(release.assets().values().stream().anyMatch(a->Objects.equals(identity(a.name()),identity(name))&&hash.equals(a.hash())))pending.remove(name);
+            }
+            if(pending.isEmpty())break;
+            if(release.assets().containsKey(INDEX)){
+                var index=fetchIndex(release,directory);
+                for(var name:List.copyOf(pending.keySet())){
+                    var candidate=index.get(identity(name));
+                    if(candidate==null)continue;
+                    if(!newerCompatible(candidate,ExtensionMetadata.read(directory.resolve(name)),ExtensionMetadata.frameVersion()))continue;
+                    updates.add(new Update(name,pending.remove(name),candidate.asset()));
+                    expected.put(name,candidate.metadata());
+                }
+            }else{
+                // Legacy releases predate metadata; only legacy SNAPSHOT artifacts can be selected without an index.
+                for(var name:List.copyOf(pending.keySet())){
+                    Asset candidate=byIdentity(release,name);
+                    if(candidate==null||!candidate.name().endsWith("-1.0-SNAPSHOT.jar")||ExtensionMetadata.read(directory.resolve(name))!=null)continue;
+                    updates.add(new Update(name,pending.remove(name),candidate));
+                }
+            }
+        }
         var staged=new ArrayList<Staged>();
         try{
-            for(var update:plan(installed,latest,history)){
+            for(var update:updates){
                 Path file=Files.createTempFile(directory,".official-update-",".tmp");
                 try{
                     download(update.asset().url(),file,64L*1024*1024);
                     verify(file,update.asset().hash());
-                    staged.add(new Staged(update,file));
+                    if(expected.containsKey(update.name())&&!expected.get(update.name()).equals(ExtensionMetadata.read(file)))throw new IOException("Extension metadata does not match official index: "+update.name());
+                    if(compatibleUpdate(directory.resolve(update.name()),file,update.asset()))staged.add(new Staged(update,file));
+                    else Files.deleteIfExists(file);
                 }catch(Exception error){Files.deleteIfExists(file);throw error;}
             }
             return List.copyOf(staged);
         }catch(Exception error){for(var item:staged)Files.deleteIfExists(item.file());throw error;}
     }
 
+    static boolean compatibleUpdate(Path old,Path next,Asset asset)throws IOException{
+        var previous=ExtensionMetadata.read(old);
+        var metadata=ExtensionMetadata.read(next);
+        if(metadata==null)return previous==null&&asset.name().endsWith("-1.0-SNAPSHOT.jar");
+        if(!metadata.id().equals(identity(asset.name()))||!metadata.id().equals(identity(old.getFileName().toString())))return false;
+        if(!metadata.compatible(ExtensionMetadata.frameVersion(),ExtensionMetadata.API))return false;
+        return previous==null||previous.id().equals(metadata.id())&&ExtensionMetadata.compare(metadata.version(),previous.version())>0;
+    }
     static void verify(Path file,String hash)throws IOException{
         if(!ExtensionHost.digest(file).equals(hash))throw new IOException("Official extension checksum mismatch");
         ExtensionHost.checkJar(file);
@@ -75,7 +167,7 @@ final class OfficialExtensionUpdates {
         var assets=new LinkedHashMap<String,Asset>();
         for(var item:object.getAsJsonArray("assets")){
             var a=item.getAsJsonObject();String name=a.get("name").getAsString();
-            if(!officialName(name)||!a.has("digest")||a.get("digest").isJsonNull())continue;
+            if((!officialName(name)&&!name.equals(INDEX))||!a.has("digest")||a.get("digest").isJsonNull())continue;
             String digest=a.get("digest").getAsString(),url=a.get("browser_download_url").getAsString();
             if(!digest.matches("sha256:[0-9a-f]{64}")||!url.equals(REPO+tag+"/"+name))continue;
             assets.put(name,new Asset(name,digest.substring(7),URI.create(url)));

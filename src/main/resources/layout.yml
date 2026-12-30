@@ -13,3 +13,4 @@ menus:
   Code: [format, formatWith, duplicate, quickFix, problems, servers, rainbow, guides, clearCarets]
   Project: [newJava, addJars, runConfig, runProject, stopRun, build, refreshDependencies, forceRefreshDependencies, cleanWorkspace, gradle, git, testExplorer, breakpoint, clearBreakpoints, debug, resume, step, stepInto, stepOut, stopDebug, recent]
   Window: [splitRight, splitDown, unsplit, minimap, preview, icons]
+  Help: [checkUpdates, whatsNew]

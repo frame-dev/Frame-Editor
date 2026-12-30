@@ -13,7 +13,7 @@ class ReleaseGateTest(unittest.TestCase):
         names = release.extension_names() | {
             "FrameEditor-Windows-x64.zip", "FrameEditor-macOS-arm64.zip",
             "FrameEditor-Linux-x86_64.zip", "FrameEditor-Linux-x86_64.tar.gz",
-            "FrameEditor-Language-Extensions.zip",
+            "FrameEditor-Language-Extensions.zip", "FrameEditor-Extensions.json",
         }
         return [{"name": name, "state": "uploaded", "size": 10, "digest": "sha256:" + "a" * 64}
                 for name in names]
@@ -24,7 +24,7 @@ class ReleaseGateTest(unittest.TestCase):
     def test_complete_release(self):
         native, _, required = release.validate_assets(self.assets())
         self.assertEqual(4, len(native))
-        self.assertEqual(len(release.extension_names()) + 5, len(required))
+        self.assertEqual(len(release.extension_names()) + 6, len(required))
 
     def test_notes_use_public_tag_instead_of_draft_asset_links(self):
         assets = self.assets()
@@ -63,6 +63,28 @@ class ReleaseGateTest(unittest.TestCase):
             with zipfile.ZipFile(path, "a") as archive:
                 archive.writestr("FrameEditor/LICENSE.txt", b"Frame Editor License")
             release.verify_archive(path)
+
+    def test_stage_stable_extension_artifacts_and_index(self):
+        import hashlib
+        import json
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp) / "module"
+            target = folder / "target"
+            target.mkdir(parents=True)
+            artifact = "frame-sample-lsp"
+            jar = target / (artifact + "-1.1.0.jar")
+            with zipfile.ZipFile(jar, "w") as archive:
+                archive.writestr("META-INF/frame-editor/extension.properties",
+                    "id=frame-sample-lsp\nversion=1.1.0\nauthor=Example\nminFrameVersion=1.0.2\nmaxFrameVersion=2.0.0\nminApiVersion=1\nmaxApiVersion=2\n")
+                archive.writestr("META-INF/services/ch.framedev.extensions.FrameExtension", "example.Extension")
+            output = Path(temp) / "stage"
+            with patch.object(release, "extension_modules", return_value=[(folder, artifact, "1.1.0")]):
+                release.stage_extensions(output)
+            entry = json.loads((output / "FrameEditor-Extensions.json").read_text())["extensions"][0]
+            self.assertEqual(entry["asset"], artifact + ".jar")
+            self.assertEqual(entry["sha256"], hashlib.sha256(jar.read_bytes()).hexdigest())
+            with zipfile.ZipFile(output / "FrameEditor-Language-Extensions.zip") as archive:
+                self.assertEqual(archive.namelist(), [artifact + ".jar"])
 
     def test_incomplete_native_archive(self):
         with tempfile.TemporaryDirectory() as directory:

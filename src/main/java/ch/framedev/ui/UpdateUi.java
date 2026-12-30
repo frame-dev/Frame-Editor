@@ -1,0 +1,113 @@
+package ch.framedev.ui;
+
+import ch.framedev.update.AppUpdater;
+import ch.framedev.config.Yaml;
+import java.awt.*;
+import java.nio.file.*;
+import java.util.*;
+import javax.swing.*;
+
+/** Update UI uses the existing notification center; network and staging are background-only. */
+public final class UpdateUi {
+    private static final Path FILE=Yaml.HOME.resolve("updates.properties");
+    private static volatile AppUpdater.Release latest;
+    private static boolean busy;
+    private UpdateUi(){}
+    private static synchronized Properties read(){
+        var p=new Properties();try(var in=Files.newInputStream(FILE)){p.load(in);}catch(Exception ignored){}return p;
+    }
+    private static synchronized void write(Properties p)throws java.io.IOException{
+        Files.createDirectories(FILE.getParent());Path tmp=Files.createTempFile(FILE.getParent(),".updates-",".tmp");
+        try{try(var out=Files.newOutputStream(tmp)){p.store(out,"Frame Editor updates");}try{Files.move(tmp,FILE,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);}catch(AtomicMoveNotSupportedException ex){Files.move(tmp,FILE,StandardCopyOption.REPLACE_EXISTING);}}
+        finally{Files.deleteIfExists(tmp);}
+    }
+    public static boolean automaticInstall(){return Boolean.parseBoolean(read().getProperty("autoInstall","false"));}
+    public static void automaticInstall(boolean value)throws java.io.IOException{var p=read();p.setProperty("autoInstall",Boolean.toString(value));write(p);}
+    public static void startup(Editor editor){
+        AppUpdater.markHealthy();
+        Thread.startVirtualThread(()->{try{Thread.sleep(3000);AppUpdater.cleanupCompleted();}catch(InterruptedException ex){Thread.currentThread().interrupt();}});
+        if(AppUpdater.current()==null)return;
+        var current=AppUpdater.current();
+        if(current.build()>0){
+            String tag="v"+current;
+            try{
+                var props=read(); String notes=bundledNotes();
+                String health=System.getenv("FRAME_UPDATE_HEALTH");
+                if(health!=null){
+                    Path stage=Path.of(health).toAbsolutePath().normalize().getParent();
+                    if(stage.getFileName().toString().startsWith(".frame-update-")
+                            &&tag.equals(Files.readString(stage.resolve("release-tag.txt")).strip()))
+                        notes=Files.readString(stage.resolve("release-notes.txt"));
+                }
+                if(!Boolean.parseBoolean(props.getProperty("seen."+tag,"false"))&&!tag.equals(props.getProperty("seen"))){
+                    props.setProperty("seen."+tag,"true");props.setProperty("seen",tag);props.setProperty("notes."+tag,notes);write(props);
+                    SwingUtilities.invokeLater(()->{if(editor.isDisplayable())whatsNew(editor);});
+                }
+            }catch(Exception ignored){}
+        }
+        Thread.startVirtualThread(()->{
+            try{
+                var release=AppUpdater.latest().orElse(null);if(release==null)return;latest=release;
+                SwingUtilities.invokeLater(()->{
+                    if(!editor.isDisplayable())return;
+                    if(release.version().compareTo(current)>0)editor.notifyUser("Frame Editor update","Version "+release.version()+" is available.",false,"Update",()->show(editor));
+
+                });
+            }catch(Exception ignored){/* Offline startup remains silent. */}
+        });
+    }
+    public static void show(Editor editor){
+        if(busy)return;
+        busy=true;editor.notifyUser("Frame Editor update","Checking latest stable release…",false);
+        Thread.startVirtualThread(()->{
+            try{
+                var release=AppUpdater.latest().orElse(null);
+                SwingUtilities.invokeLater(()->{
+                if(!editor.isDisplayable()){busy=false;return;}
+            busy=false;
+            if(release==null){editor.notifyUser("Frame Editor update","No compatible published package.",true);return;}
+            latest=release;var current=AppUpdater.current();
+            if(current!=null&&release.version().compareTo(current)<=0){editor.notifyUser("Frame Editor update","You are up to date.",false);return;}
+            var opt=new JCheckBox("Install updates automatically when I click Update",automaticInstall());
+            var installed=AppUpdater.installed();
+            Object[] options=installed.isPresent()?new Object[]{"Update","Download manually","Cancel"}:new Object[]{"Download manually","Cancel"};
+            int choice=JOptionPane.showOptionDialog(editor,new Object[]{"Stable "+release.tag(),opt,installed.isEmpty()?"This installation requires a manual download.":"The old version will remain available for rollback."},"Frame Editor update",JOptionPane.DEFAULT_OPTION,JOptionPane.INFORMATION_MESSAGE,null,options,options[0]);
+            if(choice<0||choice==options.length-1)return;
+            try{automaticInstall(opt.isSelected());}catch(Exception ex){editor.error(ex);return;}
+            if(installed.isEmpty()||choice==1||!opt.isSelected()){
+                try{Desktop.getDesktop().browse(release.asset());}catch(Exception ex){editor.error(ex);}return;
+            }
+            busy=true;
+            editor.notifyUser("Frame Editor update","Downloading and verifying the full package…",false);
+            Thread.startVirtualThread(()->{
+                try{
+                    var stage=AppUpdater.stage(release,installed.get());
+                    SwingUtilities.invokeLater(()->{
+                        busy=false;if(!editor.isDisplayable()){Thread.startVirtualThread(()->AppUpdater.discard(stage));return;}
+                        if(JOptionPane.showConfirmDialog(editor,"The update passed its packaged self-test. Restart now?","Update ready",JOptionPane.YES_NO_OPTION)!=JOptionPane.YES_OPTION){Thread.startVirtualThread(()->AppUpdater.discard(stage));return;}
+                        try{AppUpdater.restart(stage,editor::exit,()->!editor.isDisplayable());}catch(Exception ex){editor.error(ex);}
+                    });
+                }catch(Exception ex){SwingUtilities.invokeLater(()->{busy=false;if(editor.isDisplayable())editor.notifyUser("Update could not be installed",ex.getMessage(),true,"Download manually",()->{try{Desktop.getDesktop().browse(release.asset());}catch(Exception error){editor.error(error);}});});}
+            });
+                });
+            }catch(Exception failure){SwingUtilities.invokeLater(()->{busy=false;if(editor.isDisplayable())editor.notifyUser("Update check failed",failure.getMessage(),true);});}
+        });
+    }
+    private static String bundledNotes(){
+        try(var in=UpdateUi.class.getResourceAsStream("/META-INF/frame-editor/CHANGELOG.md")){
+            if(in==null)return "";
+            String all=new String(in.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+            int start=all.indexOf("## Current development build");
+            if(start<0)return all;
+            start=all.indexOf('\n',start);int next=all.indexOf("\n## ",start+1);
+            return (next<0?all.substring(start):all.substring(start,next)).strip();
+        }catch(Exception ex){return "";}
+    }
+    public static void whatsNew(Editor editor){
+        var current=AppUpdater.current();String notes=current==null?bundledNotes():read().getProperty("notes.v"+current,bundledNotes());
+        var release=latest;if(release!=null&&current!=null&&release.version().compareTo(current)==0)notes=release.notes();
+        var text=new JTextArea(notes.isBlank()?"Release notes are available on GitHub.":notes,26,76);
+        text.setEditable(false);text.setLineWrap(true);text.setWrapStyleWord(true);text.setCaretPosition(0);
+        JOptionPane.showMessageDialog(editor,new JScrollPane(text),"What's New",JOptionPane.INFORMATION_MESSAGE);
+    }
+}

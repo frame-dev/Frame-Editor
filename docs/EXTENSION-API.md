@@ -3,7 +3,7 @@
 **Public Java package:** `ch.framedev.extensions`  
 **API version:** 1  
 **Required build runtime:** JDK 25 or compatible later JDK; compile with release 25.  
-**Artifact:** `ch.framedev:frame-editor:1.0-SNAPSHOT` (provided dependency).  
+**Artifact:** `ch.framedev:frame-editor:1.0.2` (provided dependency).
 **Compatibility:** Frame's own Java API, not the VS Code extension API or IntelliJ Platform SDK.
 
 This is the normative reference for the public interfaces in the current source tree. See [Language extension developer guide](../extensions/README.md) for a full Maven project and examples of language-server adapters.
@@ -284,7 +284,7 @@ The official Frame example is in [extensions/python-formatting](../extensions/py
 
 ### Build and try your own formatter
 
-1. Create a Maven Java 25 project with `ch.framedev:frame-editor:1.0-SNAPSHOT` as a **provided** dependency. Build Frame first with `mvn install`.
+1. Create a Maven Java 25 project with `ch.framedev:frame-editor:1.0.2` as a **provided** dependency. Build Frame first with `mvn install`.
 2. Put the provider class in `src/main/java/example/formatting/`.
 3. Put its fully-qualified name, e.g. `example.formatting.NativeFormatters`, in `src/main/resources/META-INF/services/ch.framedev.extensions.FrameExtension`.
 4. Run `mvn package` and install the JAR via View > Extensions > Install JAR. Review and enable it.
@@ -353,3 +353,25 @@ The example URL/checksum are placeholders: use verified HTTPS release artifacts 
 `activeDocument` and `openDocuments` return immutable snapshots, including an opaque per-lifetime document ID, revision, language, text and optional path. Document edits are EDT-only and revision-checked; closed, changed or read-only documents reject edits rather than silently overwriting work. UTF-16 offsets correspond to Java string offsets. `dataDirectory`, `readSetting` and `writeSetting` provide persistent extension-specific storage outside project files (shared between profiles; null removes a setting). Background work must use its own synchronization and not block the EDT.
 
 Frame deliberately does not expose unstable internal Editor classes or unrestricted Swing internals as a supported API. Extensions are trusted JVM code running with the user's permissions, not a security sandbox. Only install extensions and download declarations you trust. Extensions should remain responsive, make provisioning idempotent, and release owned resources in `close()`.
+
+### Independent extension versions and compatibility
+
+New extensions should package `META-INF/frame-editor/extension.properties`:
+
+```properties
+id=example-rust-formatter
+version=1.1.0
+author=Example Author
+minFrameVersion=1.0.2
+maxFrameVersion=2.0.0
+minApiVersion=1
+maxApiVersion=2
+```
+
+Use a stable unique ID and a three-component numeric semantic version. Both minimums are inclusive, both maximums exclusive. Frame validates the metadata before loading extension classes. Out-of-range or malformed extensions stay installed but inactive; profile trust and extension settings are retained. Previously installed JARs without metadata continue under the legacy API-1 contract, subject to existing per-profile checksum trust. Official release adapters are updated only after matching a published official artifact's hash and identity; custom JARs require manual installation/review.
+
+### Versioned examples and right-side panels
+
+`showRightToolPanel` places a panel on the right on first registration, preserving the user's chosen dock layout. `dirtyDocumentPaths` exposes the paths of unsaved documents; avoid overwriting them from external workflows. See the [Hello example](../examples/hello-extension/README.md) and [custom runner example](../examples/runner-extension/README.md). Publish an independently versioned JAR using the same stable extension ID. Custom extensions are installed and updated explicitly via Extensions, and compatibility is checked before activation.
+
+Frame's official release index, `FrameEditor-Extensions.json`, is checked against the GitHub release asset SHA-256 before selecting an update. Frame considers only installed, uniquely identified official adapters with a matching historic published digest. Releases are considered newest first; incompatible versions are skipped, and the downloaded JAR must match both the asset SHA-256 and indexed metadata. An adapter's own version must increase; unchanged-version rebuilds and ambiguous duplicate installations are not automatically replaced. Older manifestless official SNAPSHOT adapters can migrate without losing profile settings. Custom update sites are outside this automatic mechanism: download a new trusted JAR yourself and use the extension installation/review workflow.

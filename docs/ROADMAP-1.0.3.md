@@ -1,0 +1,28 @@
+# Frame Editor 1.0.3 – planned extension workbench API
+
+**Decision: 2026-12-30.** Darryl requested finishing and publishing 1.0.2 first, then implementing this larger extension-platform expansion in 1.0.3. This document is a roadmap, not a claim that these APIs are already implemented.
+
+## Goal
+
+Make Frame a broadly extensible editor platform, not just a host for language servers. Trusted third-party Java extensions should be able to add editor capabilities using documented, stable public contracts rather than importing unstable internal `Editor` classes. Existing 1.0.2 extensions should continue to run within their declared compatibility ranges.
+
+## Workbench contributions
+
+- Extension-owned tool windows: default left, right or bottom docking; user can move, detach into a floating window, redock, collapse, restore and persist layout. Extension disable/uninstall removes its panels without affecting other tools. Support more than one panel per extension and custom console/output panels.
+- Public console/terminal interfaces: append output, progress, status and input, own and stop explicitly launched processes, preserve host lifecycle and don't alter the user's normal terminal settings.
+- Register commands, menu groups/items, toolbar and activity-bar buttons, keyboard shortcuts and context-menu actions; respect user workbench customization and collision rules.
+- Structured extension settings, UI contributions, notifications, themes/icons and document/editor controls, including revision-checked edits and event hooks. Expose workspace/project/file navigation and lifecycle events through stable interfaces.
+- Extend existing Runner API for custom build/run/debug/stop, tool provisioning, project types/config templates, output and diagnostics. Evaluate further public extension points for code intelligence, editor actions, views and workflows; document what is not yet supported rather than promising unrestricted internal implementation replacement.
+- Ensure all new contributions are owned by the extension and cleaned up on disable/profile switch. Trusted extensions run with JVM/user privileges; document this clearly and keep stable supported abstractions over implementation details.
+
+## Developer experience and compatibility
+
+- Independent extension version and API compatibility ranges; maintain additive compatibility where possible. If a breaking API revision is required, version it explicitly and provide migration guidance. All official extensions and sample projects must be updated and tested against the new contract.
+- Complete API reference, quick start and recipes; standalone Maven/JUnit sample projects showing custom docked/floating console, command/menu contributions, settings and custom runner with lifecycle cleanup; demonstrate update and incompatible-version handling.
+- Tests covering public API contracts, third-party JAR build/install/activate/disable/update, left/right/bottom and floating/redock UI behavior, user customization persistence, settings, process cancellation and profile isolation. Run actual Windows/macOS/Linux native and UI tests plus fresh-clone build and GitHub release workflow.
+
+## Release sequence
+
+1. Complete 1.0.2 as already agreed (App Updater, Codex/Copilot login, language runner API, independent extension versions, examples and release verification). Do not add the broader workbench API to that release.
+2. Start 1.0.3 from the verified 1.0.2 release. Implement the roadmap in tested increments; update all official extensions, example tests and docs.
+3. Publish 1.0.3 as a regular stable release only after all required checks pass.

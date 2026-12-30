@@ -35,6 +35,7 @@ final class SettingsDialog extends JDialog {
     private final Map<String, JTextField> shortcutFields = new LinkedHashMap<>();
     private Section section;
     private final JTextField shell = new JTextField();
+    private final JCheckBox autoUpdate = new JCheckBox("Install after clicking Update", UpdateUi.automaticInstall());
     private final String initialWorkbench;
     private final String initialShortcuts;
 
@@ -87,6 +88,11 @@ final class SettingsDialog extends JDialog {
         page("Workbench", "Customize the ordered toolbar, activity bar and menu groups. Extension commands remain available in the Command Palette.");
         var workbench = new WorkbenchLayoutEditor(draft.layout, editor.actions);
         block(workbench, "menu action toolbar activity bar add remove reorder customize navigation");
+
+        page("Updates", "Check stable GitHub releases at startup. Choose manual download or verified installation on restart.");
+        row("Update installation", autoUpdate, "automatic manual download rollback restart");
+        row("Check for updates", button("Check now.", () -> openManager("checkUpdates")), "latest release version");
+        row("Release notes", button("What's New.", () -> openManager("whatsNew")), "changelog changes");
 
         page("Memory", "Live Frame Editor heap usage and maximum heap for the next startup.");
         row("Java heap memory", button("Change startup memory...", () -> MemoryIndicator.showSettings(editor, this)), "ram JVM heap maximum limit restart");
@@ -469,6 +475,7 @@ final class SettingsDialog extends JDialog {
             draft.layout.data().put("workbenchCustomized", true);
         }
         draft.savePreferences(editor.actions.keySet(), originals, advanced);
+        UpdateUi.automaticInstall(autoUpdate.isSelected());
         dispose();
         editor.reload();
     }
