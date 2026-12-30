@@ -47,6 +47,44 @@ public final class RunnerSmoke {
         System.out.println(output);
         require(process.exitValue()==0,"Debugger returned "+process.exitValue());
     }
+    /** NetCoreDbg's CLI run is asynchronous; closing stdin immediately aborts the debuggee. */
+    static void debugNetCore(ProjectRunner.Plan plan,Path marker)throws Exception{
+        var steps=plan.commands();
+        if(steps.size()>1)run(new ProjectRunner.Plan(steps.subList(0,steps.size()-1)));
+        var step=steps.getLast();
+        var builder=Platform.process(step.arguments()).directory(step.directory().toFile()).redirectErrorStream(true);
+        builder.environment().putAll(step.environment());
+        Process process=builder.start();
+        var output = new StringBuffer();
+        Thread reader=Thread.startVirtualThread(()->{
+            try(var stream=new java.io.InputStreamReader(process.getInputStream(),java.nio.charset.StandardCharsets.UTF_8)){
+                char[] chunk=new char[4096];
+                for(int n;(n=stream.read(chunk))!=-1;){synchronized(output){output.append(chunk,0,n);if(output.length()>128*1024)output.delete(0,output.length()-128*1024);}}
+            }catch(Exception ignored){}
+        });
+        try{
+            var stdin=process.getOutputStream();
+            stdin.write("run\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));stdin.flush();
+            long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(25);
+            while(process.isAlive()&&System.nanoTime()<deadline){
+                // Require the actual fixture artifact AND the debugger's successful debuggee exit.
+                if(Files.isRegularFile(marker)&&output.toString().contains("stopped, reason: exited, exit-code: 0"))break;
+                Thread.sleep(20);
+            }
+            require(Files.isRegularFile(marker),"NetCoreDbg did not execute fixture: "+output);
+            require(output.toString().contains("stopped, reason: exited, exit-code: 0"),"NetCoreDbg did not report a successful debuggee exit: "+output);
+            if(process.isAlive()){
+                stdin.write("quit\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));stdin.flush();
+                stdin.close();
+                require(process.waitFor(5,TimeUnit.SECONDS),"NetCoreDbg CLI did not exit");
+            }
+            require(process.exitValue()==0,"Debugger returned "+process.exitValue());
+        }finally{
+            if(process.isAlive()){process.descendants().forEach(ProcessHandle::destroyForcibly);process.destroyForcibly();process.waitFor(5,TimeUnit.SECONDS);}
+            reader.join(2000);
+            System.out.println(output);
+        }
+    }
     public static void main(String[] args)throws Exception{
         Path root=Files.createTempDirectory("frame-runner-smoke-");
         System.out.println("Disposable runner fixture: "+root);
@@ -97,7 +135,7 @@ public final class RunnerSmoke {
             require(Files.readString(dir.resolve("marker.txt")).equals("verified"),".NET marker");
             if(available("netcoredbg")){
                 Files.delete(dir.resolve("marker.txt"));
-                debug(plan(runner,ProjectRunner.Mode.DEBUG,dir,source,"csharp",""),"run\nquit\n");
+                debugNetCore(plan(runner,ProjectRunner.Mode.DEBUG,dir,source,"csharp",""),dir.resolve("marker.txt"));
                 require(Files.isRegularFile(dir.resolve("marker.txt")),"NetCoreDbg did not execute fixture");
                 System.out.println(".NET CLI DEBUG VERIFIED");
             }else missing("netcoredbg","NetCoreDbg not installed: debug integration not exercised");
