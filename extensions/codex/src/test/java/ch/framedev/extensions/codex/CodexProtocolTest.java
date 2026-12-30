@@ -51,16 +51,17 @@ class CodexProtocolTest {
     }
     @Test void officialRuntimeNegotiatesWithoutAccountOrInference(@TempDir Path fixture)throws Exception{
         org.junit.jupiter.api.Assumptions.assumeTrue("true".equalsIgnoreCase(System.getenv("FRAME_TEST_CODEX_NATIVE")),"Explicit official runtime smoke");
-        Path isolatedHome=Files.createDirectory(fixture.resolve("isolated-home"));
+        Path isolatedHome=Files.createDirectory(fixture.resolve("isolated-home")).toRealPath();
         String java=Path.of(System.getProperty("java.home"),"bin",System.getProperty("os.name").startsWith("Windows")?"java.exe":"java").toString();
         Path log=fixture.resolve("native-smoke.log");
-        Process nativeTest=new ProcessBuilder(java,"-Duser.home="+isolatedHome,"-cp",System.getProperty("java.class.path"),NativeFixture.class.getName(),fixture.toString()).redirectErrorStream(true).redirectOutput(log.toFile()).start();
+        Process nativeTest=new ProcessBuilder(java,"-Duser.home="+isolatedHome,"-cp",System.getProperty("java.class.path"),NativeFixture.class.getName(),fixture.toRealPath().toString()).redirectErrorStream(true).redirectOutput(log.toFile()).start();
         try {
             assertTrue(nativeTest.waitFor(8,TimeUnit.MINUTES),"Official runtime smoke timed out");
-            assertEquals(0,nativeTest.exitValue(),()->"Isolated official runtime smoke failed; see "+log);
+            assertEquals(0,nativeTest.exitValue(),()->"Isolated official runtime smoke failed: "+readSmokeLog(log));
             assertTrue(Files.readString(log).contains("no turn/start sent."),"Native permission negotiation completion missing");
         } finally { if(nativeTest.isAlive()){nativeTest.descendants().forEach(ProcessHandle::destroyForcibly);nativeTest.destroyForcibly();} }
     }
+    private static String readSmokeLog(Path log){try{return Files.readString(log);}catch(Exception failure){return failure.toString();}}
     public static final class NativeFixture {
       public static void main(String[] args)throws Exception{
         Path fixture=Path.of(args[0]).toRealPath();
