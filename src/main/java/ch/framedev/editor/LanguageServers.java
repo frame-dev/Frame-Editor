@@ -712,7 +712,7 @@ public final class LanguageServers implements AutoCloseable {
                 }
                 if (executable.getParent().equals(Runners.NODE_BIN) || executable.toString().contains("managed-lsp")) {
                     builder.environment()
-                            .put("PATH", executable.getParent() + File.pathSeparator + Platform.path());
+                            .put("PATH", executable.getParent() + File.pathSeparator + builder.environment().getOrDefault("PATH", Platform.path()));
                 }
                 // Stderr is kept separate from JSON-RPC.
                 if (stopped || attached.isEmpty()) return null;

@@ -238,7 +238,10 @@ public final class ManagedToolDownloads {
     }
 
     static List<String> npmCommand() throws Exception {
-        // Prefer a user's working Node/npm; otherwise install the local official runtime.
+        // Keep npm paired with Frame-local Node if it was provisioned already. A stale or
+        // inherited host npm (e.g. Windows npm through WSL PATH) is not the managed runtime.
+        if (nodeBin() != null) return managedNpmCommand();
+        // Otherwise prefer a user's working Node/npm; install the official local runtime if missing.
         try {
             Runners.executable("node");
             return List.of(Runners.executable("npm").toString());
