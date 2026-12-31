@@ -1,11 +1,5 @@
 # Frame Editor 1.0.3 – planned extension workbench API
 
-**Decision: 2026-12-30.** Darryl requested finishing and publishing 1.0.2 first, then implementing this larger extension-platform expansion in 1.0.3. This document is a roadmap, not a claim that these APIs are already implemented.
-
-## Goal
-
-Make Frame a broadly extensible editor platform, not just a host for language servers. Trusted third-party Java extensions should be able to add editor capabilities using documented, stable public contracts rather than importing unstable internal `Editor` classes. Existing 1.0.2 extensions should continue to run within their declared compatibility ranges.
-
 ## Workbench contributions
 
 - Extension-owned tool windows: default left, right or bottom docking; user can move, detach into a floating window, redock, collapse, restore and persist layout. Extension disable/uninstall removes its panels without affecting other tools. Support more than one panel per extension and custom console/output panels.

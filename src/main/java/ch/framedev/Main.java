@@ -34,6 +34,7 @@ public class Main {
                 });
     }
 
+    
     // Does not open a window, write to user settings, or download external tools.
     private static void verifyInstallation() throws Exception {
         for (String resource : new String[] {
