@@ -3,6 +3,7 @@ package ch.framedev.extensions.codex;
 import ch.framedev.extensions.*;
 import ch.framedev.assistant.ProjectEditSession;
 import ch.framedev.assistant.ProjectReviewDialog;
+import ch.framedev.assistant.AssistantTranscript;
 import com.google.gson.*;
 import javax.swing.*;
 import java.awt.*;
@@ -15,10 +16,14 @@ import java.util.concurrent.*;
 public final class CodexExtension implements FrameExtension {
     private ExtensionContext context;
     private JPanel panel;
-    private JLabel state;
-    private JTextArea transcript,prompt;
+    private JTextArea state;
+    private JLabel modelStatus;
+    private volatile String reportedModel="";
+    private AssistantTranscript transcript;
+    private JTextArea prompt;
     private JComboBox<String> mode;
-    private JButton connect,login,logout,send,cancel,setupSandbox,reviewButton,discardButton;
+    private JButton connect,login,send,cancel,reviewButton,discardButton;
+    private JMenuItem logout,setupSandbox,configureMenu,installMenu;
     private record PendingReview(ProjectEditSession session,ProjectEditSession.Review review,Path root) {}
     private PendingReview pendingReview;
     private boolean reviewOpen;
@@ -45,32 +50,55 @@ public final class CodexExtension implements FrameExtension {
         context.showRightToolPanel("assistant","Chat",panel);
     }
     private void build(){
-        panel=new JPanel(new BorderLayout(4,4));
-        state=new JLabel("Not connected");
-        connect=new JButton("Connect"); login=new JButton("Sign in with ChatGPT");logout=new JButton("Sign out");
-        var configure=new JButton("Configure CLI"); var install=new JButton("Install Codex");
+        panel=new JPanel(new BorderLayout(6,6));
+        panel.setBorder(BorderFactory.createEmptyBorder(8,8,8,8));
+        state=new JTextArea("Not connected",2,12);state.setName("codexConnectionStatus");
+        state.setEditable(false);state.setLineWrap(true);state.setWrapStyleWord(true);state.setOpaque(false);
+        state.setFocusable(false);state.setFont(UIManager.getFont("Label.font"));
+        state.getDocument().addDocumentListener(new javax.swing.event.DocumentListener(){
+            private void changed(){state.setToolTipText(state.getText());}
+            public void insertUpdate(javax.swing.event.DocumentEvent e){changed();}
+            public void removeUpdate(javax.swing.event.DocumentEvent e){changed();}
+            public void changedUpdate(javax.swing.event.DocumentEvent e){changed();}
+        });
+        connect=new JButton("Connect"); login=new JButton("Sign in with ChatGPT");logout=new JMenuItem("Sign out");
+        configureMenu=new JMenuItem("Configure CLI");installMenu=new JMenuItem("Install Codex");
         connect.addActionListener(e->connect());login.addActionListener(e->login());logout.addActionListener(e->logout());
-        configure.addActionListener(e->configure());install.addActionListener(e->install());
-        var top=new JPanel(new GridLayout(0,1,2,2));
-        top.add(state);top.add(configure);top.add(install);top.add(connect);top.add(login);top.add(logout);
+        configureMenu.addActionListener(e->configure());installMenu.addActionListener(e->install());
+        var setup=new JButton("Setup");setup.setName("codexSetup");
+        var menu=new JPopupMenu();menu.add(configureMenu);menu.add(installMenu);menu.addSeparator();menu.add(logout);
         if(System.getProperty("os.name","").toLowerCase(Locale.ROOT).contains("win")){
-            setupSandbox=new JButton("Check restricted Windows sandbox");
-            setupSandbox.addActionListener(e->checkWindowsSandbox());top.add(setupSandbox);
+            setupSandbox=new JMenuItem("Check restricted Windows sandbox");
+            setupSandbox.addActionListener(e->checkWindowsSandbox());menu.add(setupSandbox);
         }
+        setup.addActionListener(e->menu.show(setup,0,setup.getHeight()));
+        var header=new JPanel(new BorderLayout(4,2));
+        var heading=new JLabel("Codex");heading.setFont(heading.getFont().deriveFont(Font.BOLD,heading.getFont().getSize()+2f));
+        header.add(heading,BorderLayout.WEST);
+        var controls=new JPanel(new FlowLayout(FlowLayout.TRAILING,4,0));controls.add(connect);controls.add(login);controls.add(setup);
+        header.add(controls,BorderLayout.EAST);
+        var top=new JPanel(new BorderLayout(0,3));top.add(header,BorderLayout.NORTH);
+        top.add(state,BorderLayout.CENTER);
+        modelStatus=new JLabel("Model: unknown");modelStatus.setName("codexModelStatus");
+        modelStatus.putClientProperty("html.disable",Boolean.TRUE);
+        top.add(modelStatus,BorderLayout.SOUTH);
         panel.add(top,BorderLayout.NORTH);
-        transcript=new JTextArea();transcript.setEditable(false);transcript.setLineWrap(true);transcript.setWrapStyleWord(true);
-        panel.add(new JScrollPane(transcript),BorderLayout.CENTER);
-        var bottom=new JPanel(new BorderLayout(2,2));
+        transcript=new AssistantTranscript("Codex");
+        var scroll=new JScrollPane(transcript);scroll.setBorder(BorderFactory.createLineBorder(UIManager.getColor("Component.borderColor")!=null?UIManager.getColor("Component.borderColor"):Color.GRAY));
+        panel.add(scroll,BorderLayout.CENTER);
+        var bottom=new JPanel(new BorderLayout(2,4));
         mode=new JComboBox<>(new String[]{"Chat (read-only)","Edit (review required)"});
-        bottom.add(mode,BorderLayout.NORTH);prompt=new JTextArea(5,20);prompt.setLineWrap(true);prompt.setWrapStyleWord(true);
+        mode.getAccessibleContext().setAccessibleName("Codex mode");
+        bottom.add(mode,BorderLayout.NORTH);prompt=new JTextArea(4,16);prompt.setLineWrap(true);prompt.setWrapStyleWord(true);
+        prompt.getAccessibleContext().setAccessibleName("Message Codex");
         bottom.add(new JScrollPane(prompt),BorderLayout.CENTER);
         send=new JButton("Send");cancel=new JButton("Cancel");
         send.addActionListener(e->send());cancel.addActionListener(e->cancel());
-        var buttons=new JPanel(new FlowLayout(FlowLayout.LEADING));buttons.add(send);buttons.add(cancel);
-        var clear=new JButton("New chat");clear.addActionListener(e->{if(!busy){synchronized(history){history.setLength(0);}transcript.setText("");}});buttons.add(clear);
+        var buttons=new JPanel(new FlowLayout(FlowLayout.TRAILING,4,2));buttons.add(send);buttons.add(cancel);
+        var clear=new JButton("New chat");clear.addActionListener(e->{if(!busy){synchronized(history){history.setLength(0);}transcript.clearConversation();}});buttons.add(clear);
         reviewButton=new JButton("Review changes (0)"); discardButton=new JButton("Discard proposal");
         reviewButton.addActionListener(e->showPendingReview());discardButton.addActionListener(e->discardPendingReview());
-        var reviewControls=new JPanel(new FlowLayout(FlowLayout.LEADING));reviewControls.add(reviewButton);reviewControls.add(discardButton);
+        var reviewControls=new JPanel(new FlowLayout(FlowLayout.LEADING,4,2));reviewControls.add(reviewButton);reviewControls.add(discardButton);
         var footer=new JPanel();footer.setLayout(new BoxLayout(footer,BoxLayout.Y_AXIS));footer.add(buttons);footer.add(reviewControls);
         bottom.add(footer,BorderLayout.SOUTH);panel.add(bottom,BorderLayout.SOUTH);
         updateButtons();
@@ -81,7 +109,7 @@ public final class CodexExtension implements FrameExtension {
         if(chooser.showOpenDialog(panel)!=JFileChooser.APPROVE_OPTION)return;
         Path path=chooser.getSelectedFile().toPath().toAbsolutePath().normalize();
         if(JOptionPane.showConfirmDialog(panel,"Use this trusted executable?\n"+path,"Codex executable",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;
-        try{context.writeSetting("executable",path.toString());executable=path;disconnect();state.setText("CLI configured");}
+        try{context.writeSetting("executable",path.toString());executable=path;disconnect();state.setText("CLI configured");updateButtons();}
         catch(Exception failure){state.setText("Could not save CLI path");}
     }
     private void install(){
@@ -178,7 +206,7 @@ public final class CodexExtension implements FrameExtension {
         if(root==null){
             if(edit){state.setText("Open a project before editing");return;}
             if(JOptionPane.showConfirmDialog(panel,"Send your prompt and recent conversation only? No project files will be shared.","Tool-free Chat",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;
-            busy=true;runningStage=true;cancelled=false;prompt.setText("");append("\nYou: "+message+"\n\nCodex: ");updateButtons();
+            busy=true;runningStage=true;cancelled=false;prompt.setText("");transcript.begin(message);updateButtons();
             Thread.startVirtualThread(()->{try{runTurn(context.dataDirectory(),List.of(),message,false);}catch(Exception failure){runningStage=false;failed("Could not prepare tool-free chat.");}});
             return;
         }
@@ -202,7 +230,7 @@ public final class CodexExtension implements FrameExtension {
         List<Path> chosen=list.getSelectedValuesList();
         Set<Path> dirty=context.dirtyDocumentPaths();
         if(chosen.stream().anyMatch(p->dirty.contains(root.resolve(p).normalize()))) {failed("Save or close modified selected files before sending.");return;}
-        prompt.setText("");append("\nYou: "+message+"\n\nCodex: ");state.setText(edit?"Preparing isolated edit...":"Preparing read-only chat...");
+        prompt.setText("");transcript.begin(message);state.setText(edit?"Preparing isolated edit...":"Preparing read-only chat...");
         runningStage=true;cancelled=false;
         Thread.startVirtualThread(()->runTurn(root,chosen,message,edit));
     }
@@ -241,6 +269,7 @@ public final class CodexExtension implements FrameExtension {
             var started=server.request("thread/start",CodexProcess.threadParams(stage.stagingRoot(),edit)).get();
             phase="Verifying restricted thread";
             CodexProcess.verifyThread(started,stage.stagingRoot(),edit);
+            reportedModel=reportedModel(started);ui(this::updateButtons);
             thread=string(started.getAsJsonObject("thread"),"id");turnId=null;turnAccepted=false;turn=new CompletableFuture<>();
             String instruction=edit?"Work only in this staged workspace. You may propose edits and run local tests without network. Never modify the live project.":"Read-only chat. Explain and answer; do not modify files, run mutating commands or access external files.";
             String prior; synchronized(history){prior=history.toString();} synchronized(answerText){answerText.setLength(0);}
@@ -378,15 +407,15 @@ public final class CodexExtension implements FrameExtension {
     private void event(JsonObject event){
         String method=string(event,"method");var p=event.has("params")&&event.get("params").isJsonObject()?event.getAsJsonObject("params"):new JsonObject();
         switch(method){
-            case "frame/disconnected" -> {authenticated=false;client=null;var current=turn;if(current!=null)current.complete(new TurnResult("failed","connection ended"));ui(()->{if(!runningStage){state.setText("Disconnected; connect again to continue.");busy=false;}updateButtons();});}
+            case "frame/disconnected" -> {authenticated=false;client=null;reportedModel="";var current=turn;if(current!=null)current.complete(new TurnResult("failed","connection ended"));ui(()->{if(!runningStage){state.setText("Disconnected; connect again to continue.");busy=false;}updateButtons();});}
             case "account/login/completed" -> {if(!busy)return;loginId=null;Thread.startVirtualThread(()->{try{refreshAccount();ui(()->{busy=false;updateButtons();});}catch(Exception failure){failed("Sign-in was not completed.");}});}
-            case "item/agentMessage/delta" -> {if(Objects.equals(thread,string(p,"threadId"))){String delta=string(p,"delta");synchronized(answerText){answerText.append(delta);if(answerText.length()>24000)answerText.delete(0,answerText.length()-24000);}ui(()->append(delta));}}
+            case "item/agentMessage/delta" -> {if(Objects.equals(thread,string(p,"threadId"))){String delta=string(p,"delta");synchronized(answerText){answerText.append(delta);if(answerText.length()>24000)answerText.delete(0,answerText.length()-24000);}ui(()->transcript.appendAnswer(delta));}}
             case "item/completed" -> {
                 if(Objects.equals(thread,string(p,"threadId"))&&p.has("item")&&p.get("item").isJsonObject()){
                     JsonObject item=p.getAsJsonObject("item");
                     if("agentMessage".equals(string(item,"type"))){
                         String text=string(item,"text");
-                        synchronized(answerText){if(answerText.isEmpty()&&!text.isBlank()){answerText.append(text);ui(()->append(text));}}
+                        synchronized(answerText){if(answerText.isEmpty()&&!text.isBlank()){answerText.append(text);ui(()->transcript.appendAnswer(text));}}
                     }
                 }
             }
@@ -397,17 +426,28 @@ public final class CodexExtension implements FrameExtension {
         cancelled=true;disconnect();var current=turn;if(current!=null)current.complete(new TurnResult("interrupted","cancelled"));
         if(!runningStage)busy=false;state.setText("Cancelling...");updateButtons();
     }
-    private void disconnect(){CodexProcess old=client;client=null;authenticated=false;if(old!=null)old.close();}
+    private void disconnect(){CodexProcess old=client;client=null;authenticated=false;reportedModel="";if(old!=null)old.close();}
     private void updateButtons(){
         if(panel==null)return;boolean available=!busy&&!reviewOpen;
         connect.setEnabled(available&&client==null);login.setEnabled(available&&client!=null&&!authenticated);
+        connect.setVisible(client==null);login.setVisible(client!=null&&!authenticated);
+        configureMenu.setEnabled(available);installMenu.setEnabled(available);
+        String displayedModel=reportedModel.isBlank()?"unknown":reportedModel;
+        modelStatus.setText("Model: "+(displayedModel.length()>40?displayedModel.substring(0,39)+"…":displayedModel));
+        modelStatus.setToolTipText("Model: "+displayedModel);
         logout.setEnabled(available&&authenticated);send.setEnabled(available&&authenticated&&pendingReview==null);cancel.setEnabled(busy);
         if(setupSandbox!=null)setupSandbox.setEnabled(client!=null&&available);
         if(reviewButton!=null){int count=pendingReview==null?0:pendingReview.review().changes().size();reviewButton.setText("Review changes ("+count+")");reviewButton.setEnabled(available&&pendingReview!=null);discardButton.setEnabled(available&&pendingReview!=null);}
     }
     private void ui(Runnable action){if(!closed)context.runOnUiThread(()->{if(!closed)action.run();});}
     private void failed(String message){ui(()->{state.setText(message);busy=false;updateButtons();});}
-    private void append(String text){if(transcript.getDocument().getLength()>250000)transcript.replaceRange("",0,100000);transcript.append(text);transcript.setCaretPosition(transcript.getDocument().getLength());}
+    private void append(String text){transcript.note(text);}
+    static String reportedModel(JsonObject response){
+        String model=string(response,"model");
+        if(model.isBlank()&&response!=null&&response.has("thread")&&response.get("thread").isJsonObject())
+            model=string(response.getAsJsonObject("thread"),"model");
+        return model.length()>120||model.chars().anyMatch(Character::isISOControl)?"":model;
+    }
     private static String string(JsonObject object,String key){return object!=null&&object.has(key)&&object.get(key).isJsonPrimitive()?object.get(key).getAsString():"";}
     public void close(){closed=true;cancelled=true;disconnect();var current=turn;if(current!=null)current.complete(new TurnResult("interrupted","cancelled"));pendingReview=null;if(!runningStage&&session!=null)discard(session);}
 }
