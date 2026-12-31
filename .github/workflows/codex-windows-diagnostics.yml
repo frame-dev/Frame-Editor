@@ -9,7 +9,6 @@ jobs:
     timeout-minutes: 15
     env:
       FRAME_TEST_CODEX_NATIVE: 'true'
-      FRAME_TEST_CODEX_HOSTED_MXC_UNAVAILABLE: ${{ runner.environment == 'github-hosted' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -20,9 +19,13 @@ jobs:
       - name: Build the core dependency for the isolated native test
         run: mvn -B -DskipTests install
       - name: Run the real no-account Windows Codex tests
+        env:
+          FRAME_TEST_CODEX_HOSTED_MXC_UNAVAILABLE: ${{ runner.environment == 'github-hosted' }}
         run: mvn -B -f extensions/codex/pom.xml test
       - name: Compare a system-profile-local temporary directory on failure
         if: failure()
+        env:
+          FRAME_TEST_CODEX_HOSTED_MXC_UNAVAILABLE: ${{ runner.environment == 'github-hosted' }}
         shell: pwsh
         run: |
           $fixture = Join-Path $env:USERPROFILE ('frame-native-diagnostic-' + [guid]::NewGuid().ToString('N'))
