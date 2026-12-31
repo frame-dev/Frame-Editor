@@ -1,0 +1,119 @@
+name: Bug report
+description: Report a reproducible Frame Editor bug, crash, or performance problem.
+title: "[Bug]: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for helping improve Frame Editor! Please search existing issues before submitting. Never include tokens, API keys, account details, personal paths, or confidential source code. For security vulnerabilities, do not post exploit details or secrets in a public issue.
+  - type: input
+    id: version
+    attributes:
+      label: Frame Editor version and build
+      description: Copy the exact version from Help > About or the downloaded release.
+      placeholder: "1.0.3 (Build 25)"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Operating system
+      options:
+        - Windows
+        - macOS
+        - Linux
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: os-version
+    attributes:
+      label: OS version and architecture
+      placeholder: "Windows 11 x64 / macOS arm64 / Debian 13 x64"
+    validations:
+      required: true
+  - type: dropdown
+    id: installation
+    attributes:
+      label: Installation type
+      options:
+        - Official native package
+        - Official Java JAR
+        - Built from source
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected component
+      multiple: true
+      options:
+        - Editor, typing, formatting or indentation
+        - Autocompletion or language server
+        - Project, Explorer, Git or workspace
+        - Build, Run, Debug or integrated terminal
+        - Extension API, browser or update system
+        - Codex or GitHub Copilot
+        - Themes, layout, zoom or notifications
+        - Startup, updates or installation
+        - Performance, freezes or memory
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: Describe the incorrect behavior and its impact. Include whether it is reproducible or intermittent.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Start with a clean sample project if possible. Include file type, menu/shortcut, and exact steps.
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Relevant project, extensions and tools
+      description: List relevant extension names and versions, selected language server, JDK/Python/Node/Maven/Gradle versions, theme and interface scale where applicable. For Codex/Copilot, specify Chat or Edit, sandbox readiness and approval result; never share credentials.
+      placeholder: "Java/Maven project, C# extension 1.2.0, dark theme, interface scale 125%"
+    validations:
+      required: false
+  - type: textarea
+    id: performance
+    attributes:
+      label: Performance details (if applicable)
+      description: Include a rough file/project size, CPU/heap usage, elapsed time, and whether the issue appears after reopening or running a command.
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error messages, sanitized logs, screenshots or minimal example
+      description: Paste the exact error or attach a small reproducible example. Remove secrets, account identifiers, personal paths and private project code before uploading.
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I checked existing issues and included the exact Frame Editor version.
+          required: true
+        - label: I removed credentials, sensitive account information and private files from my report.
+          required: true

@@ -1,0 +1,60 @@
+name: Feature request
+description: Suggest an improvement to Frame Editor or its extension API.
+title: "[Feature]: "
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Tell us what you want to accomplish and why. Please search existing issues and roadmap items first. Do not include personal or confidential data.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Area of the editor
+      multiple: true
+      options:
+        - Editor and language tooling
+        - Project and source control
+        - Build, Run, Debug and terminal
+        - Extension API and extension browser
+        - Codex or GitHub Copilot
+        - Theme, workspace and accessibility
+        - Performance and stability
+        - Documentation and examples
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem are you trying to solve?
+      description: Explain the current limitation or workflow that could be improved.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed improvement
+      description: Describe the behavior, settings or API you would like.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or current workaround
+    validations:
+      required: false
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context and examples
+      description: Include relevant language, platform, extension, mockup, or example API usage. Remove sensitive data before sharing.
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I checked for an existing request and explained the user benefit.
+          required: true
