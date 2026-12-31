@@ -54,6 +54,11 @@ public final class AiDockSmoke {
                 var codexAction=editor.actions.get("extension.frame-codex.open");
                 var copilotAction=editor.actions.get("extension.frame.copilot.chat");
                 require(codexAction!=null&&copilotAction!=null,"Missing chat actions");
+                for(var action:java.util.List.of(codexAction,copilotAction)){
+                    require(Boolean.TRUE.equals(action.getValue(Workspace.EXTENSION_MENU)),"Missing Extension Actions menu entry");
+                    require(Boolean.TRUE.equals(action.getValue(Workspace.EXTENSION_ACTIVITY)),"Missing left activity action");
+                    require(!Boolean.TRUE.equals(action.getValue(Workspace.EXTENSION_TOOLBAR)),"Assistant action must not duplicate top toolbar");
+                }
                 require(String.valueOf(copilotAction.getValue(Action.NAME)).contains("GitHub Copilot Chat"),"Copilot action name unclear");
                 var activity=editor.navigation.rail();
                 require(button(activity,"Co")!=null&&button(activity,"Gi")!=null,"Distinct chat activity buttons missing");
