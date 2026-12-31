@@ -70,7 +70,7 @@ final class Notifications {
         var item=new JPanel(new BorderLayout(6,6));item.setName("notificationHistoryCard");
         var bg=UIManager.getColor("TextArea.background");if(bg!=null)item.setBackground(bg);
         var edge=UIManager.getColor("Component.borderColor");if(edge==null)edge=Color.GRAY;
-        item.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(edge,true),BorderFactory.createEmptyBorder(9,10,9,10)));
+        item.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(edge,1,true),BorderFactory.createEmptyBorder(9,10,9,10)));
         var title=new JLabel();title.putClientProperty("html.disable",true);title.setText((n.error?"Error  |  ":"Info  |  ")+n.title+(n.repeats>1?" ("+n.repeats+")":""));
         title.setFont(title.getFont().deriveFont(Font.BOLD));
         title.setToolTipText("Notification: "+n.title);
