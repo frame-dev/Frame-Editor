@@ -17,6 +17,8 @@ final class CodexProcess implements AutoCloseable {
     private final java.util.concurrent.atomic.AtomicLong ids=new java.util.concurrent.atomic.AtomicLong();
     private final Consumer<JsonObject> events;
     private volatile boolean closing,readerEnded;
+    private volatile java.util.function.Function<JsonObject,CompletableFuture<JsonObject>> approvalHandler;
+    void approvalHandler(java.util.function.Function<JsonObject,CompletableFuture<JsonObject>> handler){approvalHandler=handler;}
     boolean connected(){return !closing&&!readerEnded&&process.isAlive();}
     static final class RequestFailure extends IOException {
         final int code;final String category;
@@ -56,9 +58,18 @@ final class CodexProcess implements AutoCloseable {
             for(String line;(line=reader.readLine())!=null;) {
                 var message=JsonParser.parseString(line).getAsJsonObject();
                 if(message.has("method") && message.has("id")) {
-                    // Never approve commands, escalation, credential requests or external tools automatically.
-                    var error=new JsonObject();error.add("id",message.get("id"));error.add("error",JSON.toJsonTree(Map.of("code",-32601,"message","Frame denies unsolicited server requests")));
-                    send(error);continue;
+                    var handler=approvalHandler;
+                    if(handler!=null){
+                        // File metadata checks and modal user approval must not block or stall the protocol reader.
+                        Thread.startVirtualThread(()->{
+                            try{
+                                CompletableFuture<JsonObject> decision=handler.apply(message);
+                                if(decision!=null){decision.whenComplete((result,failure)->replyApproval(message,failure==null?result:null));return;}
+                            }catch(RuntimeException ignored){}
+                            replyApproval(message,null);
+                        });
+                    }else replyApproval(message,null);
+                    continue;
                 }
                 if(message.has("id")) {
                     var future=pending.remove(message.get("id").getAsLong());
@@ -74,6 +85,13 @@ final class CodexProcess implements AutoCloseable {
             pending.clear();
             if(!closing){close();var event=new JsonObject();event.addProperty("method","frame/disconnected");events.accept(event);}
         }
+    }
+    private void replyApproval(JsonObject request,JsonObject result){
+        var reply=new JsonObject();reply.add("id",request.get("id"));
+        if(result==null)result=CodexApprovals.deny(CodexApprovals.string(request,"method"));
+        if(result==null)reply.add("error",JSON.toJsonTree(Map.of("code",-32601,"message","Frame denies unsolicited server requests")));
+        else reply.add("result",result);
+        try{send(reply);}catch(IOException ignored){}
     }
     synchronized void send(JsonObject message)throws IOException {
         writer.write(JSON.toJson(message));writer.newLine();writer.flush();
@@ -97,8 +115,8 @@ final class CodexProcess implements AutoCloseable {
         Map<String,?> filesystem=Map.of(":minimal","read",":workspace_roots",edit?"write":"read");
         Map<String,?> definition=Map.of("filesystem",filesystem,"network",Map.of("enabled",false));
         var params=new LinkedHashMap<String,Object>(Map.of("cwd",staging.toString(),"runtimeWorkspaceRoots",List.of(staging.toString()),
-            "permissions",profile(edit),"approvalPolicy","never","ephemeral",true,
-            "config",Map.of("permissions",Map.of(profile(edit),definition))));
+            "permissions",profile(edit),"approvalPolicy",edit?"on-request":"never","approvalsReviewer","user","ephemeral",true,
+            "config",Map.of("permissions",Map.of(profile(edit),definition),"features",Map.of("request_permissions_tool",edit))));
         if(!edit) {
             params.put("isolatedDynamicTools",true);params.put("dynamicTools",List.of());params.put("environments",List.of());
             params.put("baseInstructions","Answer the user's request. You have no tools or filesystem access.");
@@ -111,7 +129,8 @@ final class CodexProcess implements AutoCloseable {
             var active=response.getAsJsonObject("activePermissionProfile");
             if(active==null||!profile(edit).equals(active.get("id").getAsString())
                 || (active.has("extends")&&!active.get("extends").isJsonNull())
-                || !"never".equals(response.get("approvalPolicy").getAsString())
+                || !(edit?"on-request":"never").equals(response.get("approvalPolicy").getAsString())
+                || !"user".equals(response.get("approvalsReviewer").getAsString())
                 || !staging.toRealPath().equals(Path.of(response.get("cwd").getAsString()).toRealPath()))
                 throw new IOException("Codex did not confirm Frame's restricted permission profile.");
             var sandbox=response.getAsJsonObject("sandbox");

@@ -18,15 +18,17 @@ class CodexProtocolTest {
         assertEquals(List.of(),chat.get("environments"));
         var edit=CodexProcess.threadParams(staging,true);
         assertEquals(List.of(staging.toString()),edit.get("runtimeWorkspaceRoots"));
-        assertEquals("never",edit.get("approvalPolicy"));
+        assertEquals("on-request",edit.get("approvalPolicy"));assertEquals("user",edit.get("approvalsReviewer"));
+        assertEquals(Map.of("request_permissions_tool",true),((Map<?,?>)edit.get("config")).get("features"));
+        assertEquals(Map.of("request_permissions_tool",false),((Map<?,?>)chat.get("config")).get("features"));
         assertFalse(edit.containsKey("sandbox"));
-        var response=new Gson().toJsonTree(Map.of("activePermissionProfile",Map.of("id",CodexProcess.EDIT_PROFILE),"approvalPolicy","never","cwd",staging.toString(),"sandbox",Map.of("type","workspaceWrite","networkAccess",false,"excludeTmpdirEnvVar",true,"excludeSlashTmp",true,"writableRoots",List.of()),"instructionSources",List.of(),"runtimeWorkspaceRoots",List.of(staging.toString()),"thread",Map.of("id","test","environments",List.of(Map.of("cwd",staging.toString(),"environmentId","local","runtimeWorkspaceRoots",List.of(staging.toString())))))).getAsJsonObject();
+        var response=new Gson().toJsonTree(Map.of("activePermissionProfile",Map.of("id",CodexProcess.EDIT_PROFILE),"approvalPolicy","on-request","approvalsReviewer","user","cwd",staging.toString(),"sandbox",Map.of("type","workspaceWrite","networkAccess",false,"excludeTmpdirEnvVar",true,"excludeSlashTmp",true,"writableRoots",List.of()),"instructionSources",List.of(),"runtimeWorkspaceRoots",List.of(staging.toString()),"thread",Map.of("id","test","environments",List.of(Map.of("cwd",staging.toString(),"environmentId","local","runtimeWorkspaceRoots",List.of(staging.toString())))))).getAsJsonObject();
         assertDoesNotThrow(()->CodexProcess.verifyThread(response,staging,true));
         response.add("runtimeWorkspaceRoots",new Gson().toJsonTree(List.of(staging.getParent().toString())));
         assertThrows(java.io.IOException.class,()->CodexProcess.verifyThread(response,staging,true));
         response.remove("activePermissionProfile");
         assertThrows(java.io.IOException.class,()->CodexProcess.verifyThread(response,staging,true));
-        var chatResponse=new Gson().toJsonTree(Map.of("activePermissionProfile",Map.of("id",CodexProcess.CHAT_PROFILE),"approvalPolicy","never","cwd",staging.toString(),"sandbox",Map.of("type","readOnly","networkAccess",false),"instructionSources",List.of(),"runtimeWorkspaceRoots",List.of(),"isolatedDynamicTools",true,"thread",Map.of("id","chat","environments",List.of()))).getAsJsonObject();
+        var chatResponse=new Gson().toJsonTree(Map.of("activePermissionProfile",Map.of("id",CodexProcess.CHAT_PROFILE),"approvalPolicy","never","approvalsReviewer","user","cwd",staging.toString(),"sandbox",Map.of("type","readOnly","networkAccess",false),"instructionSources",List.of(),"runtimeWorkspaceRoots",List.of(),"isolatedDynamicTools",true,"thread",Map.of("id","chat","environments",List.of()))).getAsJsonObject();
         assertDoesNotThrow(()->CodexProcess.verifyThread(chatResponse,staging,false));
         chatResponse.remove("isolatedDynamicTools");
         assertThrows(java.io.IOException.class,()->CodexProcess.verifyThread(chatResponse,staging,false));
@@ -60,6 +62,35 @@ class CodexProtocolTest {
             var notice=notifications.poll(10,TimeUnit.SECONDS);
             assertNotNull(notice);assertEquals("account/login/completed",notice.get("method").getAsString());
         }
+    }
+    @Test void additionalApprovalOnlyExactReadsAndManagedHosts(@TempDir Path root)throws Exception{
+        Path stage=Files.createDirectory(root.resolve("stage")).toRealPath();
+        Path file=Files.writeString(root.resolve("outside.txt"),"fixture").toRealPath();
+        Path inside=Files.writeString(stage.resolve("inside.txt"),"fixture");
+        Gson json=new Gson();
+        var base=new LinkedHashMap<String,Object>(Map.of("threadId","thread","turnId","turn","environmentId","local","cwd",stage.toString()));
+        java.util.function.Function<Map<String,Object>,JsonObject> req=p->json.toJsonTree(Map.of("method","item/permissions/requestApproval","params",p)).getAsJsonObject();
+        base.put("permissions",Map.of("fileSystem",Map.of("read",List.of(file.toString()))));
+        var allowed=CodexApprovals.offer(req.apply(base),stage,"thread","turn");
+        assertNotNull(allowed);assertTrue(allowed.prompt().contains(file.toString()));assertEquals("turn",allowed.allowed().get("scope").getAsString());
+        assertEquals("read",allowed.allowed().getAsJsonObject("permissions").getAsJsonObject("fileSystem").getAsJsonArray("entries").get(0).getAsJsonObject().get("access").getAsString());
+        assertNull(CodexApprovals.offer(req.apply(base),stage,"thread","other"));
+        for(var rejected:List.of(Map.of("fileSystem",Map.of("write",List.of(file.toString()))),
+                Map.of("fileSystem",Map.of("read",List.of(root.toString()))),
+                Map.of("fileSystem",Map.of("read",List.of(inside.toString()))),
+                Map.of("network",Map.of("enabled",true)),
+                Map.of("fileSystem",Map.of("entries",List.of(Map.of("path",Map.of("type","glob_pattern","pattern","*"),"access","read")))))){
+            base.put("permissions",rejected);assertNull(CodexApprovals.offer(req.apply(base),stage,"thread","turn"));
+        }
+        var net=new LinkedHashMap<String,Object>(Map.of("threadId","thread","turnId","turn","environmentId","local","kind","command",
+                "networkApprovalContext",Map.of("host","example.com","protocol","https"),"availableDecisions",List.of("accept","acceptForSession","decline")));
+        java.util.function.Function<Map<String,Object>,JsonObject> cmd=p->json.toJsonTree(Map.of("method","item/commandExecution/requestApproval","params",p)).getAsJsonObject();
+        var host=CodexApprovals.offer(cmd.apply(net),stage,"thread","turn");
+        assertNotNull(host);assertTrue(host.prompt().contains("https://example.com"));assertEquals("accept",host.allowed().get("decision").getAsString());
+        net.put("command","powershell arbitrary");assertNull(CodexApprovals.offer(cmd.apply(net),stage,"thread","turn"));
+        net.remove("command");net.put("networkApprovalContext",Map.of("host","127.0.0.1","protocol","http"));assertNull(CodexApprovals.offer(cmd.apply(net),stage,"thread","turn"));
+        assertEquals("decline",CodexApprovals.deny("item/commandExecution/requestApproval").get("decision").getAsString());
+        assertTrue(CodexApprovals.deny("item/permissions/requestApproval").getAsJsonObject("permissions").isEmpty());
     }
     @Test void officialRuntimeNegotiatesWithoutAccountOrInference(@TempDir Path fixture)throws Exception{
         org.junit.jupiter.api.Assumptions.assumeTrue("true".equalsIgnoreCase(System.getenv("FRAME_TEST_CODEX_NATIVE")),"Explicit official runtime smoke");
@@ -158,7 +189,7 @@ class CodexProtocolTest {
                 if(msg.get("method").getAsString().equals("account/login/start")){
                     System.out.println(gson.toJson(Map.of("id",777,"method","item/commandExecution/requestApproval","params",Map.of())));
                     var reply=JsonParser.parseString(scanner.nextLine()).getAsJsonObject();
-                    denied=reply.has("error")&&reply.get("id").getAsInt()==777;
+                    denied=(reply.has("error")||reply.has("result")&&"decline".equals(reply.getAsJsonObject("result").get("decision").getAsString()))&&reply.get("id").getAsInt()==777;
                     System.out.println(gson.toJson(Map.of("method","account/login/completed","params",Map.of("loginId","fixture","success",true))));
                 }
                 System.out.println(gson.toJson(Map.of("id",id,"result",result)));System.out.flush();

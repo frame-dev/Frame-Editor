@@ -24,6 +24,7 @@ public final class CodexExtension implements FrameExtension {
     private record TurnResult(String status,String category) {}
     private volatile CompletableFuture<TurnResult> turn;
     private volatile String thread,turnId;
+    private volatile boolean turnAccepted;
     private volatile String loginId;
     private volatile Path executable;
     private final StringBuilder history=new StringBuilder();
@@ -222,7 +223,7 @@ public final class CodexExtension implements FrameExtension {
             var started=server.request("thread/start",CodexProcess.threadParams(stage.stagingRoot(),edit)).get();
             phase="Verifying restricted thread";
             CodexProcess.verifyThread(started,stage.stagingRoot(),edit);
-            thread=string(started.getAsJsonObject("thread"),"id");turnId=null;turn=new CompletableFuture<>();
+            thread=string(started.getAsJsonObject("thread"),"id");turnId=null;turnAccepted=false;turn=new CompletableFuture<>();
             String instruction=edit?"Work only in this staged workspace. You may propose edits and run local tests without network. Never modify the live project.":"Read-only chat. Explain and answer; do not modify files, run mutating commands or access external files.";
             String prior; synchronized(history){prior=history.toString();} synchronized(answerText){answerText.setLength(0);}
             phase="Starting Codex turn";
@@ -232,6 +233,11 @@ public final class CodexExtension implements FrameExtension {
             var responseTurn=response.getAsJsonObject("turn");
             turnId=string(responseTurn,"id");
             if(turnId.isBlank())throw new java.io.IOException("Missing turn identifier");
+            turnAccepted=true;
+            if(edit){
+                var owner=server;Path approvalStage=stage.stagingRoot();
+                owner.approvalHandler(request->approveExtra(owner,approvalStage,request));
+            }
             String initial=string(responseTurn,"status");
             if(Set.of("failed","interrupted","completed").contains(initial))turn.complete(turnResult(responseTurn));
             phase="Waiting for Codex response";
@@ -259,7 +265,28 @@ public final class CodexExtension implements FrameExtension {
                 ui(()->{append("\n["+text+"]\n");state.setText(text);busy=false;updateButtons();});
             }
         }
-        finally{if(stage!=null){try{stage.close();}catch(Exception ignored){}session=null;}thread=null;turnId=null;turn=null;runningStage=false;if(cancelled)ui(()->{busy=false;state.setText("Cancelled; reconnect to continue.");updateButtons();});}
+        finally{turnAccepted=false;if(server!=null)server.approvalHandler(null);if(stage!=null){try{stage.close();}catch(Exception ignored){}session=null;}thread=null;turnId=null;turn=null;runningStage=false;if(cancelled)ui(()->{busy=false;state.setText("Cancelled; reconnect to continue.");updateButtons();});}
+    }
+    private CompletableFuture<JsonObject> approveExtra(CodexProcess owner,Path stage,JsonObject request){
+        var result=new CompletableFuture<JsonObject>();String method=CodexApprovals.string(request,"method");
+        if(owner!=client||!runningStage||!turnAccepted||cancelled||closed||!busy){result.complete(CodexApprovals.deny(method));return result;}
+        var offer=CodexApprovals.offer(request,stage,thread,turnId);
+        if(offer==null){
+            if(CodexApprovals.deny(method)!=null)ui(()->append("\n[Additional access denied: only exact file reads and managed host requests are supported; no outside writes, blanket network permission or unsandboxed commands.]\n"));
+            result.complete(CodexApprovals.deny(method));return result;
+        }
+        String approvedThread=thread,approvedTurn=turnId;
+        ui(()->{
+            if(result.isDone()||owner!=client||!turnAccepted||!Objects.equals(approvedThread,thread)||!Objects.equals(approvedTurn,turnId)||cancelled||closed||!busy){result.complete(CodexApprovals.deny(method));return;}
+            var text=new JTextArea(offer.prompt(),12,52);text.setEditable(false);text.setLineWrap(true);text.setWrapStyleWord(true);text.setCaretPosition(0);
+            Object[] choices={"Deny","Allow once"};
+            int selected=JOptionPane.showOptionDialog(panel,new JScrollPane(text),"Codex additional access",JOptionPane.DEFAULT_OPTION,JOptionPane.WARNING_MESSAGE,null,choices,choices[0]);
+            boolean current=!result.isDone()&&owner==client&&turnAccepted&&Objects.equals(approvedThread,thread)&&Objects.equals(approvedTurn,turnId)&&!cancelled&&!closed&&busy;
+            // Revalidate paths after approval, before sending any permission.
+            var checked=current&&selected==1?CodexApprovals.offer(request,stage,thread,turnId):null;
+            result.complete(checked!=null&&checked.allowed().equals(offer.allowed())?offer.allowed():CodexApprovals.deny(method));
+        });
+        return result.completeOnTimeout(CodexApprovals.deny(method),2,TimeUnit.MINUTES);
     }
     private static final class EmptyAnswer extends java.io.IOException {}
     private static final class TurnFailure extends java.io.IOException {
