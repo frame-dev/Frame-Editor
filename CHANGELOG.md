@@ -24,6 +24,9 @@
 
 - Use the official Eclipse LemMinX 0.31.2 release download after the former repository began returning HTTP 403; identical pinned SHA-256 verification remains mandatory.
 
+- Retry transient Windows session-file sharing failures without overriding externally modified files; preserve emergency recovery for lasting failures.
+- Cross-platform benchmarks confirm a substantially more responsive Structure panel on all three platforms; other timings are mixed, particularly warm macOS startup and large-file editing. See the 1.0.4 roadmap for the measurements and limitations.
+
 ## Frame Editor 1.0.3 (Build 25)
 
 ### Extension discovery and workbench

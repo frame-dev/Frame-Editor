@@ -160,3 +160,17 @@ Structure gains reproduce on Debian; mixed reused-profile typing results require
 
 - [x] Build 26 XML server download failure diagnosed: old Eclipse Maven repository returns HTTP 403. Official Eclipse release URL serves the identical LemMinX 0.31.2 JAR with unchanged pinned SHA-256. Reproduced failing real XML test, then verified automatic download, schema completion, diagnostics and Maven modelVersion on Windows and Debian (1 test each, no failures/skips). Required GitHub platform rerun remains pending.
 - [x] Three-platform short performance comparison workflow succeeded for Build 26 source (Windows/macOS/Linux). No long-duration tests or release artifacts from this workflow.
+
+- [x] Build 26 Windows session checkpoint failure: deterministic real Windows sharing-lock fixture reproduced AccessDeniedException during atomic replacement, causing an unnecessary emergency snapshot. Bounded retry rechecks the exact file version before every attempt; real external changes and persistent failures still preserve emergency data. Three complete SessionRecoveryTest runs (9 tests each, 0 failures/errors/skips), including the forced JVM termination restore, short lock and concurrent external edit regressions. Previous unpublished draft cleaned by workflow.
+
+### GitHub cross-platform benchmark, Build 26 source
+
+Three alternating paired synthetic runs per fixture. Full reports: https://github.com/frame-dev/Frame-Editor/actions/runs/53005547098. These are comparative measurements, not pass/fail speed promises.
+
+| 8,000-symbol structure panel | Baseline EDT | Candidate EDT | Baseline ready | Candidate ready |
+| --- | ---: | ---: | ---: | ---: |
+| Windows | 79.64 ms | 0.93 ms | 81.02 ms | 27.98 ms |
+| macOS | 95.18 ms | 0.72 ms | 97.57 ms | 28.64 ms |
+| Ubuntu | 51.54 ms | 0.39 ms | 53.26 ms | 17.49 ms |
+
+Filter result readiness is slower (Windows 3.55 to 7.87 ms, macOS 4.64 to 25.71 ms, Ubuntu 3.30 to 6.79 ms), while EDT responsiveness improves. Fresh 372k-character typing median: Windows 5.66 to 7.91 ms, macOS 6.86 to 7.40 ms, Ubuntu 4.46 to 5.09 ms. Reused macOS profile shows slower constructor (1736.89 to 2293.62 ms) and edit pair (7.31 to 9.41 ms); Windows and Ubuntu reused large editing improve modestly. Investigate these mixed timings in future optimization, no general speedup claim. Profile size is unchanged for like-for-like large reused fixtures on all platforms.

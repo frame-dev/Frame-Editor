@@ -311,17 +311,7 @@ final class Sessions {
         void persist(State state) throws IOException {
             String text = JSON.toJson(state);
             try {
-                if (emergency != null || !expected.equals(TextFileIO.version(file)))
-                    throw new IOException("Recovery file changed externally or emergency recovery is already active");
-                if (primaryValid && expected.exists()) {
-                    String old = Files.readString(file);
-                    if (!expected.equals(TextFileIO.version(file)))
-                        throw new IOException("Recovery file changed while preparing its previous generation");
-                    write(previous(file), old);
-                }
-                TextFileIO.write(file, text, expected);
-                expected = TextFileIO.version(file);
-                primaryValid = true;
+                persistPrimaryWithRetry(text);
             } catch (IOException failure) {
                 // A failure at ANY stage (including rotating the previous generation)
                 // must not lose the newest dirty buffers, especially on final window close.
@@ -334,6 +324,39 @@ final class Sessions {
                 }
                 throw new IOException("Recovery failed; latest drafts preserved in " + emergency.getFileName(), failure);
             }
+        }
+
+        private void persistPrimaryWithRetry(String text) throws IOException {
+            // Windows readers (AV, file indexers, recovery inspectors) can briefly deny
+            // atomic replacement. Retry only filesystem sharing/access failures on the
+            // writer thread, and repeat the exact optimistic version check every attempt.
+            // A genuinely changed file or a lasting error still uses emergency recovery.
+            int[] pauses = {25, 50, 100, 200, 400};
+            for (int attempt=0;;attempt++) {
+                try { persistPrimary(text); return; }
+                catch (FileSystemException access) {
+                    if (File.separatorChar != '\\' || attempt >= pauses.length) throw access;
+                    try { Thread.sleep(pauses[attempt]); }
+                    catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        throw new IOException("Interrupted waiting for recovery file access", access);
+                    }
+                }
+            }
+        }
+
+        private void persistPrimary(String text) throws IOException {
+            if (emergency != null || !expected.equals(TextFileIO.version(file)))
+                throw new IOException("Recovery file changed externally or emergency recovery is already active");
+            if (primaryValid && expected.exists()) {
+                String old = Files.readString(file);
+                if (!expected.equals(TextFileIO.version(file)))
+                    throw new IOException("Recovery file changed while preparing its previous generation");
+                write(previous(file), old);
+            }
+            TextFileIO.write(file, text, expected);
+            expected = TextFileIO.version(file);
+            primaryValid = true;
         }
 
         private void preserveEmergency(String text) throws IOException {

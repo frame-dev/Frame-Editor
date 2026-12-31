@@ -92,6 +92,53 @@ class SessionRecoveryTest {
         }
     }
 
+    @Test void transientWindowsReaderDoesNotDivertNormalRecovery(@TempDir Path root) throws Exception {
+        Assumptions.assumeTrue(java.io.File.separatorChar == '\\');
+        Path file=root.resolve("session.json");
+        var store=new Sessions.RecoveryStore(file);
+        var original=dirtyState("previous draft");
+        var latest=dirtyState("latest draft after short sharing lock");
+        store.persist(original);
+        var entered=new CountDownLatch(1);
+        CompletableFuture<Void> write;
+        try(var lock=FileChannel.open(file,StandardOpenOption.READ,com.sun.nio.file.ExtendedOpenOption.NOSHARE_DELETE)){
+            write=CompletableFuture.runAsync(()->{
+                entered.countDown();
+                try{store.persist(latest);}catch(IOException failure){throw new CompletionException(failure);}
+            });
+            assertTrue(entered.await(5,TimeUnit.SECONDS));
+            Thread.sleep(160); // Simulate the parent's short checkpoint reader holding a Windows sharing handle.
+            assertEquals(original,Sessions.readState(file));
+        }
+        write.get(5,TimeUnit.SECONDS);
+        assertEquals(latest,Sessions.readState(file));
+        assertEquals(original,Sessions.readState(root.resolve("session.previous.json")));
+        try(var paths=Files.list(root)){
+            assertFalse(paths.anyMatch(p->p.getFileName().toString().startsWith("session-emergency-")));
+        }
+    }
+
+    @Test void sharingRetryNeverOverwritesConcurrentExternalChange(@TempDir Path root) throws Exception {
+        Assumptions.assumeTrue(java.io.File.separatorChar == '\\');
+        Path file=root.resolve("session.json");
+        var store=new Sessions.RecoveryStore(file);store.persist(dirtyState("old draft"));
+        var latest=dirtyState("latest draft");var entered=new CountDownLatch(1);
+        CompletableFuture<Void> write;
+        try(var lock=FileChannel.open(file,StandardOpenOption.READ,com.sun.nio.file.ExtendedOpenOption.NOSHARE_DELETE)){
+            write=CompletableFuture.runAsync(()->{
+                entered.countDown();try{store.persist(latest);}catch(IOException e){throw new CompletionException(e);}
+            });
+            assertTrue(entered.await(5,TimeUnit.SECONDS));Thread.sleep(80);
+            Files.writeString(file,"external writer wins");
+        }
+        assertThrows(ExecutionException.class,()->write.get(5,TimeUnit.SECONDS));
+        assertEquals("external writer wins",Files.readString(file));
+        try(var paths=Files.list(root)){
+            Path emergency=paths.filter(path->path.getFileName().toString().startsWith("session-emergency-")).findFirst().orElseThrow();
+            assertEquals(latest,Sessions.readState(emergency));
+        }
+    }
+
     @Test void previousGenerationFailurePreservesLatestDirtyBuffers(@TempDir Path root) throws Exception {
         Path file = root.resolve("session.json");
         var store = new Sessions.RecoveryStore(file);
