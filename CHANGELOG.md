@@ -9,6 +9,7 @@
 - Expose immutable workspace events including project/active tab changes and specific file open/save/close events, revision-checked document access, and typed string, boolean, integer and choice settings with validated persistent forms.
 
 - Reveal Codex and GitHub Copilot chat panels in the right dock after explicit enable; add quick-access actions without automatic sign-in or model requests.
+- Fix Codex tool-free chat turn requests by retaining the already verified thread settings rather than applying incompatible per-turn overrides. Keep healthy connections after ordinary rejected requests, show safe error categories, and report empty model answers.
 
 ### Language tooling and indentation
 - Fix JSON and YAML managed Node startup on Debian and schema completion matching for quoted values. Verify real separate LSPs, schema diagnostics and Ctrl+Space actions.
