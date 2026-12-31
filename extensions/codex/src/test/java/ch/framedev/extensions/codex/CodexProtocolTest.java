@@ -35,19 +35,15 @@ class CodexProtocolTest {
         assertEquals("app-server",CodexProcess.command(Path.of("codex")).get(1));
         assertEquals("--listen",CodexProcess.command(Path.of("codex-app-server")).get(1));
     }
-    @Test void sandboxFailureExplainsEditOnlyAndRedactsProviderText(){
-        for(String error:List.of("app runtime provisioning service is unavailable; private path",
-                "elevated Windows sandbox requires effective :root read access; private path",
-                "UAC cancelled; private path","Access is denied; private path","unknown private path")){
-            String text=CodexExtension.sandboxSetupMessage(false,error);
-            assertTrue(text.contains("Edit remains blocked"));
-            assertTrue(text.contains("Chat (read-only) is still available"));
-            assertTrue(text.contains("No unrestricted fallback"));
-            assertFalse(text.contains("private path"));
+    @Test void windowsMxcReadinessGuidanceAndNoLegacySetup(){
+        if(System.getProperty("os.name","").startsWith("Windows")){
+            var command=CodexProcess.command(Path.of("codex-app-server.exe"));
+            assertTrue(command.contains("windows.sandbox=\"mxc\""));
+            assertFalse(command.contains("windows.sandbox=\"elevated\""));
         }
-        assertTrue(CodexExtension.sandboxSetupMessage(true,null).contains("Reconnect"));
+        assertTrue(CodexExtension.sandboxReadinessMessage("ready").contains("no elevated setup required"));
         assertTrue(CodexExtension.sandboxReadinessMessage("updateRequired").contains("update is required"));
-        assertTrue(CodexExtension.sandboxReadinessMessage("notConfigured").contains("not been configured"));
+        assertTrue(CodexExtension.sandboxReadinessMessage("notConfigured").contains("not configured"));
         assertTrue(CodexExtension.sandboxReadinessMessage("arbitrary private value").contains("unknown"));
         assertFalse(CodexExtension.sandboxReadinessMessage("arbitrary private value").contains("private"));
     }
@@ -95,14 +91,13 @@ class CodexProtocolTest {
             assertTrue(account.has("account")&&account.get("account").isJsonNull(),"Never reuse a personal Codex account");
             var chat=process.request("thread/start",CodexProcess.threadParams(staging,false)).get(35,TimeUnit.SECONDS);
             CodexProcess.verifyThread(chat,staging,false);
-            if(!artifact.os().equals("windows")){
-                var edit=process.request("thread/start",CodexProcess.threadParams(staging,true)).get(35,TimeUnit.SECONDS);
-                CodexProcess.verifyThread(edit,staging,true);
-            } else {
-                // Readiness only: do not trigger elevation or provision sandbox accounts in automated tests.
+            if(artifact.os().equals("windows")){
+                // MXC is an official backend; no elevation or legacy setup in automated tests.
                 var status=process.request("windowsSandbox/readiness",Map.of()).get(35,TimeUnit.SECONDS);
-                assertTrue(Set.of("ready","notConfigured","updateRequired").contains(status.get("status").getAsString()));
+                assertEquals("ready",status.get("status").getAsString(),"Official Windows MXC readiness");
             }
+            var edit=process.request("thread/start",CodexProcess.threadParams(staging,true)).get(35,TimeUnit.SECONDS);
+            CodexProcess.verifyThread(edit,staging,true);
             System.out.println("Official Codex "+artifact.os()+" "+artifact.arch()+" no-account permission negotiation verified; no turn/start sent.");
         }
     }

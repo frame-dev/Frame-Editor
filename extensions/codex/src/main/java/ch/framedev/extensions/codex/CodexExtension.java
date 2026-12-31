@@ -18,8 +18,6 @@ public final class CodexExtension implements FrameExtension {
     private JTextArea transcript,prompt;
     private JComboBox<String> mode;
     private JButton connect,login,logout,send,cancel,setupSandbox;
-    private volatile boolean settingUpSandbox;
-    private volatile Path setupDirectory;
     private volatile CodexProcess client;
     private volatile boolean closed,busy,authenticated,runningStage,cancelled;
     private volatile ProjectEditSession session;
@@ -51,8 +49,8 @@ public final class CodexExtension implements FrameExtension {
         var top=new JPanel(new GridLayout(0,1,2,2));
         top.add(state);top.add(configure);top.add(install);top.add(connect);top.add(login);top.add(logout);
         if(System.getProperty("os.name","").toLowerCase(Locale.ROOT).contains("win")){
-            setupSandbox=new JButton("Set up restricted Windows sandbox");
-            setupSandbox.addActionListener(e->setupWindowsSandbox());top.add(setupSandbox);
+            setupSandbox=new JButton("Check restricted Windows sandbox");
+            setupSandbox.addActionListener(e->checkWindowsSandbox());top.add(setupSandbox);
         }
         panel.add(top,BorderLayout.NORTH);
         transcript=new JTextArea();transcript.setEditable(false);transcript.setLineWrap(true);transcript.setWrapStyleWord(true);
@@ -141,58 +139,30 @@ public final class CodexExtension implements FrameExtension {
             catch(Exception failure){failed("Could not sign out; reconnect and retry.");}
         });
     }
-    private void setupWindowsSandbox(){
+    private void checkWindowsSandbox(){
         if(client==null||busy)return;
-        busy=true;updateButtons();state.setText("Checking Windows sandbox readiness...");
+        busy=true;updateButtons();state.setText("Checking official Windows MXC sandbox...");
         Thread.startVirtualThread(()->{
             try{
                 var server=client;
                 String status=string(server.request("windowsSandbox/readiness",Map.of()).get(),"status");
-                if("ready".equals(status)){ui(()->{busy=false;state.setText("Windows sandbox is ready; strict profile required for every turn.");updateButtons();});return;}
-                ui(()->{
-                    if(!busy||closed)return;
-                    String readiness=sandboxReadinessMessage(status);
-                    int answer=JOptionPane.showConfirmDialog(panel,readiness+"\n\nThe official Codex Windows Edit sandbox needs setup or an update before isolated project tools can run.\nChat (read-only) does not require this setup. This may request administrator/UAC approval and configure local sandbox support accounts/resources.\nFrame will NOT request unrestricted access or modify your project. You can decline the OS prompt.","Set up official Codex Windows sandbox",JOptionPane.OK_CANCEL_OPTION,JOptionPane.WARNING_MESSAGE);
-                    if(answer!=JOptionPane.OK_OPTION){busy=false;state.setText("Sandbox setup cancelled. Edit remains blocked; Chat (read-only) is still available.");updateButtons();return;}
-                    settingUpSandbox=true;state.setText("Waiting for official Windows sandbox setup...");
-                    Thread.startVirtualThread(()->{
-                        try{
-                            Path stage=Files.createTempDirectory("frame-codex-sandbox-setup-").toRealPath();setupDirectory=stage;
-                            var result=server.request("windowsSandbox/setupStart",Map.of("mode","elevated","cwd",stage.toString())).get();
-                            if(!result.has("started")||!result.get("started").getAsBoolean())throw new java.io.IOException("Setup not started");
-                        }catch(Exception failure){settingUpSandbox=false;clearSetup();failed("Sandbox setup could not start. Edit remains blocked; Chat (read-only) is still available.");}
-                    });
-                });
-            }catch(Exception failure){failed("Cannot check Windows Edit sandbox. Chat (read-only) remains available; install a compatible official Codex version.");}
+                String detail=sandboxReadinessMessage(status);
+                ui(()->{busy=false;state.setText(detail);append("\n["+detail+"]\n");updateButtons();});
+            }catch(Exception failure){failed("Cannot check official Windows MXC sandbox. Edit remains blocked; Chat (read-only) is still available.");}
         });
-    }
-    static String sandboxSetupMessage(boolean success,String rawError){
-        if(success)return "Official Windows sandbox setup completed. Reconnect before using Edit; Frame will verify the restricted profile again.";
-        String error=Objects.requireNonNullElse(rawError,"").toLowerCase(Locale.ROOT);
-        String category;
-        if(error.contains("provisioning service")||error.contains("service is unavailable"))category="official Windows provisioning service unavailable";
-        else if(error.contains(":root")||error.contains("managed permission")||error.contains("restricted permission")||error.contains("permission profile"))category="official sandbox cannot enforce the required restricted profile";
-        else if(error.contains("cancel")||error.contains("1223")||error.contains("uac"))category="administrator approval cancelled or unavailable";
-        else if(error.contains("access denied")||error.contains("access is denied")||error.contains("administrator")||error.contains("permission denied")||error.contains("os error 5"))category="Windows administrator access denied";
-        else if(error.contains("not found")||error.contains("missing")||error.contains("helper"))category="official sandbox component missing or unavailable";
-        else if(error.contains("update")||error.contains("version"))category="official sandbox update required";
-        else category="setup failed or was cancelled";
-        // Never expose arbitrary upstream messages or paths that may contain private information.
-        String guidance=category.contains("cannot enforce")?" A compatible official runtime is required; keep Frame's restricted profile unchanged.":" Retry official sandbox setup and approve the Windows prompt if you choose.";
-        return "Windows Edit sandbox: "+category+". Edit remains blocked; Chat (read-only) is still available (Connect if disconnected). No unrestricted fallback."+guidance;
     }
     static String sandboxReadinessMessage(String status){
         return switch(Objects.requireNonNullElse(status,"")){
-            case "updateRequired" -> "Windows Edit sandbox reports an update is required. Retry official setup, then reconnect.";
-            case "notConfigured" -> "Windows Edit sandbox has not been configured. Run official setup, then reconnect.";
-            case "ready" -> "Windows Edit sandbox reports ready; Frame will still verify the restricted permission profile.";
+            case "updateRequired" -> "Windows MXC sandbox reports an update is required. Update the official Codex runtime, then reconnect. Edit remains blocked; Chat is available.";
+            case "notConfigured" -> "Windows MXC sandbox is not configured. Install or update the compatible official Codex runtime, then reconnect. Edit remains blocked; Chat is available.";
+            case "ready" -> "Official Windows MXC sandbox reports ready; no elevated setup required. Frame will verify the restricted permission profile before every Edit.";
             default -> "Windows Edit sandbox readiness is unknown. Edit remains blocked until official setup reports ready.";
         };
     }
     private static final class SandboxNotReady extends java.io.IOException {
         final String status;SandboxNotReady(String status){this.status=status;}
     }
-    private void clearSetup(){Path old=setupDirectory;setupDirectory=null;if(old!=null)try{Files.deleteIfExists(old);}catch(Exception ignored){}}    private void send(){
+    private void send(){
         if(!authenticated||busy||client==null)return;
         String message=prompt.getText().strip();if(message.isEmpty())return;
         Path root=context.projectFolder();boolean edit=mode.getSelectedIndex()==1;
@@ -336,18 +306,6 @@ public final class CodexExtension implements FrameExtension {
     private void event(JsonObject event){
         String method=string(event,"method");var p=event.has("params")&&event.get("params").isJsonObject()?event.getAsJsonObject("params"):new JsonObject();
         switch(method){
-            case "windowsSandbox/setupCompleted" -> {
-                if(settingUpSandbox&&"elevated".equals(string(p,"mode"))){settingUpSandbox=false;clearSetup();
-                    boolean ok=p.has("success")&&p.get("success").isJsonPrimitive()&&p.get("success").getAsBoolean();
-                    String detail=sandboxSetupMessage(ok,string(p,"error"));
-                    ui(()->{
-                        busy=false;
-                        // Only successful setup requires reconnecting to reload the official sandbox.
-                        if(ok)disconnect();
-                        state.setText(detail);append("\n["+detail+"]\n");updateButtons();
-                    });
-                }
-            }
             case "frame/disconnected" -> {authenticated=false;client=null;var current=turn;if(current!=null)current.complete(new TurnResult("failed","connection ended"));ui(()->{if(!runningStage){state.setText("Disconnected; connect again to continue.");busy=false;}updateButtons();});}
             case "account/login/completed" -> {if(!busy)return;loginId=null;Thread.startVirtualThread(()->{try{refreshAccount();ui(()->{busy=false;updateButtons();});}catch(Exception failure){failed("Sign-in was not completed.");}});}
             case "item/agentMessage/delta" -> {if(Objects.equals(thread,string(p,"threadId"))){String delta=string(p,"delta");synchronized(answerText){answerText.append(delta);if(answerText.length()>24000)answerText.delete(0,answerText.length()-24000);}ui(()->append(delta));}}
@@ -365,7 +323,7 @@ public final class CodexExtension implements FrameExtension {
     }
     private void cancel(){
         cancelled=true;disconnect();var current=turn;if(current!=null)current.complete(new TurnResult("interrupted","cancelled"));
-        settingUpSandbox=false;clearSetup();if(!runningStage)busy=false;state.setText("Cancelling...");updateButtons();
+        if(!runningStage)busy=false;state.setText("Cancelling...");updateButtons();
     }
     private void disconnect(){CodexProcess old=client;client=null;authenticated=false;if(old!=null)old.close();}
     private void updateButtons(){if(panel==null)return;connect.setEnabled(!busy&&client==null);login.setEnabled(!busy&&client!=null&&!authenticated);logout.setEnabled(!busy&&authenticated);send.setEnabled(!busy&&authenticated);cancel.setEnabled(busy);if(setupSandbox!=null)setupSandbox.setEnabled(client!=null&&!busy);}
@@ -373,5 +331,5 @@ public final class CodexExtension implements FrameExtension {
     private void failed(String message){ui(()->{state.setText(message);busy=false;updateButtons();});}
     private void append(String text){if(transcript.getDocument().getLength()>250000)transcript.replaceRange("",0,100000);transcript.append(text);transcript.setCaretPosition(transcript.getDocument().getLength());}
     private static String string(JsonObject object,String key){return object!=null&&object.has(key)&&object.get(key).isJsonPrimitive()?object.get(key).getAsString():"";}
-    public void close(){closed=true;cancelled=true;settingUpSandbox=false;disconnect();clearSetup();var current=turn;if(current!=null)current.complete(new TurnResult("interrupted","cancelled"));if(!runningStage&&session!=null)discard(session);}
+    public void close(){closed=true;cancelled=true;disconnect();var current=turn;if(current!=null)current.complete(new TurnResult("interrupted","cancelled"));if(!runningStage&&session!=null)discard(session);}
 }

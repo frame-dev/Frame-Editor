@@ -29,6 +29,8 @@ final class CodexProcess implements AutoCloseable {
     static String category(JsonObject error){
         if(error==null)return "unknown error";
         String message=error.has("message")&&error.get("message").isJsonPrimitive()?error.get("message").getAsString().toLowerCase(Locale.ROOT):"";
+        if(message.contains("provisioning service"))return "official Windows provisioning service unavailable";
+        if(message.contains(":root")||message.contains("cannot enforce")||message.contains("managed permission"))return "restricted profile unsupported by runtime";
         if(message.contains("sandbox")||message.contains("environment")||message.contains("permission"))return "restricted environment";
         if(message.contains("auth")||message.contains("sign in")||message.contains("login"))return "authentication";
         if(message.contains("rate limit")||message.contains("quota")||message.contains("usage limit"))return "service limit";
@@ -150,7 +152,7 @@ final class CodexProcess implements AutoCloseable {
         var command=new ArrayList<String>();command.add(executable.toString());
         if(!executable.getFileName().toString().startsWith("codex-app-server"))command.add("app-server");
         command.addAll(List.of("--listen","stdio://","-c","approval_policy=\"never\"","-c","default_permissions=\":read-only\"","-c","model_provider=\"openai\""));
-        if(System.getProperty("os.name","").toLowerCase(Locale.ROOT).contains("win"))command.addAll(List.of("-c","windows.sandbox=\"elevated\""));
+        if(System.getProperty("os.name","").toLowerCase(Locale.ROOT).contains("win"))command.addAll(List.of("-c","windows.sandbox=\"mxc\""));
         return List.copyOf(command);
     }
     @Override public void close() {
