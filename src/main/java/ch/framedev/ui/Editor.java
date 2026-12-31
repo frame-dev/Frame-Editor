@@ -1298,6 +1298,9 @@ public class Editor extends JFrame {
     void notifyUser(String title, String message, boolean error, String actionLabel, Runnable action) {
         notifications.post(title, message, error, actionLabel, action);
     }
+    void notifyRich(String title,ch.framedev.extensions.NotificationContent content,boolean error,String actionLabel,Runnable action) {
+        notifications.postRich(title,content,error,actionLabel,action);
+    }
     void error(Exception e) {
         notifyUser("Frame Editor", e.getMessage() == null ? e.toString() : e.getMessage(), true);
     }

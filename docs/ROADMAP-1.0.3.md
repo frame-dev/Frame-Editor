@@ -36,6 +36,8 @@ Make Frame a broadly extensible editor platform, not just a host for language se
 - Polish the Codex transcript with themed Markdown/code/diff blocks and a compact header showing the reported model; group setup actions. Default Edit scope to all eligible project files with explicit confirmation; protect omitted existing files and explain application conflicts.
 - Improve completion popups with language-server-provided symbol kinds, signatures, parameter types and details, adapting to each language and preserving insertion semantics.
 
+- Support rich notifications across the editor and extension API: plain text, Markdown and a constrained, non-executable local HTML/CSS subset. Keep toast and history consistent and existing notification actions compatible.
+
 ## Release sequence
 
 - Official Plugin Discovery and installable and uninstallable browser

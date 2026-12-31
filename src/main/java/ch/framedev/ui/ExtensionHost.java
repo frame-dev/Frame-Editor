@@ -373,6 +373,11 @@ final class ExtensionHost implements AutoCloseable {
                         runOnUiThread(()->editor.notifyUser(plugin.name()+": "+title,message,error,actionLabel,
                                 action==null?null:()->{if(lifetime.live)runOnUiThread(action);}));
                     }
+                    public void notifyRich(String title,NotificationContent content,boolean error,String actionLabel,Runnable action){
+                        lifetime.check();Objects.requireNonNull(content);
+                        runOnUiThread(()->editor.notifyRich(plugin.name()+": "+title,content,error,actionLabel,
+                                action==null?null:()->{if(lifetime.live)runOnUiThread(action);}));
+                    }
                     public Path dataDirectory() throws IOException {
                         lifetime.check();
                         Path root=Yaml.HOME.resolve("extension-data"),folder=root.resolve(namespace());

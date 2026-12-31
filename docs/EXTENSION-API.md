@@ -534,3 +534,35 @@ a theme-friendly icon and a typed boolean controlling event output.
 ## Frame 1.0.3: panel on explicit enable
 
 "onExplicitEnable(Runnable action)" registers a callback during activation. It is invoked on the EDT only after a successful explicit user Enable, after contribution registration is complete. Open an optional owned panel there; do not start authentication, send project data, or make model requests merely because a panel opens. It does not run on normal editor startup, profile switching or extension update. Usual user docking preferences and lifecycle ownership apply.
+
+### Rich notifications
+
+Existing `notifyUser(title, message, error, actionLabel, action)` continues to display
+literal plain text. To explicitly opt in to safe rich content, use:
+
+```java
+import ch.framedev.extensions.NotificationContent;
+
+context.notifyRich("Build results",
+    NotificationContent.markdown("**Failed:** one test.\n\n- Check the logs\n- Retry the build"),
+    true, "Retry", this::retry);
+
+context.notifyRich("Index ready",
+    NotificationContent.html("<style>.ok { color:#278640; font-weight:bold; }</style>"
+        + "<p class='ok'>Index complete</p><p>All symbols are available.</p>"),
+    false, null, null);
+```
+
+The same theme-aware native text view is used in the notification toast and
+notification history. Markdown supports emphasis, headings, code, lists, and
+non-activating link labels. HTML supports structural text elements and a strict
+CSS subset: `color`, `background-color`, `font-weight`, `font-style`,
+`text-decoration`, `font-size` (10–24 px), and generic `font-family`.
+Use inline styles or simple tag/class rules in local `<style>` blocks.
+No script, external stylesheet, image retrieval, browser navigation, CSS URLs,
+imports, or active hyperlinks are supported; an explicit notification action
+is the supported way to perform an operation. Copy message retains the original
+notification source. Rich content is bounded to the same 16,000-character
+limit as plain notifications. Actions and posted notices remain scoped to the
+enabled extension lifetime. On hosts without rich support, the default API
+falls back to literal source text.

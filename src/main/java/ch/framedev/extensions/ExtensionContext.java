@@ -49,6 +49,10 @@ public interface ExtensionContext {
     default void runOnUiThread(Runnable action) { throw new UnsupportedOperationException(); }
     /** Actionable in-editor notification; action runs on the EDT while the extension is enabled. */
     default void notifyUser(String title,String message,boolean error,String actionLabel,Runnable action) { throw new UnsupportedOperationException(); }
+    /** Rich notification rendered locally as safe native text. Older hosts fall back to literal source text. */
+    default void notifyRich(String title,NotificationContent content,boolean error,String actionLabel,Runnable action) {
+        notifyUser(title,content.source(),error,actionLabel,action);
+    }
     /** Persistent extension-private data directory (shared across profiles, not inside the project). */
     default Path dataDirectory() throws java.io.IOException { throw new UnsupportedOperationException(); }
     default Optional<String> readSetting(String key) throws java.io.IOException { throw new UnsupportedOperationException(); }

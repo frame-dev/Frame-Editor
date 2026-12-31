@@ -1,6 +1,7 @@
 package ch.framedev.ui;
 
 import javax.swing.*;
+import ch.framedev.extensions.NotificationContent;
 import java.awt.*;
 import java.awt.event.*;
 import java.time.Instant;
@@ -11,7 +12,7 @@ import java.util.Objects;
 /** In-window, non-modal notifications. Never requests text-editor focus. */
 final class Notifications {
     record Notice(String title, String message, boolean error, String actionLabel,
-                  Runnable action, Instant time, int repeats) {
+                  Runnable action, Instant time, int repeats, NotificationContent.Format format) {
         String text() { return title + (repeats > 1 ? " (" + repeats + ")" : "") + " — " + message; }
     }
     private final Editor editor;
@@ -45,6 +46,7 @@ final class Notifications {
         text.setWrapStyleWord(true);
         text.setRows(4);
         text.setBorder(BorderFactory.createEmptyBorder(6, 6, 6, 6));
+        var detailScroll=new JScrollPane(text);
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         list.setCellRenderer((source, value, index, selected, focus) -> {
             var label = new JLabel((value.error ? "Error · " : "Info · ") + value.title
@@ -57,14 +59,14 @@ final class Notifications {
             return label;
         });
         var run = new JButton("Open action");
-        run.setEnabled(false);
+        run.putClientProperty("html.disable",true);run.setEnabled(false);
         var copy = new JButton("Copy message");
         copy.setEnabled(false);
         copy.addActionListener(e -> copyNotice(list.getSelectedValue(), copy));
         list.addListSelectionListener(e -> {
             var n = list.getSelectedValue();
-            text.setText(n == null ? "" : n.text());
-            text.setCaretPosition(0);
+            if(n==null||n.format()==NotificationContent.Format.PLAIN){text.setText(n==null?"":n.text());text.setCaretPosition(0);detailScroll.setViewportView(text);}
+            else detailScroll.setViewportView(RichContentView.render(new NotificationContent(n.format(),n.message())));
             run.setEnabled(n != null && n.action != null);
             copy.setEnabled(n != null); copy.setText("Copy message");
             run.setText(n != null && n.actionLabel != null ? n.actionLabel : "Open action");
@@ -72,7 +74,7 @@ final class Notifications {
         run.addActionListener(e -> perform(list.getSelectedValue()));
         var split = new ResponsiveDockSplit(.45, .50);
         split.setLeftComponent(new JScrollPane(list));
-        split.setRightComponent(new JScrollPane(text));
+        split.setRightComponent(detailScroll);
         split.setName("notificationsSplit");
         split.setResizeWeight(.45);
         center.add(split);
@@ -89,24 +91,28 @@ final class Notifications {
     JButton button() { return bell; }
     List<Notice> history() { return List.copyOf(history); }
 
-    void post(String title, String message, boolean error, String label, Runnable action) {
-        if (!SwingUtilities.isEventDispatchThread()) {
-            String postedTitle = title, postedMessage = message;
-            SwingUtilities.invokeLater(() -> post(postedTitle, postedMessage, error, label, action)); return;
+    void post(String title,String message,boolean error,String label,Runnable action){
+        postRich(title,NotificationContent.plain(message),error,label,action);
+    }
+    void postRich(String title,NotificationContent content,boolean error,String label,Runnable action) {
+        Objects.requireNonNull(content);
+        if(!SwingUtilities.isEventDispatchThread()){
+            String postedTitle=title;
+            SwingUtilities.invokeLater(()->postRich(postedTitle,content,error,label,action));return;
         }
-        if (closed) return;
-        title = Objects.requireNonNullElse(title, "Frame Editor");
-        message = Objects.requireNonNullElse(message, "");
-        if (message.length() > 16000) message = message.substring(0, 16000) + "…";
+        if(closed)return;
+        title=Objects.requireNonNullElse(title,"Frame Editor");
+        String message=content.source();
+        if(message.length()>16000)message=message.substring(0,16000)+"…";
         Instant now = Instant.now();
         Notice previous = history.peekFirst();
         int repeats = 1;
         if (previous != null && previous.title.equals(title) && previous.message.equals(message)
-                && previous.error == error && previous.time.plusSeconds(5).isAfter(now)) {
+                && previous.format==content.format() && previous.error == error && previous.time.plusSeconds(5).isAfter(now)) {
             history.removeFirst();
             repeats = previous.repeats + 1;
         } else unread++;
-        latest = new Notice(title, message, error, label, action, now, repeats);
+        latest = new Notice(title,message,error,label,action,now,repeats,content.format());
         history.addFirst(latest);
         while (history.size() > 100) history.removeLast();
         updateBell();
@@ -136,10 +142,15 @@ final class Notifications {
         var top = new JPanel(new BorderLayout(5, 0)); top.setOpaque(false);
         top.add(heading); top.add(close, BorderLayout.EAST);
         card.add(top, BorderLayout.NORTH);
-        var body = new JTextArea(n.message);
-        body.setEditable(false); body.setFocusable(false); body.setOpaque(false);
-        body.setLineWrap(true); body.setWrapStyleWord(true); body.setRows(3);
-        body.setToolTipText(n.message);
+        JComponent body;
+        if(n.format()==NotificationContent.Format.PLAIN){
+            var plain=new JTextArea(n.message);plain.setEditable(false);plain.setOpaque(false);
+            plain.setLineWrap(true);plain.setWrapStyleWord(true);plain.setRows(3);
+            // A plain message may begin with <html>; use literal display for the
+            // body and avoid Swing interpreting its tooltip as markup.
+            plain.setToolTipText("Notification: "+n.message);body=plain;
+        }else body=RichContentView.render(new NotificationContent(n.format(),n.message()));
+        body.setFocusable(false);
         var scroll = new JScrollPane(body);
         scroll.setBorder(null); scroll.setOpaque(false); scroll.getViewport().setOpaque(false);
         card.add(scroll);
@@ -150,7 +161,7 @@ final class Notifications {
                 copy.addActionListener(e -> copyNotice(n, copy)); bottom.add(copy);
             }
             if (n.action != null) {
-                var button = new JButton(Objects.requireNonNullElse(n.actionLabel, "Open"));
+                var button = new JButton();button.putClientProperty("html.disable",true);button.setText(Objects.requireNonNullElse(n.actionLabel, "Open"));
                 button.setFocusable(false); button.addActionListener(e -> { dismiss(); perform(n); });
                 bottom.add(button);
             }
@@ -182,7 +193,8 @@ final class Notifications {
     private void position() {
         int w = editor.getLayeredPane().getWidth(), h = editor.getLayeredPane().getHeight();
         int width = Math.min(420, Math.max(180, w - 24));
-        int height = Math.min(latest != null && latest.action != null ? 166 : 132, Math.max(75, h - 35));
+        int desired = latest != null && latest.format()!=NotificationContent.Format.PLAIN ? 210 : latest != null && latest.action != null ? 166 : 132;
+        int height = Math.min(desired, Math.max(75, h - 35));
         card.setBounds(Math.max(0, w - width - 12), Math.max(0, h - height - 32), width, height);
     }
     private void dismiss() { timeout.stop(); card.setVisible(false); }
