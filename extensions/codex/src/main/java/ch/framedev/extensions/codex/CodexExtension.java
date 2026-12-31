@@ -271,7 +271,7 @@ public final class CodexExtension implements FrameExtension {
             CodexProcess.verifyThread(started,stage.stagingRoot(),edit);
             reportedModel=reportedModel(started);ui(this::updateButtons);
             thread=string(started.getAsJsonObject("thread"),"id");turnId=null;turnAccepted=false;turn=new CompletableFuture<>();
-            String instruction=edit?"Work only in this staged workspace. You may propose edits and run local tests without network. Never modify the live project.":"Read-only chat. Explain and answer; do not modify files, run mutating commands or access external files.";
+            String instruction=edit?"Work in this staged workspace. You may propose edits and run local commands, builds and tests using installed tools on PATH within the restricted environment. Network and access beyond the stage require the user's explicit approval through Codex; request only the exact needed scope or command and wait for approval. Do not try to bypass restrictions, read secrets, or modify the live project. Any approved command may have effects outside the staged review; keep changes in the stage.":"Read-only chat. Explain and answer; do not modify files, run mutating commands or access external files.";
             String prior; synchronized(history){prior=history.toString();} synchronized(answerText){answerText.setLength(0);}
             phase="Starting Codex turn";
             // The thread already has a verified cwd, approval policy and permission profile.
@@ -319,7 +319,7 @@ public final class CodexExtension implements FrameExtension {
         if(owner!=client||!runningStage||!turnAccepted||cancelled||closed||!busy){result.complete(CodexApprovals.deny(method));return result;}
         var offer=CodexApprovals.offer(request,stage,thread,turnId);
         if(offer==null){
-            if(CodexApprovals.deny(method)!=null)ui(()->append("\n[Additional access denied: only exact file reads and managed host requests are supported; no outside writes, blanket network permission or unsandboxed commands.]\n"));
+            if(CodexApprovals.deny(method)!=null)ui(()->append("\n[Additional access denied: only supported exact command, file-read and managed-host requests can be approved; no blanket or persistent permissions, ambiguous file changes or unsupported actions.]\n"));
             result.complete(CodexApprovals.deny(method));return result;
         }
         String approvedThread=thread,approvedTurn=turnId;
@@ -331,7 +331,7 @@ public final class CodexExtension implements FrameExtension {
             boolean current=!result.isDone()&&owner==client&&turnAccepted&&Objects.equals(approvedThread,thread)&&Objects.equals(approvedTurn,turnId)&&!cancelled&&!closed&&busy;
             // Revalidate paths after approval, before sending any permission.
             var checked=current&&selected==1?CodexApprovals.offer(request,stage,thread,turnId):null;
-            result.complete(checked!=null&&checked.allowed().equals(offer.allowed())?offer.allowed():CodexApprovals.deny(method));
+            result.complete(checked!=null&&checked.equals(offer)?offer.allowed():CodexApprovals.deny(method));
         });
         return result.completeOnTimeout(CodexApprovals.deny(method),2,TimeUnit.MINUTES);
     }

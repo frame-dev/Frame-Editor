@@ -171,6 +171,10 @@ final class CodexProcess implements AutoCloseable {
         var command=new ArrayList<String>();command.add(executable.toString());
         if(!executable.getFileName().toString().startsWith("codex-app-server"))command.add("app-server");
         command.addAll(List.of("--listen","stdio://","-c","approval_policy=\"never\"","-c","default_permissions=\":read-only\"","-c","model_provider=\"openai\""));
+        // Preserve executable discovery and ordinary build-tool configuration without exporting arbitrary
+        // inherited environment variables (which can contain credentials) to model-triggered shell tools.
+        command.addAll(List.of("-c","shell_environment_policy.inherit=\"all\"",
+                "-c","shell_environment_policy.include_only=[\"PATH\",\"PATHEXT\",\"SYSTEMROOT\",\"WINDIR\",\"COMSPEC\",\"TEMP\",\"TMP\",\"TMPDIR\",\"HOME\",\"USERPROFILE\",\"APPDATA\",\"LOCALAPPDATA\",\"PROGRAMFILES\",\"PROGRAMFILES(X86)\",\"PROGRAMDATA\",\"JAVA_HOME\",\"JDK_HOME\",\"MAVEN_HOME\",\"M2_HOME\",\"GRADLE_HOME\",\"DOTNET_ROOT\",\"GOROOT\",\"GOPATH\",\"RUSTUP_HOME\",\"CARGO_HOME\",\"VIRTUAL_ENV\",\"PYTHONHOME\",\"SHELL\",\"USER\",\"LOGNAME\",\"LANG\",\"LC_ALL\"]"));
         if(System.getProperty("os.name","").toLowerCase(Locale.ROOT).contains("win"))command.addAll(List.of("-c","windows.sandbox=\"mxc\""));
         return List.copyOf(command);
     }

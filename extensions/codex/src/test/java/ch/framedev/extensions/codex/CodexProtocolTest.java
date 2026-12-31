@@ -98,6 +98,28 @@ class CodexProtocolTest {
         assertEquals("decline",CodexApprovals.deny("item/commandExecution/requestApproval").get("decision").getAsString());
         assertTrue(CodexApprovals.deny("item/permissions/requestApproval").getAsJsonObject("permissions").isEmpty());
     }
+    @Test void exactCommandApprovalIsOneTimeAndExplicitlyWarnsOfOutsideEffects(@TempDir Path root)throws Exception{
+        Path stage=Files.createDirectory(root.resolve("stage")).toRealPath();
+        var gson=new Gson();var params=new LinkedHashMap<String,Object>();
+        params.putAll(Map.of("threadId","thread","turnId","turn","itemId","item","environmentId","local","kind","command",
+                "command","mvn dependency:resolve", "cwd",stage.toString(),"availableDecisions",List.of("accept","acceptForSession","decline")));
+        params.put("additionalPermissions",Map.of("network",Map.of("enabled",true),"fileSystem",Map.of("read",List.of(root.toString()))));
+        java.util.function.Function<Map<String,Object>,JsonObject> req=p->gson.toJsonTree(Map.of("method","item/commandExecution/requestApproval","params",p)).getAsJsonObject();
+        var offer=CodexApprovals.offer(req.apply(params),stage,"thread","turn");
+        assertNotNull(offer);assertEquals(Set.of("decision"),offer.allowed().keySet());assertEquals("accept",offer.allowed().get("decision").getAsString());
+        assertTrue(offer.prompt().contains("mvn dependency:resolve"));assertTrue(offer.prompt().contains(stage.toString()));
+        assertTrue(offer.prompt().contains("outside the sandbox"));assertTrue(offer.prompt().contains("before the staged-file review"));
+        assertTrue(offer.prompt().contains("network"));assertTrue(offer.prompt().contains("enabled"));
+        assertNull(CodexApprovals.offer(req.apply(params),stage,"thread","stale"));
+        params.put("cwd",root.toRealPath().toString());assertTrue(CodexApprovals.offer(req.apply(params),stage,"thread","turn").prompt().contains("Outside the staged project"));
+        params.put("availableDecisions",List.of("acceptForSession","decline"));assertNull(CodexApprovals.offer(req.apply(params),stage,"thread","turn"));
+        params.put("availableDecisions",List.of("accept"));params.put("command","x".repeat(12001));assertNull(CodexApprovals.offer(req.apply(params),stage,"thread","turn"));
+        params.put("command","hidden\u202ecommand");assertNull(CodexApprovals.offer(req.apply(params),stage,"thread","turn"));
+        params.put("command","git --version");params.put("cwd","");assertNull(CodexApprovals.offer(req.apply(params),stage,"thread","turn"));
+        params.put("cwd",stage.toString());params.put("kind","stdin");assertNull(CodexApprovals.offer(req.apply(params),stage,"thread","turn"));
+        assertNull(CodexApprovals.offer(gson.toJsonTree(Map.of("method","item/fileChange/requestApproval","params",params)).getAsJsonObject(),stage,"thread","turn"));
+        assertTrue(CodexProcess.command(Path.of("codex")).stream().anyMatch(a->a.startsWith("shell_environment_policy.include_only=")&&a.contains("PATH")&&!a.contains("API_KEY")));
+    }
     @Test void officialRuntimeNegotiatesWithoutAccountOrInference(@TempDir Path fixture)throws Exception{
         org.junit.jupiter.api.Assumptions.assumeTrue("true".equalsIgnoreCase(System.getenv("FRAME_TEST_CODEX_NATIVE")),"Explicit official runtime smoke");
         Path isolatedHome=Files.createDirectory(fixture.resolve("isolated-home")).toRealPath();

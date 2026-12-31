@@ -4,7 +4,7 @@ import com.google.gson.*;
 import java.nio.file.*;
 import java.util.*;
 
-/** Conservative subset of pinned app-server approval protocol. No unsandboxed commands or persistent grants. */
+/** Conservative subset of pinned app-server approval protocol. Explicit one-time command approval; never persistent grants. */
 final class CodexApprovals {
     private static final Gson JSON=new Gson();
     record Offer(String prompt,JsonObject allowed) {}
@@ -25,14 +25,18 @@ final class CodexApprovals {
             JsonObject p=object(request,"params");
             if(p==null||thread==null||thread.isBlank()||turn==null||turn.isBlank()||!thread.equals(string(p,"threadId"))||!turn.equals(string(p,"turnId"))||!"local".equals(string(p,"environmentId")))return null;
             if(method.equals("item/commandExecution/requestApproval")){
-                // A normal command approval may run outside the sandbox. Only the official managed-host request is distinct.
+                if(!"command".equals(string(p,"kind")))return null; // stdin and other kinds are not command approval
                 JsonObject network=object(p,"networkApprovalContext");
-                if(network==null||!"command".equals(string(p,"kind"))||!absent(p,"command")||!absent(p,"cwd")||!absent(p,"additionalPermissions"))return null;
                 if(p.has("availableDecisions")&&!p.get("availableDecisions").isJsonNull()){
                     if(!p.get("availableDecisions").isJsonArray())return null;
                     boolean accept=false;for(JsonElement decision:p.getAsJsonArray("availableDecisions"))if(decision.isJsonPrimitive()&&"accept".equals(decision.getAsString()))accept=true;
                     if(!accept)return null;
                 }
+                if(network==null){
+                    if(!absent(p,"networkApprovalContext"))return null;
+                    return commandOffer(p,stage);
+                }
+                if(!absent(p,"command")||!absent(p,"cwd")||!absent(p,"additionalPermissions"))return null;
                 String host=string(network,"host"),protocol=string(network,"protocol");
                 if(!Set.of("https","http").contains(protocol)||host.length()>253||!host.matches("(?i)[a-z0-9][a-z0-9.-]*[a-z0-9](?::[0-9]{1,5})?")||host.contains("..")||!host.contains(".")
                         ||host.matches("[0-9.]+(?::[0-9]+)?")||host.toLowerCase(Locale.ROOT).matches(".*(?:localhost|\\.local)(?::[0-9]+)?"))return null;
@@ -75,6 +79,33 @@ final class CodexApprovals {
             var result=new JsonObject();result.add("permissions",grant);result.addProperty("scope","turn");
             return new Offer("Allow read-only access to these exact files for this Codex turn? Their content may be sent to Codex. No write or network access is granted.\n\n"+String.join("\n",paths.stream().map(Path::toString).toList()),result);
         }catch(Exception failure){return null;}
+    }
+    /** The official accept decision may retry this particular command without sandbox restrictions.
+     * Never return an approval for a partial command, a hidden scope, or a different action kind. */
+    private static Offer commandOffer(JsonObject p,Path stage)throws Exception{
+        String command=string(p,"command"),cwd=string(p,"cwd");
+        if(!safeDisplay(command,12000,true)||!safeDisplay(cwd,4096,false)||string(p,"itemId").isBlank())return null;
+        Path directory=Path.of(cwd);
+        if(!directory.isAbsolute()||cwd.startsWith("\\\\")||cwd.startsWith("//")||!directory.equals(directory.normalize())
+                ||!Files.isDirectory(directory,LinkOption.NOFOLLOW_LINKS))return null;
+        Path actual=directory.toRealPath();
+        if(!directory.equals(actual))return null;
+        JsonObject extra=object(p,"additionalPermissions");
+        if(!absent(p,"additionalPermissions")&&extra==null)return null;
+        // Display the full provider-supplied scope, not a summary that could hide a permission.
+        if(extra!=null&&!extra.keySet().stream().allMatch(Set.of("network","fileSystem")::contains))return null;
+        String permissions=extra==null?"Not specified by Codex (the command may still run outside the sandbox).":new GsonBuilder().setPrettyPrinting().create().toJson(extra);
+        if(!safeDisplay(permissions,12000,true))return null;
+        String location=actual.startsWith(stage.toRealPath())?"In the staged copy":"Outside the staged project";
+        return new Offer("HIGH RISK: Allow this exact command once?\n\nCodex may execute it outside the sandbox with your normal user privileges. "
+                +"It may read or modify live files, access the Internet, invoke other commands, or transmit data before the staged-file review. "
+                +"Shell expansion and invoked programs may have additional effects. Nothing is granted for future commands. Deny if you are unsure.\n\n"
+                +"Working directory ("+location+"):\n"+cwd+"\n\nCommand:\n"+command+"\n\nRequested additional permissions (as reported by Codex):\n"+permissions,
+                JSON.toJsonTree(Map.of("decision","accept")).getAsJsonObject());
+    }
+    private static boolean safeDisplay(String text,int max,boolean multiline){
+        return !text.isBlank()&&text.length()<=max&&text.codePoints().noneMatch(c->
+                Character.getType(c)==Character.FORMAT||Character.isISOControl(c)&&!(multiline&&(c=='\n'||c=='\r'||c=='\t')));
     }
     private static boolean addPath(Set<Path> paths,String value,Path stage)throws Exception{
         if(value.isBlank()||value.length()>4096||value.chars().anyMatch(Character::isISOControl))return false;
