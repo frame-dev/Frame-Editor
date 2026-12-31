@@ -48,6 +48,7 @@ public final class AiDockSmoke {
                 Component codex=tab(right,"Codex"),copilot=tab(right,"GitHub Copilot");
                 require(codex!=null&&copilot!=null,"Both assistant panels must dock right after explicit enable");
                 require(button(codex,"Sign in with ChatGPT")!=null&&button(codex,"Connect")!=null,"Codex sign-in controls absent");
+                require(button(codex,"Review changes (0)")!=null&&!button(codex,"Review changes (0)").isEnabled()&&button(codex,"Discard proposal")!=null&&!button(codex,"Discard proposal").isEnabled(),"Codex review controls must be visible but disabled without a proposal");
                 require(button(copilot,"Sign in")!=null&&button(copilot,"Open GitHub")!=null&&button(copilot,"Check connection")!=null,"Copilot sign-in controls absent");
                 require(button(copilot,"Sign in").isEnabled(),"Copilot sign-in should be available without automatic login");
                 require(!button(codex,"Send").isEnabled()&&!button(copilot,"Send").isEnabled(),"Sending enabled before authentication");
