@@ -248,6 +248,49 @@ Install and enable the optional Python language extension. In **Language Extensi
 
 ## Extensions
 
+### Official extensions
+
+Frame currently has **20 official optional extensions**: 17 language-server adapters, one dedicated formatter and two AI assistants. Open **View > Extensions > Browse official extensions**, select the compatible release, install its verified JAR, then explicitly enable it in your active profile. The extension IDs below are the stable identifiers used by the official catalog and updater.
+
+Java (Eclipse JDT LS), JSON, YAML and XML are core language integrations, not additional extension downloads. Basic syntax highlighting is built into the editor and does not require an LSP extension. Optional language-server adapters add project-aware completion, diagnostics, navigation, references, hover information and code actions where their respective server supports them. Core **Run** commands and syntax support are separate from a dedicated extension-provided project runner; installing an LSP does not necessarily install a compiler, debugger or all project dependencies.
+
+#### Languages and project tools (17)
+
+| Official extension | What it adds | Managed server / project requirements |
+| --- | --- | --- |
+| [Python](extensions/python) (`frame-python-lsp`) | Pyright analysis, type-aware completion and imports; project interpreter/virtual environment integration; Python Build, Run and terminal Debug actions (pdb). | Frame-managed Pyright and compatible portable CPython setup where supported; project interpreter, packages and pytest remain project-specific. |
+| [JavaScript & TypeScript](extensions/javascript-typescript) (`frame-javascript-typescript-lsp`) | TypeScript language server for JS and TS: symbol completion, diagnostics, imports and project navigation. | Managed Node/npm and TypeScript server; project npm dependencies and build/run configuration are separate. |
+| [HTML & CSS](extensions/html-css) (`frame-html-css-lsp`) | HTML tags, attributes, CSS properties and values, document validation and other server-supported editing assistance. | Managed HTML/CSS language servers using local Node/npm. |
+| [PHP](extensions/php) (`frame-php-lsp`) | Intelephense completion, symbols, imports, diagnostics and navigation for PHP projects. | Managed npm server; PHP runtime, Composer dependencies and any premium Intelephense license are separate. |
+| [Shell](extensions/shell) (`frame-shell-lsp`) | Bash language server for shell scripts, including command/variable completion and diagnostics. | Managed npm server; executing scripts requires a compatible shell and optional external analysis tools. |
+| [C & C++](extensions/cpp) (`frame-cpp-lsp`) | clangd completion, diagnostics and navigation; native standalone/CMake Build, Run and terminal Debug integration. | Managed clangd on supported architectures; compatible compiler, headers, CMake/compilation database and GDB or LLDB as appropriate. |
+| [C#](extensions/csharp) (`frame-csharp-lsp`) | csharp-ls project analysis and code assistance; .NET project Build, Run and terminal Debug integration. | Compatible existing or managed .NET SDK and csharp-ls; debug uses NetCoreDbg where available, with supported managed assets. Target runtimes/frameworks may require separate setup. |
+| [Go](extensions/go) (`frame-go-lsp`) | gopls completion, import-aware diagnostics, navigation and other server-supported analysis. | Frame can provision a local Go SDK and pinned gopls; project module dependencies and platform libraries still matter. |
+| [Rust](extensions/rust) (`frame-rust-lsp`) | rust-analyzer completion, semantic diagnostics, navigation and Rust project analysis. | Verified server binary where available; rustc, Cargo and project target SDKs are separate requirements. |
+| [Kotlin](extensions/kotlin) (`frame-kotlin-lsp`) | Kotlin language-server integration for Kotlin symbols, completion and navigation where supported by the server. | Managed JVM-based Kotlin server; compatible Gradle/Maven tools and project dependencies as needed. |
+| [Dart](extensions/dart) (`frame-dart-lsp`) | Dart analysis server for completion, diagnostics and navigation. | Frame can provision a compatible local Dart SDK; Flutter and its project dependencies are separate. |
+| [Swift](extensions/swift) (`frame-swift-lsp`) | SourceKit-LSP integration for Swift code assistance and project diagnostics. | Requires a compatible installed Swift SDK or, on macOS, Xcode developer tools containing SourceKit-LSP. Frame does not install or accept system SDK licenses automatically. |
+| [Zig](extensions/zig) (`frame-zig-lsp`) | ZLS completion, symbol navigation and diagnostics. | Verified server binary where available; compatible Zig compiler and project dependencies for full analysis/builds. |
+| [Lua](extensions/lua) (`frame-lua-lsp`) | Lua Language Server (LuaLS) for completion, annotations, diagnostics and navigation. | Managed native server where available; Lua runtime and rocks/modules are separate requirements for execution. |
+| [Ruby](extensions/ruby) (`frame-ruby-lsp`) | Ruby LSP completion, navigation and diagnostics for Ruby projects. | Managed Ruby LSP gems; current development source adds a portable RubyInstaller fallback on Windows. Linux/macOS require a compatible installed Ruby and RubyGems; Bundler, native build requirements and project gems remain separate. |
+| [Markdown](extensions/markdown) (`frame-markdown-lsp`) | Marksman document symbols, links, wiki-link completion, references and Markdown diagnostics. | Managed native Marksman where available; basic Markdown highlighting and preview are already in core. |
+| [TOML](extensions/toml) (`frame-toml-lsp`) | Taplo LSP for TOML keys, values, validation, schema-aware suggestions and server-supported formatting. | Managed native Taplo where available; no extra project SDK required for basic TOML analysis. |
+
+#### Formatter (1)
+
+| Official extension | What it adds | Managed tools |
+| --- | --- | --- |
+| [Python Formatting](extensions/python-formatting) (`frame-python-formatting`) | Adds a dedicated Python formatting contribution to Frame's Format document actions using Ruff. Can be installed independently from the Python LSP adapter. | Frame-local Ruff provisioning; formatting operates on the current buffer, not arbitrary files. |
+
+#### AI assistants (2)
+
+| Official extension | What it adds | Account and permissions |
+| --- | --- | --- |
+| [Codex](extensions/codex/README.md) (`frame-codex`) | Right-docked AI chat through the official Codex CLI App Server, with selected project context, streamed answers, proposed multi-file changes and explicit review. The current development source adds local conversation history, model/effort options, expandable activity and consent-gated inline suggestions. | Official account sign-in; safe permissions by default. Broader supported per-turn access requires explicit confirmation. No persisted permission grant; account/service limits apply. Live authenticated inline acceptance remains under development. |
+| [GitHub Copilot](extensions/copilot/README.md) (`frame-copilot`) | Right-docked chat through the official Copilot Java SDK and CLI, explicitly selected context and reviewable proposed file changes. The current development source adds local history, supported model/effort options and consent-gated inline insertion previews. | GitHub device/account sign-in; restricted tool-free SDK session and explicit edit review. Inline previews use chat inference, not the native Copilot IDE completion service; no Codex Full Access parity is claimed. Authenticated inline behavior remains under development; account eligibility and service limits apply. |
+
+Managed downloads use the Frame tools directory, verified archives or pinned package versions, not global installs. Actual availability varies by OS, CPU architecture, installed system tools and the server's own capabilities. The [language-server provisioning matrix](docs/LANGUAGE-SERVER-PROVISIONING.md) records platform-specific assets and limitations; the [language extension developer guide](extensions/README.md) explains architecture and testing. Extension descriptions above reflect current source; see the [stable release](https://github.com/frame-dev/Frame-Editor/releases/latest) for what is distributed today.
+
 ### Extension profiles
 
 Open **View → Extensions**. Create a profile with any name, either empty or copied from the active profile. Switch, rename, or delete profiles in the same dialog; at least one profile must remain. The installed JARs are shared, but each profile has its own enabled extensions and verified SHA-256 records. Switching only unloads or activates the necessary extensions, refreshing the language support in open documents. Existing enabled extensions migrate into the initial default profile. Uninstalling a JAR affects all profiles; disabling it affects only the active profile.
