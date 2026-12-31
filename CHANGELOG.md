@@ -28,6 +28,8 @@
 
 - Add a persistent application interface zoom setting from 50% to 200%, including toolbar, docks, menus, fonts, completion, icons and notification/card metrics. Restart Frame to apply; 100% resets the default without changing OS display scaling.
 
+- Render What's New release notes with the safe theme-aware Markdown view, including headings, lists and fenced code blocks, while preserving the once-per-release display and manual reopen.
+
 ### Language tooling and indentation
 - Improve completion rows with themed symbol-kind badges and language-server-provided signatures, parameter types, return/detail text and full tooltips. Preserve original completion insertion and keyboard navigation.
 - Fix JSON and YAML managed Node startup on Debian and schema completion matching for quoted values. Verify real separate LSPs, schema diagnostics and Ctrl+Space actions.

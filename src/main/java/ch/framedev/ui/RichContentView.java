@@ -21,7 +21,8 @@ import java.util.regex.Pattern;
  * browser, URI handler, image renderer, CSS engine or remote-resource loader.
  */
 public final class RichContentView {
-    private static final int LIMIT=16_000;
+    private static final int LIMIT=16_000, DOCUMENT_LIMIT=256_000;
+    private static final String OUTPUT_LIMIT="frame.richContentLimit";
     private static final Parser MARKDOWN=Parser.builder().build();
     private static final HtmlRenderer HTML=HtmlRenderer.builder().escapeHtml(true).sanitizeUrls(true).build();
     private static final Set<String> OMIT=Set.of("script","style","iframe","object","embed","svg","math","audio","video","picture","canvas","head","link","meta","form","input","button","select","textarea");
@@ -35,9 +36,20 @@ public final class RichContentView {
 
     /** EDT: create a theme-native, read-only view. Content cannot perform actions. */
     public static JTextPane render(NotificationContent content){
-        var pane=new JTextPane();RichCodeBlock.install(pane);pane.setEditable(false);pane.setName("richContent");
+        return render(content,LIMIT);
+    }
+    /** Scrollable document rendering for longer trusted-local or downloaded release notes. Same safe renderer. */
+    public static JTextPane renderDocument(NotificationContent content) {
+        return render(content,DOCUMENT_LIMIT);
+    }
+    private static JTextPane render(NotificationContent content,int limit){
+        var pane=new JTextPane(){
+            @Override public boolean getScrollableTracksViewportWidth(){return limit==DOCUMENT_LIMIT||super.getScrollableTracksViewportWidth();}
+        };
+        RichCodeBlock.install(pane);pane.setEditable(false);pane.setName("richContent");
+        pane.putClientProperty(OUTPUT_LIMIT,limit*2);
         pane.setOpaque(false);pane.setBorder(BorderFactory.createEmptyBorder(px(2), px(2), px(2), px(2)));
-        String source=content.source();if(source.length()>LIMIT)source=source.substring(0,LIMIT)+"…";
+        String source=content.source();if(source.length()>limit)source=source.substring(0,limit)+(limit==LIMIT?"…":"\n\n[Remaining content omitted: document size limit]");
         var style=new SimpleAttributeSet();StyleConstants.setFontFamily(style,pane.getFont().getFamily());
         StyleConstants.setFontSize(style,pane.getFont().getSize());StyleConstants.setForeground(style,pane.getForeground());
         try{
@@ -61,7 +73,7 @@ public final class RichContentView {
     }
 
     private static void node(JTextPane pane,Node node,AttributeSet inherited,List<Rule> rules,int depth,boolean preserve)throws BadLocationException{
-        if(depth>80||pane.getDocument().getLength()>LIMIT*2)return;
+        if(depth>80||pane.getDocument().getLength()>outputLimit(pane))return;
         if(node instanceof TextNode text){
             String value=preserve?text.getWholeText():text.text();
             if(!preserve&&value.isBlank()){
@@ -106,8 +118,9 @@ public final class RichContentView {
         if(tag.equals("td")||tag.equals("th"))add(pane,"   ",style);
         if(block)line(pane,style);
     }
+    private static int outputLimit(JTextPane pane){return (Integer)pane.getClientProperty(OUTPUT_LIMIT);}
     private static void add(JTextPane pane,String s,AttributeSet attrs)throws BadLocationException{
-        int available=LIMIT*2-pane.getDocument().getLength();
+        int available=outputLimit(pane)-pane.getDocument().getLength();
         if(available>0)pane.getStyledDocument().insertString(pane.getDocument().getLength(),s.substring(0,Math.min(s.length(),available)),attrs);
     }
     private static void line(JTextPane pane,AttributeSet attrs)throws BadLocationException{

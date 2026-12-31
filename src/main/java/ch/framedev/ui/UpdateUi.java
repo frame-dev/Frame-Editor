@@ -106,8 +106,30 @@ public final class UpdateUi {
     public static void whatsNew(Editor editor){
         var current=AppUpdater.current();String notes=current==null?bundledNotes():read().getProperty("notes.v"+current,bundledNotes());
         var release=latest;if(release!=null&&current!=null&&release.version().compareTo(current)==0)notes=release.notes();
-        var text=new JTextArea(notes.isBlank()?"Release notes are available on GitHub.":notes,26,76);
-        text.setEditable(false);text.setLineWrap(true);text.setWrapStyleWord(true);text.setCaretPosition(0);
-        JOptionPane.showMessageDialog(editor,new JScrollPane(text),"What's New",JOptionPane.INFORMATION_MESSAGE);
+        String version=current==null?ExtensionMetadata.frameVersion():current.toString();
+        JOptionPane.showMessageDialog(editor,releaseNotesPanel(editor,version,notes),"What's New",JOptionPane.PLAIN_MESSAGE);
+    }
+
+    static JPanel releaseNotesPanel(Editor editor,String version,String notes){
+        var body=RichContentView.renderDocument(ch.framedev.extensions.NotificationContent.markdown(
+                notes.isBlank()?"Release notes are available on GitHub.":notes));
+        body.setName("releaseNotesMarkdown");
+        body.getAccessibleContext().setAccessibleName("Release notes");
+        int padding=ch.framedev.config.InterfaceScale.px(12);
+        body.setBorder(BorderFactory.createEmptyBorder(padding,padding,padding,padding));
+        body.setCaretPosition(0);
+        var scroll=new JScrollPane(body,ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        scroll.setName("releaseNotesScroll");
+        scroll.getVerticalScrollBar().setUnitIncrement(ch.framedev.config.InterfaceScale.px(18));
+        var available=editor.getSize();
+        int width=Math.max(280,Math.min(ch.framedev.config.InterfaceScale.px(760),available.width-100));
+        int height=Math.max(180,Math.min(ch.framedev.config.InterfaceScale.px(470),available.height-160));
+        scroll.setPreferredSize(new Dimension(width,height));
+        var heading=new JLabel();
+        heading.putClientProperty("html.disable",true);heading.setText("Frame Editor "+version);
+        heading.setName("releaseNotesVersion");heading.setFont(heading.getFont().deriveFont(Font.BOLD,heading.getFont().getSize2D()+3));
+        var panel=new JPanel(new BorderLayout(0,ch.framedev.config.InterfaceScale.px(10)));
+        panel.add(heading,BorderLayout.NORTH);panel.add(scroll,BorderLayout.CENTER);
+        return panel;
     }
 }
