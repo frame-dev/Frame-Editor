@@ -16,6 +16,7 @@ final class CodexProcess implements AutoCloseable {
     private final Map<Long,CompletableFuture<JsonObject>> pending=new ConcurrentHashMap<>();
     private final java.util.concurrent.atomic.AtomicLong ids=new java.util.concurrent.atomic.AtomicLong();
     private final Consumer<JsonObject> events;
+    private final Consumer<JsonObject> isolatedFixtureErrorObserver;
     private volatile boolean closing,readerEnded;
     private final java.util.concurrent.atomic.AtomicBoolean stopStarted=new java.util.concurrent.atomic.AtomicBoolean();
     private final CompletableFuture<Boolean> stopped=new CompletableFuture<>();
@@ -45,7 +46,12 @@ final class CodexProcess implements AutoCloseable {
     static Map<String,?> turnParams(String thread,String text){return Map.of("threadId",thread,"input",List.of(Map.of("type","text","text",text)));}
 
     CodexProcess(List<String> command, Path home, Consumer<JsonObject> events) throws IOException {
+        this(command,home,events,null);
+    }
+    // Only the native no-account test fixture supplies an observer; ordinary sessions never expose raw upstream errors.
+    CodexProcess(List<String> command, Path home, Consumer<JsonObject> events, Consumer<JsonObject> isolatedFixtureErrorObserver) throws IOException {
         this.events=events;
+        this.isolatedFixtureErrorObserver=isolatedFixtureErrorObserver;
         Files.createDirectories(home);
         var builder=new ProcessBuilder(command).directory(home.toFile());
         builder.environment().keySet().removeIf(key->Set.of("OPENAI_API_KEY","CODEX_API_KEY","OPENAI_BASE_URL","OPENAI_ORG_ID","OPENAI_PROJECT_ID","CODEX_HOME").contains(key.toUpperCase(Locale.ROOT)));
@@ -76,7 +82,11 @@ final class CodexProcess implements AutoCloseable {
                 if(message.has("id")) {
                     var future=pending.remove(message.get("id").getAsLong());
                     if(future!=null) {
-                        if(message.has("error")) future.completeExceptionally(new RequestFailure("request",message.get("error").isJsonObject()?message.getAsJsonObject("error"):new JsonObject()));
+                        if(message.has("error")) {
+                            JsonObject error=message.get("error").isJsonObject()?message.getAsJsonObject("error"):new JsonObject();
+                            if(isolatedFixtureErrorObserver!=null)try{isolatedFixtureErrorObserver.accept(error.deepCopy());}catch(RuntimeException ignored){}
+                            future.completeExceptionally(new RequestFailure("request",error));
+                        }
                         else future.complete(message.has("result")&&message.get("result").isJsonObject()?message.getAsJsonObject("result"):new JsonObject());
                     }
                 } else if(message.has("method")) events.accept(message);

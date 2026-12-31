@@ -241,7 +241,13 @@ class CodexProtocolTest {
         assertTrue(executable.startsWith(tools));
         Path home=Files.createDirectory(fixture.resolve("empty-account"));
         Path staging=Files.createDirectory(fixture.resolve("staging"));
-        try(var process=new CodexProcess(CodexProcess.command(executable),home,ignored->{})){
+        try(var process=new CodexProcess(CodexProcess.command(executable),home,ignored->{},error->{
+            // This process has an empty account home and never sends a model turn.
+            // Keep diagnostic output bounded and redact obvious sensitive value patterns.
+            String message=CodexApprovals.string(error,"message").replaceAll("[\\r\\n\\p{Cntrl}]"," ")
+                    .replaceAll("(?i)(bearer\\s+|(?:token|secret|password|api[_-]?key)\\s*[:=]\\s*)[^\\s,;]+","$1[redacted]");
+            System.out.println("Isolated native error: "+message.substring(0,Math.min(1000,message.length())));
+        })){
             process.initialize();
             var account=process.request("account/read",Map.of("refreshToken",false)).get(35,TimeUnit.SECONDS);
             assertTrue(account.has("account")&&account.get("account").isJsonNull(),"Never reuse a personal Codex account");

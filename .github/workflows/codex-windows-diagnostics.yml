@@ -1,0 +1,30 @@
+name: Codex Windows native diagnostics
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-codex:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      FRAME_TEST_CODEX_NATIVE: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - name: Build the core dependency for the isolated native test
+        run: mvn -B -DskipTests install
+      - name: Run the real no-account Windows Codex tests
+        run: mvn -B -f extensions/codex/pom.xml test
+      - name: Compare a system-profile-local temporary directory on failure
+        if: failure()
+        shell: pwsh
+        run: |
+          $fixture = Join-Path $env:USERPROFILE ('frame-native-diagnostic-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $fixture | Out-Null
+          mvn -B -f extensions/codex/pom.xml '-Dtest=CodexProtocolTest#officialRuntimeNegotiatesWithoutAccountOrInference' "-DargLine=-Djava.io.tmpdir=$fixture" test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
