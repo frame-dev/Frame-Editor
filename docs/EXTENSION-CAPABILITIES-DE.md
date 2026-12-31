@@ -409,3 +409,7 @@ Teste mit JUnit gültige Verschachtelung, leere Dateien, ungültig abgeschlossen
 ## Ergänzung: Werkzeugfenster beim ausdrücklichen Aktivieren
 
 "context.onExplicitEnable(Runnable action)" registriert während der Aktivierung einen Callback. Er läuft auf dem EDT erst nach erfolgreichem ausdrücklichem Aktivieren durch den Benutzer. Damit lässt sich z. B. das eigene Chat-Panel automatisch rechts öffnen. Beim normalen Programmstart, Profilwechsel oder Update wird der Callback nicht ausgeführt. Vorhandene Docking-Einstellungen bleiben gültig; das Öffnen eines Panels darf keine automatische Anmeldung oder Übertragung von Projektdaten auslösen.
+
+## Ergänzung: Überprüfung mehrerer KI-Änderungen
+
+Frame Editor 1.0.3 bietet eine gemeinsame sichere Transaktion für Codex und Copilot: Vorschläge werden im isolierten Projektstand erzeugt und erst über Apply selected auf ausdrücklich ausgewählte Dateien angewandt. Der Diff pro Datei, Select all, Clear selection, Discard proposal und erneutes Öffnen eines ausstehenden Reviews sorgen für Übersicht. Ungültige, nachträglich geänderte oder ungespeicherte Zielinhalte werden nicht überschrieben. Die Chat-Panels liegen standardmässig rechts; der Zugang bleibt über die Activity Bar und Extension Actions. Benutzerbestätigte zusätzliche Codex-Berechtigungen sind auf den verifizierten Einzelfall oder den aktuellen Turn begrenzt; es gibt keinen unbeschränkten Fallback.

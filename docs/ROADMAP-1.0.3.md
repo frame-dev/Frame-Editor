@@ -28,6 +28,11 @@ Make Frame a broadly extensible editor platform, not just a host for language se
 - Include a managed XML Language Server in the core editor, including Maven POM files, with genuine completion and diagnostics tests.
 - Expose a general clickable indentation control in the bottom-right editor status bar. Offer 1, 2, 3 and 4 spaces; XML and YAML default to two, with user-configurable indentation. Retain existing Java and other language defaults and preferences.
 
+## Assistant editing and review (2026-12-31)
+
+- Codex and Copilot chat panels dock on the right; expose their actions through the left activity rail and Extension Actions menu, not duplicate top toolbar buttons.
+- Codex Edit uses the official Windows MXC backend to enforce a staged project workspace, with normal project-scoped commands permitted. Verify approval reviewer is the user; prompt for supported exact additional file reads/current-turn grants and managed-host network requests/one-time grants. Unsupported broader or unsandboxed access, outside writes, and blanket/persistent grants remain denied.
+- Both assistants offer a clear pending review, before/after comparison, file-selection checkboxes, explicit Apply selected and Discard. Closing the review leaves the proposal pending; unselected files remain unchanged after apply. Shared transaction checks protect dirty, changed or unsafe targets.
 ## Release sequence
 
 - Official Plugin Discovery and installable and uninstallable browser

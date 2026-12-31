@@ -13,6 +13,9 @@
 
 - Use the official Codex MXC Windows sandbox for confined Edit sessions, verify the selected staged project root and permissions before every turn, and report readiness without requiring the legacy elevated sandbox setup.
 
+- In Codex Edit, normal isolated project operations use the verified restricted sandbox; supported exact additional regular-file reads are confirmed by the user for the current turn, and official managed-host network requests require one-time approval. Unsupported broad grants, outside writes and unsandboxed commands remain denied.
+- Keep Codex and Copilot actions in the Extension Actions menu and left activity rail without duplicate top-toolbar buttons. Review multi-file proposals with a file selection list, before/after panes, explicit Apply selected and Discard, and keep proposals pending when the review window closes.
+
 ### Language tooling and indentation
 - Fix JSON and YAML managed Node startup on Debian and schema completion matching for quoted values. Verify real separate LSPs, schema diagnostics and Ctrl+Space actions.
 - Add built-in, checksum-verified Eclipse LemMinX XML language server, including Maven POM schema completion and validation, with no global install required.

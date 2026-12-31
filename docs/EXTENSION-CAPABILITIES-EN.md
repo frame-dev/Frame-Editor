@@ -403,3 +403,7 @@ Use JUnit to test valid nesting, empty files, invalid balance and repeated forma
 ## Addendum: reveal a panel when explicitly enabled
 
 "context.onExplicitEnable(Runnable action)" registers a callback during activation. It runs on the EDT only after the user explicitly enables the extension successfully. For example, reveal the owned chat panel in the right dock. It does not run on ordinary startup, profile switches or updates. Existing docking preferences still apply; showing a panel must not automatically authenticate or send project data.
+
+## Addendum: reviewing multiple AI file changes
+
+Frame Editor 1.0.3 provides a shared safe transaction for Codex and Copilot: proposals are generated in an isolated project workspace and applied only to explicitly selected files using Apply selected. Per-file before/after comparisons, Select all, Clear selection, Discard proposal and the ability to reopen a pending review keep changes manageable. Invalid, stale or dirty targets are not overwritten. Chat panels default to the right dock, accessed from the activity rail and Extension Actions. User-approved additional Codex permissions remain scoped to a verified one-time request or current turn; there is no unrestricted fallback.
