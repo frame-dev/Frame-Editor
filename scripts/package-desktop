@@ -80,6 +80,14 @@ if [[ "$os" == Darwin ]]; then
 else
     test -x "$image/lib/runtime/bin/java"
     cp THIRD-PARTY-NOTICES.txt LICENSE.txt "$image/"
+    # Portable Linux executables do not carry file-manager icons. Include a branded
+    # PNG and an explicit, non-overwriting installer that creates a desktop entry
+    # with the correct absolute paths once the user extracts the archive.
+    cp "$stage/Frame.png" "$image/FrameEditor.png"
+    install -m 0755 scripts/install-linux-desktop-entry "$image/install-desktop-entry"
+    bash scripts/test-linux-desktop-entry
+    XDG_DATA_HOME="$stage/desktop-menu-test" "$image/install-desktop-entry" --menu
+    test -f "$stage/desktop-menu-test/applications/ch.framedev.editor.portable.desktop"
     "$image/lib/runtime/bin/java" -Djava.awt.headless=true -jar "$image/lib/app/FrameEditor.jar" --self-test
     verify_memory_launch "$image/lib/runtime/bin/java" "$image/lib/app/FrameEditor.jar"
     tar -C "$stage" -czf "$out/FrameEditor-Linux-$(uname -m).tar.gz" "$name"

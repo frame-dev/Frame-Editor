@@ -12,6 +12,17 @@ public final class HelloExtension implements FrameExtension {
     public void activate(ExtensionContext context) throws Exception {
         context.registerSetting(LOG_FILE_EVENTS);
 
+        // The new host automatically applies this bundled syntax to .hello/.hscript files.
+        try (var in = getClass().getResourceAsStream("/languages/HelloScript.yml")) {
+            if (in == null) throw new java.io.IOException("Missing HelloScript syntax");
+            try {
+                context.registerSyntax(new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            } catch (UnsupportedOperationException | NoSuchMethodError olderHost) {
+                // This sample still works on its declared minimum host, where
+                // automatic syntax registration is not yet available.
+            }
+        }
+
         try (var in = getClass().getResourceAsStream("/themes/HelloPurple.yml")) {
             if (in != null) context.registerTheme(new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
         }

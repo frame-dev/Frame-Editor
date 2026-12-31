@@ -11,6 +11,7 @@ import java.time.Duration;
 import java.util.*;
 import java.util.zip.*;
 import org.apache.commons.compress.archivers.tar.*;
+import org.apache.commons.compress.archivers.sevenz.*;
 import org.tukaani.xz.XZInputStream;
 
 /** Verified, platform-specific tools installed without modifying the system or global PATH. */
@@ -105,6 +106,8 @@ public final class ManagedToolDownloads {
                             zip.closeEntry();
                         }
                     }
+                } else if (name.endsWith(".7z")) {
+                    extractSevenZ(archive, payload);
                 } else if (name.endsWith(".tar.gz") || name.endsWith(".tgz") || name.endsWith(".tar.xz")) {
                     try (var raw = Files.newInputStream(archive);
                             var compressed = name.endsWith(".xz") ? new XZInputStream(raw) : new GZIPInputStream(raw);
@@ -144,6 +147,28 @@ public final class ManagedToolDownloads {
         }
     }
 
+    /** Extract portable upstream 7-Zip tool archives without invoking an external extractor. */
+    static void extractSevenZ(Path archive, Path payload) throws IOException {
+        try (var seven = SevenZFile.builder().setPath(archive).setMaxMemoryLimitKiB(256 * 1024).get()) {
+            long[] total = {0};
+            int entries = 0;
+            for (SevenZArchiveEntry entry; (entry = seven.getNextEntry()) != null;) {
+                if (++entries > 100_000 || entry.isAntiItem()) throw new IOException("Invalid managed 7-Zip archive");
+                Path out = safe(payload, entry.getName());
+                if (entry.isDirectory()) { Files.createDirectories(out); continue; }
+                if (entry.getSize() < 0 || entry.getSize() > EXTRACT_LIMIT - total[0])
+                    throw new IOException("Managed package exceeds extraction limit");
+                // Write only ordinary files, never materialize archive links or metadata.
+                writeEntry(new InputStream() {
+                    @Override public int read() throws IOException { return seven.read(); }
+                    @Override public int read(byte[] data, int offset, int length) throws IOException {
+                        return seven.read(data, offset, length);
+                    }
+                }, out, total);
+            }
+        }
+    }
+
     static Path safe(Path root, String name) throws IOException {
         if (name == null || name.isBlank() || name.contains(":") || name.contains("\0")) throw new IOException("Invalid archive entry");
         String normalized = name.replace('\\','/');
@@ -165,7 +190,7 @@ public final class ManagedToolDownloads {
         // digest still lives in the marker; a compact-name collision fails closed.
         String digest = hash.toLowerCase(Locale.ROOT);
         String normal = "package-" + (algorithm.equals("SHA-512") ? digest.substring(0, 48) : digest);
-        if (os.equals("windows") && base.resolve(normal).resolve(executable).toAbsolutePath().toString().length() > 230)
+        if (os.equals("windows") && (executable.startsWith("rubyinstaller-") || base.resolve(normal).resolve(executable).toAbsolutePath().toString().length() > 230))
             return "p-" + digest.substring(0, 24);
         return normal;
     }
@@ -180,6 +205,17 @@ public final class ManagedToolDownloads {
             throw new IOException("A managed download requires an HTTPS URL and pinned " + artifact.algorithm());
         Path relative = safe(Path.of("frame-tool-check").toAbsolutePath(), artifact.executable());
         if (relative.getFileName() == null) throw new IOException("Invalid managed executable");
+    }
+
+    /** Verify a non-executable upstream package (e.g. a gem) before package-manager installation. */
+    static void fetchPinned(String url, String sha256, Path destination) throws Exception {
+        Path target = destination.toAbsolutePath().normalize();
+        Path tools = toolsRoot().toRealPath();
+        if (!target.getParent().toRealPath().startsWith(tools) || Files.exists(target, LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("Invalid managed package destination");
+        var spec = new DownloadSpec(os(), arch(), url, sha256, target.getFileName().toString(), "SHA-256");
+        validate(spec);
+        download(spec, target);
     }
 
     private static void download(DownloadSpec artifact, Path archive) throws Exception {

@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Isolated regression fixture: never touches the real desktop or user app menu.
+set -euo pipefail
+source_dir=$(cd -- "$(dirname -- "$0")" && pwd -P)
+stage=$(mktemp -d)
+trap 'rm -rf -- "$stage"' EXIT
+root="$stage/Portable Frame"
+mkdir -p "$root/bin" "$stage/data" "$stage/home"
+export HOME="$stage/home" XDG_DATA_HOME="$stage/data"
+cp -- "$source_dir/install-linux-desktop-entry" "$root/install-desktop-entry"
+chmod +x "$root/install-desktop-entry"
+printf '#!/bin/sh\nexit 0\n' > "$root/bin/FrameEditor"
+chmod +x "$root/bin/FrameEditor"
+# PNG contents are not opened by the desktop installer; packaged images use the actual Frame icon.
+printf 'fixture icon\n' > "$root/FrameEditor.png"
+"$root/install-desktop-entry"
+entry="$XDG_DATA_HOME/applications/ch.framedev.editor.portable.desktop"
+[[ -f "$entry" ]]
+grep -Fx "Exec=\"$root/bin/FrameEditor\"" "$entry"
+grep -Fx "Icon=$root/FrameEditor.png" "$entry"
+"$root/install-desktop-entry" # idempotent
+"$root/install-desktop-entry" --here
+[[ -x "$root/Frame Editor.desktop" ]]
+cmp -- "$entry" "$root/Frame Editor.desktop"
+printf 'foreign launcher\n' > "$entry"
+if "$root/install-desktop-entry"; then
+    echo "Unexpected overwrite success" >&2; exit 1
+fi
+grep -Fx 'foreign launcher' "$entry"
+rm -- "$entry"
+ln -s -- "$root/Frame Editor.desktop" "$entry"
+if "$root/install-desktop-entry"; then
+    echo "Unexpected symlink overwrite success" >&2; exit 1
+fi
+[[ -L "$entry" ]]
+# GIO may reject a literal percent in the executable path even when doubled in
+# accordance with the spec. Fail with a useful hint rather than a dead shortcut.
+bad="$stage/Portable Frame 100%"
+mkdir -p "$bad/bin"
+cp -- "$root/install-desktop-entry" "$bad/install-desktop-entry"
+cp -- "$root/bin/FrameEditor" "$bad/bin/FrameEditor"
+cp -- "$root/FrameEditor.png" "$bad/FrameEditor.png"
+if "$bad/install-desktop-entry" --here; then
+    echo "Unexpected unsupported path success" >&2; exit 1
+fi
+[[ ! -e "$bad/Frame Editor.desktop" ]]
+echo 'Portable desktop entry regression verified'

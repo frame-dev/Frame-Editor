@@ -14,7 +14,7 @@ html: [vscode-html-language-server, --stdio]
 css: [vscode-css-language-server, --stdio]
 shellscript: [bash-language-server, start]
 
-# Additional language servers; install the corresponding executable first.
+# Additional servers; enabled extensions can provision supported binaries/SDKs automatically.
 toml: [taplo, lsp, stdio]
 kotlin: [kotlin-language-server]
 php: [intelephense, --stdio]

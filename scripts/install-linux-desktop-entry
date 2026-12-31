@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Register a portable Frame Editor image after extraction. No sudo or system changes.
+set -euo pipefail
+
+case "${1:---menu}" in
+    --menu) mode=menu ;;
+    --here) mode=here ;;
+    -h|--help)
+        echo "Usage: $0 [--menu|--here]"
+        echo "  --menu  Register in your application menu (default)."
+        echo "  --here  Create a launcher with the Frame icon next to this executable."
+        exit 0 ;;
+    *) echo "Unknown option: $1" >&2; exit 2 ;;
+esac
+[[ $# -le 1 ]] || { echo "Use one option at a time." >&2; exit 2; }
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+launcher="$root/bin/FrameEditor"
+icon="$root/FrameEditor.png"
+[[ -f "$launcher" && -x "$launcher" && -f "$icon" ]] || {
+    echo "Frame executable or icon missing. Extract the complete Linux archive first (preserving its executable permissions)." >&2
+    exit 1
+}
+# Desktop Entry Exec values are not shell commands. Quote spaces; reject characters
+# requiring special escaping (some desktop parsers reject escaped literal percent signs
+# in executable paths) so a relocated package cannot inject a second command or key.
+if [[ $root =~ [[:cntrl:]] ]]; then
+    echo "Use an extraction directory without control characters." >&2; exit 1
+fi
+for bad in '\' '"' '$' '%' "$(printf '\140')"; do
+    if [[ "$root" == *"$bad"* ]]; then
+        echo "Use an extraction directory without backslashes, quotes, dollar signs, percent signs or backticks." >&2; exit 1
+    fi
+done
+exec_path=$launcher
+
+if [[ "$mode" == menu ]]; then
+    directory="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+    [[ "$directory" == /* ]] || { echo "XDG_DATA_HOME must be absolute." >&2; exit 1; }
+    name=ch.framedev.editor.portable.desktop
+    permissions=0644
+else
+    directory="$root"
+    name='Frame Editor.desktop'
+    permissions=0755
+fi
+mkdir -p -- "$directory"
+target="$directory/$name"
+tmp=$(mktemp -- "$directory/.frame-editor.XXXXXXXX")
+trap 'rm -f -- "$tmp"' EXIT
+cat > "$tmp" <<EOF
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Frame Editor
+Comment=Portable Frame Editor
+Exec="$exec_path"
+TryExec=$launcher
+Icon=$icon
+Terminal=false
+Categories=Development;IDE;
+StartupNotify=true
+EOF
+if command -v desktop-file-validate >/dev/null 2>&1; then
+    # validate expects a desktop filename; the final entry's name has that suffix.
+    validation_dir=$(mktemp -d -- "$directory/.frame-validate.XXXXXXXX")
+    cp -- "$tmp" "$validation_dir/$name"
+    if ! desktop-file-validate "$validation_dir/$name"; then
+        rm -- "$validation_dir/$name"; rmdir -- "$validation_dir"; exit 1
+    fi
+    rm -- "$validation_dir/$name"; rmdir -- "$validation_dir"
+fi
+chmod "$permissions" "$tmp"
+if [[ -e "$target" || -L "$target" ]]; then
+    if [[ -f "$target" && ! -L "$target" ]] && cmp -s -- "$tmp" "$target"; then
+        echo "Launcher already registered: $target"
+        exit 0
+    fi
+    echo "Refusing to replace existing launcher: $target" >&2
+    echo "Choose another location or remove/update that entry yourself before retrying." >&2
+    exit 1
+fi
+# Same-directory hard link creation is atomic and never overwrites another entry.
+ln -T -- "$tmp" "$target" || { echo "Could not safely create launcher: $target" >&2; exit 1; }
+echo "Created launcher: $target"
+if [[ "$mode" == here ]]; then
+    echo "Some desktops require marking .desktop launchers trusted in the file manager before opening or showing their icon."
+fi

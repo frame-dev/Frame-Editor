@@ -15,6 +15,53 @@ public record Language(
         String name, List<String> extensions, Set<String> keywords, Map<Pattern, Integer> rules) {
     private static final Set<String> CONSTANTS = Set.of("true", "false", "null");
 
+    /** Validate a bounded, concrete extension-owned definition using the same YAML grammar as local languages. */
+    public static Language fromExtensionYaml(String yaml) {
+        if (yaml == null || yaml.isBlank() || yaml.length() > 65_536)
+            throw new IllegalArgumentException("Syntax YAML must contain at most 65536 characters");
+        Yaml definition = Yaml.parse(yaml);
+        if (!Set.of("name", "extensions", "keywords", "comments", "strings", "rules")
+                .containsAll(definition.data().keySet()))
+            throw new IllegalArgumentException("Unknown syntax YAML field");
+        String name = definition.str("name").strip();
+        if (name.length() > 80 || name.chars().anyMatch(Character::isISOControl))
+            throw new IllegalArgumentException("Invalid syntax language name");
+        List<String> extensions = definition.list("extensions");
+        if (extensions.isEmpty() || extensions.size() > 64)
+            throw new IllegalArgumentException("Declare between 1 and 64 concrete file extensions");
+        var normalized = new LinkedHashSet<String>();
+        for (String ext : extensions) {
+            if (!ext.matches("[a-zA-Z0-9][a-zA-Z0-9_+\\-]{0,63}") ||
+                    !normalized.add(ext.toLowerCase(Locale.ROOT)))
+                throw new IllegalArgumentException("Invalid or duplicate syntax extension: " + ext);
+        }
+        if (definition.data().containsKey("keywords"))
+            boundedStrings(definition.list("keywords"), 4096, 128, "keywords");
+        if (definition.data().containsKey("strings"))
+            boundedStrings(definition.list("strings"), 16, 16, "strings");
+        if (definition.data().containsKey("comments")) {
+            var comments = definition.group("comments");
+            if (!comments.data().keySet().equals(Set.of("line")) || comments.str("line").length() > 32)
+                throw new IllegalArgumentException("Expected a concrete line comment delimiter");
+        }
+        if (definition.data().containsKey("rules")) {
+            var rules = definition.group("rules");
+            if (rules.data().size() > 64) throw new IllegalArgumentException("Too many syntax regex rules");
+            for (String rule : rules.data().keySet()) {
+                if (rule.isBlank() || rule.length() > 64 || rules.str(rule).length() > 4096)
+                    throw new IllegalArgumentException("Invalid syntax regex rule: " + rule);
+            }
+        }
+        Language parsed = from(definition); // Compiles the regexes and retains their declaration order.
+        return new Language(name, List.copyOf(normalized), Set.copyOf(parsed.keywords()),
+                Collections.unmodifiableMap(new LinkedHashMap<>(parsed.rules())));
+    }
+
+    private static void boundedStrings(List<String> values, int count, int length, String field) {
+        if (values.size() > count || values.stream().anyMatch(value -> value.length() > length))
+            throw new IllegalArgumentException("Too many or excessive syntax " + field);
+    }
+
     public static Language from(Yaml y) {
         Map<Pattern, Integer> rules = new LinkedHashMap<>();
         if (y.data().containsKey("comments"))

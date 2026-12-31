@@ -35,6 +35,7 @@ class CodexCancellationTest {
             var run=CodexExtension.class.getDeclaredMethod("runTurn",Path.class,List.class,String.class,boolean.class);run.setAccessible(true);
             var worker=Thread.startVirtualThread(()->{try{run.invoke(extension,project,List.of(source),"fixture",false);}catch(Exception ex){throw new RuntimeException(ex);}});
             await(()->Boolean.TRUE.equals(field(extension,"turnAccepted")));
+            assertEquals("Working",edt(()->((JLabel)field(extension,"turnBadge")).getText()));
             Path stage=((ProjectEditSession)field(extension,"session")).stagingRoot();assertTrue(Files.isDirectory(stage));
             Path outside=Files.writeString(root.resolve("fixture.txt"),"fixture only");
             var request=new Gson().toJsonTree(Map.of("method","item/permissions/requestApproval","params",Map.of(
@@ -51,6 +52,7 @@ class CodexCancellationTest {
             await(()->!Boolean.TRUE.equals(field(extension,"busy"))&&!Boolean.TRUE.equals(field(extension,"runningStage")));
             assertFalse(transport.connected());assertFalse(Files.exists(stage));assertEquals("unchanged",Files.readString(source));
             assertTrue(edt(()->((JButton)field(extension,"connect")).isEnabled()));assertTrue(edt(()->((JTextArea)field(extension,"state")).getText().contains("Cancelled")));
+            assertEquals("Cancelled",edt(()->((JLabel)field(extension,"turnBadge")).getText()));
             worker.join(1000);assertFalse(worker.isAlive());
             // A replacement connection can now send a fresh request, and the old
             // worker cannot reset the new busy/connection globals.

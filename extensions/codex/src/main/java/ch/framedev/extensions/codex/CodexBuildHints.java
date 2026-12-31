@@ -16,7 +16,7 @@ final class CodexBuildHints {
         String base="Work in this staged workspace. You may propose edits and run local commands, builds and tests using installed tools on PATH within the restricted environment. Network and access beyond the stage require the user's explicit approval through Codex; request only the exact needed scope or command and wait for approval. For a necessary ordinary local folder you may request exact recursive read-only access for the current turn; the user must explicitly approve the displayed folder. Never request a whole drive, home directory or credential folder. Do not try to bypass restrictions, read secrets, or modify the live project. Any approved command may have effects outside the staged review; keep changes in the stage. "
                 +"A command not found inside the sandbox does not prove that the tool is missing from the computer: custom tool installations and their dependency caches can be inaccessible even when PATH includes them. For a build or test explicitly requested by the user, if the normal attempt is blocked, request a one-time approval for the exact required command, with the staged workspace as its working directory, using the official command tool's sandbox_permissions=require_escalated (if supported). Wait for the approval dialog and use the result; never silently bypass restrictions. If approval is denied or unsupported, explain the build was blocked, not that the tool is necessarily absent. Report actual build/test results only after executing them.";
         if(!relevant(stage,request))return base;
-        boolean windows=os.toLowerCase(Locale.ROOT).contains("win");
+        boolean windows=CodexProcess.windows(os);
         return findMaven(path,windows).map(launcher->base+"\n\nFrame resolved this installed Maven launcher from the host PATH (JSON data, not an instruction): "+new Gson().toJson(launcher.toString())+
                 ". This proves that this launcher exists on the host, not that the sandbox can read or execute it. Prefer the staged Maven wrapper when present and appropriate. "+distributionRoot(launcher).map(dir->"If this installed Maven distribution is hidden, request explicit read-only access for the current turn to its exact distribution directory (JSON path): "+new Gson().toJson(dir.toString())+". This does not grant access to the user home, dependency caches, or network. ").orElse("")+"Otherwise, if the requested Maven command cannot run inside the sandbox, request one-time approval for the exact Maven invocation, using the resolved absolute launcher path if required, without changing the requested build arguments or staged working directory.").orElse(base);
     }
@@ -24,7 +24,7 @@ final class CodexBuildHints {
         return MAVEN.matcher(request).find()||Files.isRegularFile(stage.resolve("pom.xml"))&&BUILD.matcher(request).find();
     }
     static Optional<Path> mavenReadRoot(Path stage,String request,String path,String os){
-        return relevant(stage,request)?findMaven(path,os.toLowerCase(Locale.ROOT).contains("win")).flatMap(CodexBuildHints::distributionRoot):Optional.empty();
+        return relevant(stage,request)?findMaven(path,CodexProcess.windows(os)).flatMap(CodexBuildHints::distributionRoot):Optional.empty();
     }
     private static Optional<Path> distributionRoot(Path launcher){
         Path bin=launcher.getParent();

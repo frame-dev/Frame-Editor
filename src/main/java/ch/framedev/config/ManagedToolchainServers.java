@@ -17,7 +17,10 @@ public final class ManagedToolchainServers {
     static final String GOPLS = "v0.25.0";
     static final String DART = "3.14.5";
     static final String DOTNET = "11.0.101";
+    static final String RUBY_INSTALLER = "3.4.13-1";
     static final String RUBY_LSP = "0.26.11";
+    static final String RUBY_PROTOCOL = "3.17.0.6";
+    static final String RUBY_PROTOCOL_SHA = "5ef2c0c138f8267e1bc631d3328347d354f96724b0af22f2c79516120443b7f0";
     static final String RUBY_LSP_SHA = "4cc8f1587237ff8c9031680b5491df901a82559eeaa1ae96863ffe700b32583d";
     private static final boolean WINDOWS = File.separatorChar == '\\';
     private static final Map<String,String> COMMANDS = Map.of(
@@ -292,32 +295,109 @@ public final class ManagedToolchainServers {
         return pin;
     }
 
+    /** Digests from the upstream RubyInstaller-3.4.13-1 GitHub release asset metadata. */
+    static ManagedArtifact rubyArtifact(String os, String arch) {
+        if (!"windows".equals(os)) return null;
+        String hash = switch (arch) {
+            case "x64" -> "228d698c2311dee6207017634faac64a07b7208cdc7a6a50972c4b19d9153a42";
+            case "arm64" -> "1eadf2d39e17d2b3d3d7e6ee59da7f97220f96b1fe9eda8938e1c1f4dcdc8fdb";
+            default -> null;
+        };
+        if (hash == null) return null;
+        String prefix = "rubyinstaller-" + RUBY_INSTALLER + "-" + (arch.equals("arm64") ? "arm" : arch);
+        return new ManagedArtifact(os, arch,
+                "https://github.com/oneclick/rubyinstaller2/releases/download/RubyInstaller-" + RUBY_INSTALLER + "/" + prefix + ".7z",
+                hash, prefix + "/bin/ruby.exe");
+    }
+
+    static Path rubyRuntime(Path preferred) throws Exception {
+        if (preferred != null) return preferred;
+        var artifact = rubyArtifact(ManagedToolDownloads.os(), ManagedToolDownloads.arch());
+        if (artifact == null) throw new IOException("No verified portable Ruby runtime for this operating system/architecture. Install Ruby 3.0+ with RubyGems from https://www.ruby-lang.org/en/downloads/, then retry.");
+        // Ruby loads deeply nested stdlib/gem files through legacy Windows path APIs.
+        return ManagedToolDownloads.install(artifact, ManagedToolDownloads.toolsRoot().resolve("ruby"));
+    }
+
     private static String installRuby(Path stage, Path previous) throws Exception {
-        Path ruby = require("ruby", "Install Ruby 3.0+ with RubyGems from https://www.ruby-lang.org/en/downloads/.");
+        Path ruby;
+        try { ruby = Runners.executable("ruby"); }
+        catch (NoSuchFileException missing) { ruby = rubyRuntime(null); }
+        // Explicit configured executable errors propagate; never silently ignore them.
+        return installRuby(stage, previous, ruby);
+    }
+
+    static String installRuby(Path stage, Path previous, Path ruby) throws Exception {
         String version = run(stage, List.of(ruby.toString(), "-e", "print RUBY_VERSION"), Map.of(), 15).strip();
         if (!version.matches("[0-9]+\\.[0-9]+\\.[0-9]+.*") || Integer.parseInt(version.split("\\.")[0]) < 3)
             throw new IOException("Ruby LSP requires Ruby 3.0 or later. Found " + version);
-        String pin = "ruby-lsp-" + RUBY_LSP + "-ruby-" + version + "-launcher2";
+        String pin = "ruby-lsp-" + RUBY_LSP + "-ruby-" + version + "-launcher3";
         if (same(previous, pin)) return null;
         Path gems = stage.resolve("gems"), bin = stage.resolve("bin");
         Files.createDirectories(gems); Files.createDirectories(bin);
-        String defaults = run(stage, List.of(ruby.toString(), "-rrubygems", "-e", "puts Gem.path"), Map.of(), 15);
+        var portableArtifact = rubyArtifact(ManagedToolDownloads.os(), ManagedToolDownloads.arch());
+        Path verifiedPortable = portableArtifact == null ? null : ManagedToolDownloads.available(portableArtifact, ManagedToolDownloads.toolsRoot().resolve("ruby"));
+        boolean portable = verifiedPortable != null && ruby.toRealPath().equals(verifiedPortable.toRealPath());
+        // RubyInstaller includes verified compatible native gems (Prism and RBS). Reuse
+        // those rather than fetching newer source gems that require an external DevKit.
+        // For a managed runtime never include the host user's gem paths.
+        String defaults = run(stage, List.of(ruby.toString(), "-rrubygems", "-e",
+                portable ? "puts Gem.default_dir" : "puts Gem.path"), Map.of("RUBYOPT", "", "RUBYLIB", ""), 15);
         String paths = gems + File.pathSeparator + String.join(File.pathSeparator, defaults.lines().filter(s -> !s.isBlank()).toList());
         var gemCommand = List.of(ruby.toString(), "-rrubygems/gem_runner", "-e", "Gem::GemRunner.new.run(ARGV)", "--");
-        var gemEnv = Map.of("GEM_HOME", gems.toString(), "GEM_PATH", gems.toString(),
-                "GEM_SPEC_CACHE", stage.resolve("spec-cache").toString());
-        var install = new ArrayList<>(gemCommand);
-        install.addAll(List.of("install", "ruby-lsp", "--norc", "--version", RUBY_LSP, "--install-dir", gems.toString(),
-                "--bindir", bin.toString(), "--no-document", "--clear-sources", "--source", "https://rubygems.org"));
-        run(stage, install, gemEnv, 300);
-        // RubyGems caches the exact remote gem it installed. Verify its official digest before activation.
-        Path packageFile = gems.resolve("cache/ruby-lsp-" + RUBY_LSP + ".gem");
-        String digest = HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
-                .digest(Files.readAllBytes(packageFile)));
-        if (!RUBY_LSP_SHA.equalsIgnoreCase(digest)) throw new IOException("Ruby LSP package checksum mismatch");
+        var gemEnv = Map.of("GEM_HOME", gems.toString(), "GEM_PATH", portable ? paths : gems.toString(),
+                "GEM_SPEC_CACHE", stage.resolve("spec-cache").toString(), "RUBYOPT", "", "RUBYLIB", "");
+        // Download verified packages directly; no install hooks execute before the digest check.
+        Path packageFile = stage.resolve("ruby-lsp-" + RUBY_LSP + ".gem");
+        ManagedToolDownloads.fetchPinned("https://rubygems.org/downloads/" + packageFile.getFileName(), RUBY_LSP_SHA, packageFile);
+        if (portable) {
+            // The pinned RubyInstaller archive supplies native Prism/RBS and their dependencies.
+            // Explicitly check compatibility and loading first: RubyGems otherwise chooses a
+            // newer native source gem requiring an unavailable MSYS2 compiler on a fresh PC.
+            run(stage, List.of(ruby.toString(), "-rrubygems", "-e",
+                    "gem 'prism', '>= 1.2', '< 2.0'; require 'prism'; gem 'rbs', '>= 3', '< 5'; require 'rbs'"), gemEnv, 30);
+            Path protocol = stage.resolve("language_server-protocol-" + RUBY_PROTOCOL + ".gem");
+            ManagedToolDownloads.fetchPinned("https://rubygems.org/downloads/" + protocol.getFileName(), RUBY_PROTOCOL_SHA, protocol);
+            // Protocol gem has no runtime dependencies; other requirements are verified above.
+            for (Path local : List.of(protocol, packageFile)) {
+                var install = new ArrayList<>(gemCommand);
+                install.addAll(List.of("install", local.toString(), "--norc", "--local", "--ignore-dependencies",
+                        "--install-dir", gems.toString(), "--bindir", bin.toString(), "--no-document"));
+                run(stage, install, gemEnv, 60);
+            }
+            // RubyGems activation independently resolves/checks all declared dependencies.
+            run(stage, List.of(ruby.toString(), "-rrubygems", "-e",
+                    "gem 'ruby-lsp', '" + RUBY_LSP + "'; require 'language_server/protocol'"), gemEnv, 30);
+        } else {
+            var install = new ArrayList<>(gemCommand);
+            install.addAll(List.of("install", packageFile.toString(), "--norc", "--install-dir", gems.toString(),
+                    "--bindir", bin.toString(), "--no-document", "--minimal-deps", "--clear-sources", "--source", "https://rubygems.org"));
+            run(stage, install, gemEnv, 300);
+        }
         Path server = bin.resolve("ruby-lsp");
-        launcherPaths(stage, "ruby-lsp", List.of(ruby.toString(), server.toString()),
-                Map.of("GEM_HOME", gems.toString(), "GEM_PATH", paths), List.of(bin, ruby.getParent()), List.of(server, ruby));
+        var launcherEnv = new LinkedHashMap<String,String>(Map.of("GEM_HOME", gems.toString(), "GEM_PATH", paths));
+        var launchCommand = new ArrayList<>(List.of(ruby.toString()));
+        if (portable) {
+            // Ruby LSP normally creates a project .ruby-lsp bundle and may fetch or compile
+            // newer native gems on startup. Use an isolated locked server bundle instead.
+            // It still analyzes project source, but project-specific gem analysis needs a
+            // compatible explicitly configured Ruby/toolchain and its project bundle.
+            Path gemfile = stage.resolve("Gemfile");
+            String bundle = "source 'https://rubygems.org'\n" +
+                    "gem 'ruby-lsp', '" + RUBY_LSP + "'\n" +
+                    "gem 'language_server-protocol', '" + RUBY_PROTOCOL + "'\n" +
+                    "gem 'prism', '1.5.3'\ngem 'rbs', '3.8.0'\n";
+            Files.writeString(gemfile, bundle);
+            launcherEnv.put("BUNDLE_GEMFILE", gemfile.toString());
+            launcherEnv.put("BUNDLE_APP_CONFIG", stage.resolve("bundle-config").toString());
+            launcherEnv.put("RUBYOPT", ""); launcherEnv.put("RUBYLIB", "");
+            var lockEnv = new LinkedHashMap<>(launcherEnv);
+            lockEnv.put("BUNDLE_FROZEN", "false");
+            run(stage, List.of(ruby.toString(), ruby.getParent().resolve("bundle").toString(), "lock", "--local"), lockEnv, 45);
+            launcherEnv.put("BUNDLE_FROZEN", "true");
+            launchCommand.add("-rbundler/setup");
+        }
+        launchCommand.add(server.toString());
+        launcherPaths(stage, "ruby-lsp", launchCommand, launcherEnv, List.of(bin, ruby.getParent()), List.of(server, ruby));
         requireVersion(run(stage, List.of(script(stage, "ruby-lsp").toString(), "--version"), Map.of(), 30), RUBY_LSP);
         return pin;
     }

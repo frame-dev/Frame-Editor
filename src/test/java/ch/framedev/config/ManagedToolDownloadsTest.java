@@ -24,6 +24,7 @@ class ManagedToolDownloadsTest {
         assertEquals("p-"+digest.substring(0,24),compact);
         assertEquals("package-"+digest,ManagedToolDownloads.packageName("linux","SHA-256",digest,base,executable));
         assertEquals("package-"+digest,ManagedToolDownloads.packageName("windows","SHA-256",digest,Path.of("C:/FrameTools"),executable));
+        assertEquals("p-"+digest.substring(0,24), ManagedToolDownloads.packageName("windows","SHA-256",digest,Path.of("C:/FrameTools"),"rubyinstaller-3.4.13-1-x64/bin/ruby.exe"));
         if (ManagedToolDownloads.os().equals("windows")) {
             var artifact=new ch.framedev.extensions.ExtensionContext.ManagedArtifact("windows",ManagedToolDownloads.arch(),"https://example.invalid/runtime.zip",digest,executable);
             Path exe=base.resolve(compact).resolve(executable);
@@ -54,6 +55,27 @@ class ManagedToolDownloadsTest {
         assertThrows(IOException.class, () -> ManagedToolDownloads.safe(root, "C:/absolute"));
     }
 
+    @Test void extractsPortableSevenZButRejectsTraversal() throws Exception {
+        Path archive = home.resolve("portable.7z"), destination = Files.createDirectory(home.resolve("portable"));
+        try (var seven = new org.apache.commons.compress.archivers.sevenz.SevenZOutputFile(archive.toFile())) {
+            var entry = new org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry();
+            entry.setName("bin/ruby.exe");
+            seven.putArchiveEntry(entry); seven.write(new byte[]{1,2,3}); seven.closeArchiveEntry();
+            var empty = new org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry();
+            empty.setName("lib/empty"); seven.putArchiveEntry(empty); seven.closeArchiveEntry();
+        }
+        ManagedToolDownloads.extractSevenZ(archive, destination);
+        assertArrayEquals(new byte[]{1,2,3}, Files.readAllBytes(destination.resolve("bin/ruby.exe")));
+        assertEquals(0, Files.size(destination.resolve("lib/empty")));
+        Path malicious = home.resolve("malicious.7z");
+        try (var seven = new org.apache.commons.compress.archivers.sevenz.SevenZOutputFile(malicious.toFile())) {
+            var entry = new org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry();
+            entry.setName("../escaped-from-archive"); seven.putArchiveEntry(entry);
+            seven.write(1); seven.closeArchiveEntry();
+        }
+        assertThrows(IOException.class, () -> ManagedToolDownloads.extractSevenZ(malicious, destination));
+        assertFalse(Files.exists(home.resolve("escaped-from-archive")));
+    }
     @Test void sha512AdapterRejectsWrongDigestAndInsecureURLs() {
         String os = ManagedToolDownloads.os(), arch = ManagedToolDownloads.arch();
         Path base = ManagedToolDownloads.toolsRoot().resolve("sha512-test");

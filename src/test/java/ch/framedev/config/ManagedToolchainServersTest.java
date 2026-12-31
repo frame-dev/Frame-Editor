@@ -51,6 +51,22 @@ class ManagedToolchainServersTest {
         assertNull(ManagedToolchainServers.csharpPin(7));
     }
 
+    @Test void pinnedPortableRubyAndExplicitRuntimeSelection() throws Exception {
+        for (String arch : List.of("x64", "arm64")) {
+            var artifact = ManagedToolchainServers.rubyArtifact("windows", arch);
+            assertNotNull(artifact);
+            String prefix = "rubyinstaller-" + ManagedToolchainServers.RUBY_INSTALLER + "-" + (arch.equals("arm64") ? "arm" : arch);
+            assertEquals("windows", artifact.os()); assertEquals(arch, artifact.arch());
+            assertEquals("https://github.com/oneclick/rubyinstaller2/releases/download/RubyInstaller-" +
+                    ManagedToolchainServers.RUBY_INSTALLER + "/" + prefix + ".7z", artifact.url());
+            assertTrue(artifact.sha256().matches("[0-9a-f]{64}"));
+            assertEquals(prefix + "/bin/ruby.exe", artifact.executable());
+        }
+        assertNull(ManagedToolchainServers.rubyArtifact("linux", "x64"));
+        assertNull(ManagedToolchainServers.rubyArtifact("windows", "x86"));
+        Path selected = root.resolve("custom-ruby");
+        assertEquals(selected, ManagedToolchainServers.rubyRuntime(selected)); // never replace an explicit runtime
+    }
     @Test void nativeLauncherForwardsArgumentsAndPreservesPaths() throws Exception {
         Path stage = Files.createDirectory(root.resolve("stage with spaces"));
         Path java = Runners.executable("java");
@@ -84,6 +100,19 @@ class ManagedToolchainServersTest {
         System.setProperty("user.home", home.toString());
         var failures = new ArrayList<Exception>();
         for (String id : Arrays.copyOfRange(args, 1, args.length)) {
+            if (id.equals("ruby-portable")) {
+                // Explicit isolated smoke deliberately bypasses the host Ruby resolver, exercising fresh-OS fallback.
+                Path ruby = ManagedToolchainServers.rubyRuntime(null);
+                if (!ruby.startsWith(ManagedToolDownloads.toolsRoot())) throw new IOException("Ruby outside Frame tools");
+                Path stage = Files.createTempDirectory(Files.createDirectories(ManagedToolDownloads.toolsRoot().resolve("ruby-portable-smoke")), "server-");
+                ManagedToolchainServers.installRuby(stage, null, ruby);
+                Path project = Files.createTempDirectory(home, "project-portable-ruby-");
+                Files.writeString(project.resolve("demo.rb"), "class Demo\n  def value\n    1\n  end\nend\n");
+                Path exe = stage.resolve("ruby-lsp" + (File.separatorChar == '\\' ? ".cmd" : ""));
+                initialize(List.of(exe.toString()), project);
+                System.out.println("MANAGED PORTABLE RUBY + LSP FRESH RUNTIME VERIFIED");
+                continue;
+            }
             try {
                 String command = switch (id) {
                     case "ruby" -> "ruby-lsp";

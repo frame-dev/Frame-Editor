@@ -18,4 +18,11 @@ class CodexModelsTest {
             assertFalse(baseline.containsKey("model"));
         }
     }
+    @Test void uniqueAdvertisedDefaultOnly(){
+        var one=CodexModels.parse(JsonParser.parseString("{\"data\":[{\"model\":\"one\",\"displayName\":\"One\",\"isDefault\":true},{\"model\":\"two\",\"isDefault\":false}]}").getAsJsonObject());
+        assertEquals("one",CodexModels.uniqueDefault(one).orElseThrow().id());
+        assertTrue(CodexModels.uniqueDefault(CodexModels.parse(JsonParser.parseString("{\"data\":[{\"model\":\"one\"},{\"model\":\"two\"}]}").getAsJsonObject())).isEmpty());
+        assertTrue(CodexModels.uniqueDefault(CodexModels.parse(JsonParser.parseString("{\"data\":[{\"model\":\"one\",\"isDefault\":true},{\"model\":\"two\",\"isDefault\":true}]}").getAsJsonObject())).isEmpty());
+        assertTrue(CodexModels.uniqueDefault(CodexModels.parse(JsonParser.parseString("{\"data\":[{\"model\":\"one\",\"isDefault\":\"true\"}]}").getAsJsonObject())).isEmpty());
+    }
 }

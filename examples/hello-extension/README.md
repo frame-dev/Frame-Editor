@@ -35,3 +35,17 @@ Version 1.2.0 requires Frame 1.0.3: the greeting console accepts user-submitted 
 The greeting panel initially docks on the left. The console initially docks at the bottom. The Insert greeting command contributes to the Extensions menu, toolbar and editor context menu. A workspace event listener updates the console status. Use Frame's own docking controls to move, float, redock or hide these contributions; saved user preferences take precedence.
 
 The generated **Extension settings** form includes `Log file events in greeting console`, a typed Boolean schema registered during activation. Toggle and Save to control logging of FILE_OPENED, FILE_SAVED and FILE_CLOSED in the console. `event.file()` identifies the affected file, not necessarily the active tab. The old greeting-panel load/save test remains independent and demonstrates the legacy read/write string setting. The Insert greeting action uses the extension-local Greetings group and a theme-colored 16-pixel icon.
+
+
+## Automatic syntax highlighting (Frame 1.0.5 host)
+
+Enable the sample and open a file named `demo.hello` or `demo.hscript` with text like:
+
+```text
+# HelloScript
+greet "Frame"
+repeat 3
+print "Hello!"
+```
+
+The bundled `src/main/resources/languages/HelloScript.yml` is registered by `activate()` using the new `registerSyntax(String yaml)` API. Keywords, comments, numbers and strings use the active editor theme. Already open documents refresh automatically; disabling/uninstalling the sample or selecting a profile without it restores fallback syntax. Existing user YAML wins and is never overwritten. Older compatible Frame hosts still offer the original example features; the registration call falls back safely there. Build this source against the development host containing the new API.

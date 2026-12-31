@@ -76,6 +76,7 @@ Use **Project → Maven / Gradle tasks** to run goals from the editor. **Project
 **Project → Add JARs from folder** lists JARs directly inside a selected folder and copies your selection into `libs/`. Existing files are preserved. Keep the application and library artifact names distinct to avoid collisions in Gradle distributions. Generated Gradle projects include these JARs automatically. For other builds, review and save any proposed build file changes. Maven system-scope entries are local and do not bundle dependencies into the application JAR. Use repository dependencies for published libraries. Single-file Java Run and Debug include local JARs and existing build output.
 
 ## Linux and macOS
+For the Linux portable archive, extract the whole folder and run `./bin/FrameEditor`. To get the branded application icon in your Linux application menu, run `./install-desktop-entry` from the extracted directory. For a clickable branded launcher beside the executable in the file manager, run `./install-desktop-entry --here`. These commands do not require sudo, never replace an existing launcher, and use the bundled PNG. Choose a normal extraction directory without unusual shell/desktop-entry control characters; spaces are supported. Some desktop environments require explicitly trusting the generated `.desktop` file before displaying its icon or opening it. A bare ELF executable or downloaded ZIP/tarball may still show a generic system icon; executable thumbnails are controlled by the file manager, not Frame Editor. Debian packages use jpackage's installed menu shortcut instead.
 
 Run `scripts/frame README.md` from a checkout with JDK 25 and Maven. It builds the editor if the JAR is missing. On macOS use Command for common shortcuts, Command+Shift+Z for redo and Command+click for definitions. Completion uses Control+Space. Control+wheel zooms the editor or explorer. Command+wheel also works on macOS.
 
@@ -356,7 +357,7 @@ Use **Project → Force Refresh Dependencies** when cached artifacts are corrupt
 
 ## Managed language servers
 
-Enabled npm-backed extensions automatically prepare missing servers and check compatible patch updates when their language is opened. New servers are installed with lifecycle scripts disabled into isolated versioned Frame directories; the active version is switched only after package and executable checks pass. Existing external commands are left alone. Disable automatic installation/updates in Settings if desired. JDT LS remains bundled; native/external servers use their own installation mechanisms. An npm installation requires Node.js and npm.
+With language servers and automatic updates enabled, core integrations and enabled trusted extensions prepare missing managed servers in the background and check compatible updates. Frame can provision local Node/npm, native server binaries and supported toolchain SDKs without modifying system PATH. npm lifecycle scripts are disabled for managed npm server installation. Explicit executable overrides and external servers are preserved; unsupported platforms or missing system SDKs report a clear error. See the [language-server provisioning matrix](docs/LANGUAGE-SERVER-PROVISIONING.md) for automatic coverage and separate project/runtime prerequisites.
 
 ## Editor memory
 

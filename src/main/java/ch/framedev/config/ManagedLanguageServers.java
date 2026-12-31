@@ -80,9 +80,8 @@ public final class ManagedLanguageServers {
             try { Runners.executable(program); return false; }
             catch (IOException missing) { /* local install */ }
         }
-        var selected = ManagedToolDownloads.select(artifacts(id, contributed));
+        var selected = selectNative(id, artifacts(id, contributed));
         if (selected.isEmpty()) {
-            if (!contributed.isEmpty()) throw new IOException("No managed server package for " + ManagedToolDownloads.os() + "/" + ManagedToolDownloads.arch());
             if (ManagedToolchainServers.supports(id)) return ManagedToolchainServers.ensure(id, program);
             return false;
         }
@@ -95,6 +94,15 @@ public final class ManagedLanguageServers {
         catch (AtomicMoveNotSupportedException ex) { Files.move(pointer, base.resolve("native-active"), StandardCopyOption.REPLACE_EXISTING); }
         return true;
     }
+    static Optional<ManagedArtifact> selectNative(String id, List<ManagedArtifact> candidates) throws IOException {
+        var selected = ManagedToolDownloads.select(candidates);
+        if (selected.isEmpty() && !candidates.isEmpty())
+            throw new IOException("No verified managed " + id + " language server package for " +
+                    ManagedToolDownloads.os() + "/" + ManagedToolDownloads.arch() +
+                    ". Install a compatible executable and configure it in the Language server manager.");
+        return selected;
+    }
+
     public static List<String> command(String id, List<String> declared) {
         if (declared == null || declared.isEmpty()) return declared;
         try {

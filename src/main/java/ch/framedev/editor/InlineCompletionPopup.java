@@ -35,6 +35,7 @@ final class InlineCompletionPopup {
     private InputMap bindings;
     private JLayeredPane layer;
     private boolean pendingRefresh;
+    private Runnable interaction=()->{};
 
     private final FocusAdapter focus = new FocusAdapter() {
         @Override public void focusLost(FocusEvent e) { hide(); }
@@ -106,6 +107,7 @@ final class InlineCompletionPopup {
         var color = UIManager.getColor("Component.borderColor");
         overlay.setBorder(BorderFactory.createLineBorder(color == null ? java.awt.Color.GRAY : color));
         list.addMouseListener(new MouseAdapter() {
+            @Override public void mousePressed(MouseEvent e){interaction.run();}
             @Override public void mouseClicked(MouseEvent e) {
                 if (e.getClickCount() == 2 && SwingUtilities.isLeftMouseButton(e)) choose();
             }
@@ -193,7 +195,9 @@ final class InlineCompletionPopup {
         }
     }
 
+    void onInteraction(Runnable callback){interaction=Objects.requireNonNull(callback);}
     private void move(int delta) {
+        interaction.run();
         int size = list.getModel().getSize();
         if (size == 0) return;
         list.setSelectedIndex(Math.clamp(list.getSelectedIndex() + delta, 0, size - 1));

@@ -224,9 +224,38 @@ context.notifyUser("My extension", "Report ready", false,
 
 notifyUser(title,message,error,actionLabel,Runnable) optionally supplies an actionable notification; the action runs on EDT while enabled. Use status for short transient feedback. Avoid sensitive paths/tokens in status or logs.
 
+### Custom configuration windows (Frame 1.0.5)
+
+You can provide your own configuration layout using a Swing component factory, registered during activation alongside any typed settings. Select the enabled extension in **View > Extensions > Extension settings**, or register a command to open it:
+
+```java
+context.registerConfiguration("custom", "My settings", () -> {
+    var panel = new javax.swing.JPanel();
+    panel.add(new javax.swing.JLabel("Your custom configuration controls"));
+    return new ExtensionContext.ConfigurationPage(panel);
+});
+context.registerCommand("configure", "Open settings", () -> context.showConfiguration("custom"));
+```
+
+The factory runs on the EDT on demand and returns a new unparented component. Frame supplies the themed modeless window, Close button and window ownership; opening the same page again focuses the existing window. If the page owns resources, return `new ConfigurationPage(panel, cleanup)`; cleanup runs once on close, disable, profile unload, uninstall or editor shutdown. Implement your own validation and explicit Save action using the extension's settings/data API; closing never automatically writes your values. No internal editor access is provided. Existing typed setting forms remain available.
+
+### Inline code suggestion preview (Frame 1.0.5)
+
+An extension can offer a local or asynchronous code insertion through an explicit user command. Call `beginInlineSuggestion(onCancel)` on the EDT to capture the active writable document and caret, then `showInlineSuggestion(request, insertion)` on the EDT when the result is ready. The host shows a themed, bounded inline preview without modifying the buffer. **Ctrl+Alt+Enter** accepts the insertion as one undoable edit and **Escape** dismisses it; normal Tab and LSP completion bindings remain unchanged.
+
+Example local provider:
+
+```java
+context.registerCommand("suggest", "Suggest code", () ->
+    context.beginInlineSuggestion(() -> {}).ifPresent(request ->
+        context.showInlineSuggestion(request, " // example insertion")));
+```
+
+Cancellation occurs on caret/selection/edit, document/project switch, superseded request, explicit cancellation, profile unload, disable or uninstall. Late results cannot alter the document; a visible LSP completion popup has priority. Only explicit requests are supported, not automatic source transmission on keystrokes. Remote providers must disclose and obtain confirmation for the exact bounded context being sent, work off the EDT, and respect the extension's enable/disable setting. Return results with `runOnUiThread`; `cancelInlineSuggestion(request)` invalidates a request. See the API reference for limits and acceptance requirements.
+
 ## 8. Language support, custom syntax and themes
 
-There is no public Java registerTokenizer/registerLanguage grammar method. New file-extension syntax can instead be configured using Frame's local language YAML, placed in `languages/` in the configuration folder (View > Show Configuration Folder, then Back to Project). For example `example.yml`:
+Frame 1.0.5 provides an activation-only `registerSyntax(String yaml)` API for automatic custom syntax highlighting. The same schema can also be configured manually using Frame's local language YAML, placed in `languages/` in the configuration folder (View > Show Configuration Folder, then Back to Project). For example `example.yml`:
 
 ```yaml
 name: Example
@@ -240,7 +269,18 @@ rules:
   annotation: '@\w+'
 ```
 
-Use the editor's detected language name normalized to lowercase as the API ID (here example). YAML defines keywords, line comment and string delimiters, ordered regex token rules; it is not unrestricted TextMate grammars or arbitrary parser injection. Reload the configuration/reopen the relevant file; test against real input. Existing syntax highlighting, folding, themes and LSP are editor features; registering an LSP alone does not create syntax highlighting. Built-in aliases include C/C++ etc.; use the actual detected language ID.
+Bundle that YAML resource in the JAR and register it automatically from `activate()`:
+
+```java
+try (var in = getClass().getResourceAsStream("/languages/example.yml")) {
+    if (in == null) throw new java.io.IOException("Missing syntax resource");
+    context.registerSyntax(new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+}
+```
+
+Use concrete bare extensions without wildcards, dots or paths; duplicate claims within a JAR are rejected. Explicit local YAML takes priority, followed by enabled JARs in lexicographic filename order, then built-in syntax and the generic fallback. This registry is in memory only: it refreshes open tabs, preserves their content and removes contributions on disable, profile switch or uninstall without writing user YAML. See the full API reference for limits and the [working Hello Extension sample](../examples/hello-extension/README.md).
+
+Use the editor's detected language name normalized to lowercase as the API ID (here example). YAML defines keywords, line comment and string delimiters, ordered regex token rules; it is not unrestricted TextMate grammars or arbitrary parser injection. Reload the configuration for manual YAML edits; extension registration updates open tabs automatically. Test against real input. Existing syntax highlighting, folding, themes and LSP are editor features; registering an LSP alone does not create syntax highlighting. Built-in aliases include C/C++ etc.; use the actual detected language ID.
 
 A stdio Language Server Protocol adapter can supply real intelligence:
 
@@ -422,3 +462,6 @@ context.notifyRich("Build failed",
 ```
 
 `NotificationContent.html(...)` supports a constrained local HTML/CSS text-styling subset (e.g. color, font weight, background color). Scripts, external resources, and automatically activated links are excluded. The existing plain-text API remains compatible.
+
+
+The EDT-only `activeSelection()` (1.0.5) also exposes an immutable document and nonempty UTF-16 selection range. Use `selectedText()` for the captured text. This API provides no implicit authorization to transfer or modify the text.

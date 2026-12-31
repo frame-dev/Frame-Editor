@@ -22,9 +22,15 @@ public final class CodeCompletion extends AutoCompletion {
     private SnippetNavigation snippet;
     private InlineCompletionPopup inline;
     private long requestGeneration;
+    private boolean priorityPopup;
     private final java.awt.event.KeyAdapter inputGuard = new java.awt.event.KeyAdapter() {
         @Override public void keyPressed(java.awt.event.KeyEvent e) {
-            if (e.getKeyCode() == java.awt.event.KeyEvent.VK_ESCAPE) invalidateRequest();
+            int key=e.getKeyCode();
+            if (key == java.awt.event.KeyEvent.VK_ESCAPE) invalidateRequest();
+            if(isPopupVisible()&&(key==java.awt.event.KeyEvent.VK_UP||key==java.awt.event.KeyEvent.VK_DOWN
+                    ||key==java.awt.event.KeyEvent.VK_PAGE_UP||key==java.awt.event.KeyEvent.VK_PAGE_DOWN
+                    ||key==java.awt.event.KeyEvent.VK_LEFT||key==java.awt.event.KeyEvent.VK_RIGHT
+                    ||key==java.awt.event.KeyEvent.VK_TAB||key==java.awt.event.KeyEvent.VK_ENTER))priorityPopup=true;
         }
     };
     private final javax.swing.event.DocumentListener inputChanges = new javax.swing.event.DocumentListener() {
@@ -127,6 +133,7 @@ public final class CodeCompletion extends AutoCompletion {
         if (component instanceof RSyntaxTextArea area) {
             inline = new InlineCompletionPopup(area, getListCellRenderer(),
                     () -> getCompletionProvider().getCompletions(area), this::insertCompletion, this::documentation);
+            inline.onInteraction(()->priorityPopup=true);
         }
     }
 
@@ -203,14 +210,18 @@ public final class CodeCompletion extends AutoCompletion {
         try {
             int start = caret - prefix.length();
             if (prefix.length() >= 2 || (start > 0 && area.getText(start - 1, 1).equals(".")))
-                showSuggestions();
+                showSuggestions(false);
         } catch (BadLocationException ignored) {
             // The document has changed.
         }
     }
 
-    public void showSuggestions() {
+    public void showSuggestions() { showSuggestions(true); }
+    private void showSuggestions(boolean explicit) {
         if (!(getTextComponent() instanceof RSyntaxTextArea area) || !area.isShowing()) return;
+        if(explicit)priorityPopup=true;
+        else if(!isPopupVisible())priorityPopup=false;
+        if(!explicit&&!priorityPopup&&area instanceof ch.framedev.syntax.CodeArea code&&code.inlinePreviewVisible())return;
         var provider = (Provider) getCompletionProvider();
         if (!isPopupVisible()) {
             provider.serverItems = List.of();
@@ -261,6 +272,7 @@ public final class CodeCompletion extends AutoCompletion {
     }
 
     private void displaySuggestions(RSyntaxTextArea area) {
+        if(!priorityPopup&&area instanceof ch.framedev.syntax.CodeArea code&&code.inlinePreviewVisible())return;
         if (inline != null) {
             inline.show(getCompletionProvider().getCompletions(area));
         } else {
@@ -274,10 +286,19 @@ public final class CodeCompletion extends AutoCompletion {
         return (inline != null && inline.visible()) || super.isPopupVisible();
     }
 
+    /** A ready inline insertion may replace an untouched automatic popup only.
+     * Explicit invocation or navigation/selection keeps normal completion priority. */
+    public boolean yieldPassivePopupForInline(){
+        if(!isPopupVisible())return true;
+        if(priorityPopup)return false;
+        invalidateRequest();hidePopupWindow();return !isPopupVisible();
+    }
     @Override
     protected boolean hidePopupWindow() {
         boolean hidden = inline != null && inline.hide();
-        return super.hidePopupWindow() || hidden;
+        boolean closed=super.hidePopupWindow() || hidden;
+        if(!isPopupVisible())priorityPopup=false;
+        return closed;
     }
 
     // Some look-and-feel updates discard the popup's dynamic Enter/Tab mapping.

@@ -10,7 +10,7 @@ import javax.swing.JComponent;
 final class TestContext implements ExtensionContext {
     final Map<String,Runnable> commands = new LinkedHashMap<>();
     final Map<String,String> settings = new HashMap<>();
-    String theme, status, inserted, panelId, panelTitle, language, runnerTitle;
+    String theme, syntax, status, inserted, panelId, panelTitle, language, runnerTitle;
     JComponent panel;
     Set<ProjectRunner.Mode> modes;
     ProjectRunner runner;
@@ -23,6 +23,7 @@ final class TestContext implements ExtensionContext {
     @Override public void status(String message){status=message;}
     @Override public void registerCommand(String id,String title,Runnable action){commands.put(id,action);}
     @Override public void registerTheme(String yaml){theme=yaml;}
+    @Override public void registerSyntax(String yaml){syntax=yaml;}
     @Override public void registerLanguageServer(String language,List<String> command){throw new UnsupportedOperationException();}
     @Override public void registerNpmLanguageServer(String language,List<String> command,List<String> packages){throw new UnsupportedOperationException();}
     @Override public void openLanguageExtensions(String language){throw new UnsupportedOperationException();}

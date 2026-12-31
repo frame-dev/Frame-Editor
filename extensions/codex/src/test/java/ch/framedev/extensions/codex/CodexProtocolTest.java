@@ -278,7 +278,11 @@ class CodexProtocolTest {
                 System.out.println("Hosted Windows has no native MXC: actual edit negotiation rejected safely; no unsupported sandbox fallback; no turn/start sent.");
                 return;
             }
-            System.out.println("Official Codex "+artifact.os()+" "+artifact.arch()+" no-account permission negotiation verified; no turn/start sent.");
+            // Also negotiate the explicitly selected built-in Full access profile in this empty
+            // synthetic project. Do not start a turn, run any command, or use a real account.
+            var full=process.request("thread/start",CodexProcess.fullAccessParams(staging,"")).get(35,TimeUnit.SECONDS);
+            CodexProcess.verifyFullAccessThread(full,staging);
+            System.out.println("Official Codex "+artifact.os()+" "+artifact.arch()+" no-account Chat, restricted Edit and Full access profile negotiation verified; no turn/start sent.");
         }
     }
     }

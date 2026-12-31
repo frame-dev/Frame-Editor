@@ -40,12 +40,61 @@ All extension commands and UI activation run on the Swing event dispatch thread.
 | `void status(String message)` | Sets the status-bar message. Keep messages short and never include secrets. |
 | `void registerCommand(String id, String title, Runnable action)` | Adds a command under `extension.<extension-id>.<id>`. ID must match `[a-zA-Z0-9_.-]+`, title must be nonblank; duplicate IDs are rejected. The action executes on the EDT; exceptions are reported. |
 | `void registerTheme(String yaml) throws IOException` | Validates a complete theme YAML payload and imports it into the user's Frame themes folder. An identical existing theme is accepted; a conflicting same-name theme is rejected. |
+| `void registerSyntax(String yaml)` | Registers an in-memory custom language definition using Frame's language YAML schema. Activation on the EDT only; removed on disable/profile switch/uninstall. User YAML wins; no file is created or overwritten. Available in the 1.0.5 development host. |
 | `void registerLanguageServer(String language, List<String> command)` | Registers a stdio LSP command for one lowercase ID matching `[a-z][a-z0-9-]*`. The command is an executable and individual nonblank arguments, never an arbitrary shell string. The server must already be installed or separately configured. |
 | `void registerNpmLanguageServer(String language, List<String> command, List<String> packages)` | Registers a language server plus npm package installation metadata. Package names may be scoped, and may include a pinned version; shell flags, URLs and arbitrary scripts are rejected. Frame installs packages locally after explicit user confirmation. |
 | `void registerFormatter(String language, String title, ExtensionContext.Formatter formatter)` | Adds a background source formatter for a language. See section 7. |
 | `void openLanguageExtensions(String language)` | Opens Frame's language-extension manager with the requested language selected. It does not install software without confirmation. |
 
 Registered command IDs are scoped by plugin ID. A registered server becomes usable only while its optional extension is enabled and language servers are enabled in settings. Explicit user-configured server commands take priority over contributed defaults. Avoid shipping multiple extensions that compete for the same language ID; Frame's current map-based registry is not a prioritised multi-server system.
+
+### Custom extension configuration windows
+
+In the 1.0.5 host, an extension can register one or more custom Swing configuration pages in addition to its declarative `registerSetting` schema. Register them during `activate()` on the EDT; the component factory is called only when the user opens the page. From **View > Extensions**, select the enabled JAR and click **Extension settings**. If multiple declarative/custom pages exist, Frame presents a selector. A registered command can also call `showConfiguration(id)` after activation.
+
+```java
+context.registerConfiguration("advanced", "Advanced settings", () -> {
+    var panel = new javax.swing.JPanel();
+    var field = new javax.swing.JTextField(context.readSetting("server").orElse("localhost"), 20);
+    var save = new javax.swing.JButton("Save");
+    save.addActionListener(event -> {
+        try {
+            if (field.getText().isBlank()) throw new IllegalArgumentException("Enter a server");
+            context.writeSetting("server", field.getText().strip());
+            context.status("Settings saved");
+        } catch (java.io.IOException | IllegalArgumentException ex) {
+            context.status(ex.getMessage());
+        }
+    });
+    panel.add(new javax.swing.JLabel("Server"));
+    panel.add(field);
+    panel.add(save);
+    return new ExtensionContext.ConfigurationPage(panel);
+});
+context.registerCommand("configure", "Configure extension", () -> context.showConfiguration("advanced"));
+```
+
+Return a **new, unparented** `JComponent` from every factory invocation. Frame supplies a themed modeless window, scroll area and Close button; opening a currently displayed page reveals it instead of creating a duplicate. An optional cleanup callback can be supplied with `new ConfigurationPage(component, onClose)` to stop timers, listeners and local workers. Frame invokes it once when the page is closed, disabled, uninstalled, unloaded during a profile change, or when the editor closes. The factory and cleanup run on the EDT; keep them quick and do not access the host after the extension is disabled.
+
+The extension controls validation and explicit saving via its own public settings/data APIs. Closing the window does not save automatically. This API does not grant access to internal editor components or allow replacing Frame's settings dialog. IDs are scoped to the extension, max 64 custom pages per JAR, and duplicate IDs are rejected during activation. On older hosts these additive methods are unavailable; use `registerSetting` or a registered panel command as a fallback when supporting earlier Frame versions.
+
+### Explicit inline code suggestions
+
+The 1.0.5 host offers `beginInlineSuggestion(Runnable onCancel)`, `showInlineSuggestion(InlineSuggestionRequest request, String insertion)`, and `cancelInlineSuggestion(request)`. These are EDT-only, scoped to the calling extension and token, and do not send source code anywhere. An inline request contains an immutable `DocumentSnapshot` and a UTF-16 `caretOffset`; the request is available only in an active editable document with a single, unselected caret (source length at most 1,000,000 characters).
+
+```java
+context.registerCommand("suggest", "Suggest code", () -> {
+    // Local sample; a remote provider should first explicitly ask the user
+    // what bounded source context they approve sending, then work off the EDT.
+    context.beginInlineSuggestion(() -> {}).ifPresent(request -> {
+        context.showInlineSuggestion(request, " // example insertion");
+    });
+});
+```
+
+For an asynchronous provider, keep the returned request and cancellation handle, compute the insertion off the EDT, and call `context.runOnUiThread(() -> context.showInlineSuggestion(request, insertion))`. Do not invoke from caret, document, or automatic keystroke listeners. The cancellation callback runs on the EDT and should only cancel local work without blocking or touching an invalid extension context.
+
+The host accepts a bounded insertion of at most 1,200 characters and 12 lines; characters that make the preview misleading (controls other than tabs/newlines and formatting characters) are rejected. Line endings are normalized to LF. A local themed inline overlay must display the entire proposed insertion; if it does not fit the active viewport, the host declines it. The preview never changes the buffer. **Ctrl+Alt+Enter** accepts it into one undoable edit, **Escape** rejects; normal Tab and Ctrl+Space completion are unchanged and a visible LSP completion popup takes precedence. Moving the caret, selecting or editing text, switching document/project, superseding/cancelling the request, disabling or unloading the provider invalidates the token so late results are ignored. The host never performs an automatic insertion. Use an extension-specific configuration toggle to enable/disable the provider and cancel any outstanding request when disabled.
 
 ## 3. Command extension example
 
@@ -109,6 +158,35 @@ The npm package is installed into Frame's per-user tools location after confirma
 ```java
 context.registerLanguageServer("rust", java.util.List.of("rust-analyzer"));
 ```
+
+### Automatic custom syntax registration
+
+Extensions can bundle a language YAML resource and register it when activated; no manual configuration reload is required. Example `src/main/resources/languages/HelloScript.yml`:
+
+```yaml
+name: HelloScript
+extensions: [hello, hscript]
+keywords: [greet, repeat, print]
+comments:
+  line: '#'
+strings: ['"', "'"]
+rules:
+  number: '\b\d+\b'
+  annotation: '@\w+'
+```
+
+```java
+public void activate(ExtensionContext context) throws Exception {
+    try (var in = getClass().getResourceAsStream("/languages/HelloScript.yml")) {
+        if (in == null) throw new java.io.IOException("Missing syntax resource");
+        context.registerSyntax(new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+    }
+}
+```
+
+The 1.0.5 host validates the declaration and compiles regexes before accepting it. Declare 1–64 unique case-insensitive concrete bare file-extension/filename keys (no leading dot, wildcard or path). Definitions are bounded to 65,536 characters and 64 regex rules; a single JAR can claim up to 256 extensions. The same syntax categories and ordered line-based regex semantics as local Frame language YAML apply. Use efficient patterns: arbitrary TextMate or multiline parser injection is not supported. Optional language-server registration is independent.
+
+Priority is explicit user/local YAML for the exact extension, then definitions contributed by enabled JARs (lexicographic filename order, not activation order), then built-in syntax and the local generic fallback. Duplicate claims inside one JAR fail activation; competing JAR claims are resolved by that priority. An extension never writes, replaces or deletes a configuration YAML file. The host refreshes already-open tabs when enabled/disabled, on configuration reload and profile changes, without replacing unsaved content. Uninstall removes only the extension-owned syntax.
 
 ### Language IDs and runtime selection
 
@@ -569,3 +647,6 @@ falls back to literal source text.
 ## Refreshing accepted external edits
 
 After a reviewed atomic disk transaction, trusted extensions can call `refreshAppliedFiles(Path originalProject, Map<Path,String> expectedContents)` on the UI thread. Only the verified selected post-apply contents refresh existing clean tabs; dirty or independently modified files are returned as skipped. This does not write files. Keep the live project review and approval separate from refresh.
+
+
+`ExtensionContext.activeSelection()` (1.0.5) returns an immutable `DocumentSelection(document, start, end)` on the EDT, or an empty Optional when there is no selection. Offsets are UTF-16 and refer to the included document revision; `selectedText()` returns exactly that selection. It is a snapshot only and does not grant filesystem or network permissions.

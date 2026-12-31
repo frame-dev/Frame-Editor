@@ -44,7 +44,12 @@ final class CodexProcess implements AutoCloseable {
         if(message.contains("invalid"))return "invalid request";
         return "server error";
     }
-    static Map<String,?> turnParams(String thread,String text){return Map.of("threadId",thread,"input",List.of(Map.of("type","text","text",text)));}
+    static Map<String,?> turnParams(String thread,String text){return turnParams(thread,text,"");}
+    static Map<String,?> turnParams(String thread,String text,String effort){
+        var params=new LinkedHashMap<String,Object>(Map.of("threadId",thread,"input",List.of(Map.of("type","text","text",text))));
+        if(effort!=null&&!effort.isBlank())params.put("effort",effort);
+        return Collections.unmodifiableMap(params);
+    }
 
     CodexProcess(List<String> command, Path home, Consumer<JsonObject> events) throws IOException {
         this(command,home,events,null);
@@ -141,6 +146,41 @@ final class CodexProcess implements AutoCloseable {
         if(model!=null&&!model.isBlank())params.put("model",model);
         return Collections.unmodifiableMap(params);
     }
+    // Official named built-in profile; no legacy sandbox override or global config change.
+    static final String FULL_ACCESS_PROFILE=":danger-full-access";
+    static Map<String,?> fullAccessParams(Path project,String model){
+        var params=new LinkedHashMap<String,Object>(Map.of("cwd",project.toString(),
+                "runtimeWorkspaceRoots",List.of(project.toString()),"permissions",FULL_ACCESS_PROFILE,
+                "approvalPolicy","never","approvalsReviewer","user","ephemeral",true));
+        if(model!=null&&!model.isBlank())params.put("model",model);
+        return Collections.unmodifiableMap(params);
+    }
+    static void verifyFullAccessThread(JsonObject response,Path project)throws IOException{
+        try{
+            Path root=project.toRealPath();
+            var active=response.getAsJsonObject("activePermissionProfile");
+            var sandbox=response.getAsJsonObject("sandbox");
+            var thread=response.getAsJsonObject("thread");
+            var roots=response.getAsJsonArray("runtimeWorkspaceRoots");
+            var environments=thread.getAsJsonArray("environments");
+            if(active==null||!FULL_ACCESS_PROFILE.equals(active.get("id").getAsString())
+                    ||(active.has("extends")&&!active.get("extends").isJsonNull())
+                    ||sandbox==null||!"dangerFullAccess".equals(sandbox.get("type").getAsString())
+                    ||!"never".equals(response.get("approvalPolicy").getAsString())
+                    ||!"user".equals(response.get("approvalsReviewer").getAsString())
+                    ||!root.equals(Path.of(response.get("cwd").getAsString()).toRealPath())
+                    ||roots==null||roots.size()!=1||!root.equals(Path.of(roots.get(0).getAsString()).toRealPath())
+                    ||environments==null||environments.size()!=1
+                    ||!thread.get("ephemeral").getAsBoolean()||thread.get("id").getAsString().isBlank())
+                throw new IOException("Codex did not confirm the selected Full access profile.");
+            var environment=environments.get(0).getAsJsonObject();
+            var localRoots=environment.getAsJsonArray("runtimeWorkspaceRoots");
+            if(!"local".equals(environment.get("environmentId").getAsString())
+                    ||!root.equals(Path.of(environment.get("cwd").getAsString()).toRealPath())
+                    ||localRoots==null||localRoots.size()!=1||!root.equals(Path.of(localRoots.get(0).getAsString()).toRealPath()))
+                throw new IOException("Codex did not confirm the selected local project.");
+        }catch(RuntimeException failure){throw new IOException("Codex cannot confirm Full access; no model turn was started.",failure);}
+    }
     static void verifyThread(JsonObject response,Path staging,boolean edit) throws IOException {
         try {
             var active=response.getAsJsonObject("activePermissionProfile");
@@ -184,7 +224,9 @@ final class CodexProcess implements AutoCloseable {
             String id=thread.get("id").getAsString();
             if(id.isBlank())throw new IOException("Missing Codex thread identifier.");
         }catch(RuntimeException failure){throw new IOException("Codex cannot confirm the mandatory restricted permission profile.",failure);}
-    }    static List<String> command(Path executable) {
+    }    static boolean windows(String os){return os!=null&&os.toLowerCase(Locale.ROOT).startsWith("windows");}
+    static boolean requiresWindowsReadiness(String os,boolean edit,boolean fullAccess){return edit&&!fullAccess&&windows(os);}
+    static List<String> command(Path executable) {
         var command=new ArrayList<String>();command.add(executable.toString());
         if(!executable.getFileName().toString().startsWith("codex-app-server"))command.add("app-server");
         command.addAll(List.of("--listen","stdio://","-c","approval_policy=\"never\"","-c","default_permissions=\":read-only\"","-c","model_provider=\"openai\""));
@@ -193,7 +235,7 @@ final class CodexProcess implements AutoCloseable {
         // TOML literal strings avoid Windows ProcessBuilder stripping embedded double quotes.
         command.addAll(List.of("-c","shell_environment_policy.inherit=\"all\"",
                 "-c","shell_environment_policy.include_only=['PATH','PATHEXT','SYSTEMROOT','WINDIR','COMSPEC','TEMP','TMP','TMPDIR','HOME','USERPROFILE','APPDATA','LOCALAPPDATA','PROGRAMFILES','PROGRAMFILES(X86)','PROGRAMDATA','JAVA_HOME','JDK_HOME','MAVEN_HOME','M2_HOME','GRADLE_HOME','DOTNET_ROOT','GOROOT','GOPATH','RUSTUP_HOME','CARGO_HOME','VIRTUAL_ENV','PYTHONHOME','SHELL','USER','LOGNAME','LANG','LC_ALL']"));
-        if(System.getProperty("os.name","").toLowerCase(Locale.ROOT).contains("win"))command.addAll(List.of("-c","windows.sandbox=\"mxc\""));
+        if(windows(System.getProperty("os.name","")))command.addAll(List.of("-c","windows.sandbox=\"mxc\""));
         return List.copyOf(command);
     }
     /** Terminate the owned process tree, and fail pending requests without waiting for EOF.

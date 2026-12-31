@@ -22,6 +22,7 @@ final class CopilotBackend implements CopilotProvider {
     private volatile Process loginProcess;
     private volatile CopilotClient client;
     private volatile boolean cancelled, closed;
+    private volatile String expectedAccount;
 
     CopilotBackend(ExtensionContext context) { this.context = context; }
 
@@ -116,6 +117,7 @@ final class CopilotBackend implements CopilotProvider {
             .setSystemMessage(new SystemMessageConfig().setMode(SystemMessageMode.APPEND)
                 .setContent("Frame Editor supplies selected context only. Never use tools, commands, or access local files. Return text or proposed replacement contents only."));
     }
+    void expectedAccount(String login){expectedAccount=login;}
     private Auth auth(CopilotClient c) throws Exception {
         var a=c.getAuthStatus().get(20,TimeUnit.SECONDS);
         return new Auth(a.isAuthenticated(),a.getLogin(),a.isAuthenticated()?"Signed in via GitHub Copilot":"Sign in to GitHub Copilot");
@@ -161,12 +163,36 @@ final class CopilotBackend implements CopilotProvider {
             return result;
         }finally{client=null;}
     }
-    @Override public String request(String prompt,Consumer<String> delta) throws Exception {
+    @Override public List<CopilotProvider.Model> models() throws Exception {
+        begin();if(!consent())throw new IOException("Sign in with GitHub first");
+        try(var c=connect(true)){
+            var current=auth(c);
+            if(!current.authenticated())throw new IOException("GitHub Copilot sign-in is required.");
+            if(expectedAccount!=null&&!Objects.equals(expectedAccount,current.login()))throw new IOException("GitHub account changed. Check connection before sending.");
+            return c.listModels().get(30,TimeUnit.SECONDS).stream()
+                .filter(m->m.id()!=null&&!m.id().isBlank())
+                .map(m->new CopilotProvider.Model(m.id(),Objects.requireNonNullElse(m.name(),m.id()),
+                    Objects.requireNonNullElse(m.supportedReasoningEfforts(),List.<String>of()))).toList();
+        }finally{client=null;}
+    }
+    @Override public String request(String prompt,Consumer<String> delta) throws Exception {return request(prompt,"","",delta);}
+    @Override public String request(String prompt,String model,String effort,Consumer<String> delta) throws Exception {
         begin();
         if(!consent())throw new IOException("Sign in with GitHub first");
         try(var c=connect(true)) {
-            if(!auth(c).authenticated())throw new IOException("GitHub Copilot sign-in is required.");
-            try(var session=c.createSession(sessionConfig(work)).get(35,TimeUnit.SECONDS);
+            var current=auth(c);
+            if(!current.authenticated())throw new IOException("GitHub Copilot sign-in is required.");
+            if(expectedAccount!=null&&!Objects.equals(expectedAccount,current.login()))throw new IOException("GitHub account changed. Check connection before sending.");
+            var options=sessionConfig(work);
+            if(!model.isBlank())options.setModel(model);
+            if(!effort.isBlank()){
+                var selected=c.listModels().get(30,TimeUnit.SECONDS).stream().filter(m->model.equals(m.id())).findFirst()
+                    .orElseThrow(()->new IOException("Selected model is not available."));
+                if(selected.supportedReasoningEfforts()==null||!selected.supportedReasoningEfforts().contains(effort))
+                    throw new IOException("Selected reasoning effort is not available for this model.");
+                options.setInference(new SessionInferenceOptions().setReasoningEffort(effort));
+            }
+            try(var session=c.createSession(options).get(35,TimeUnit.SECONDS);
                 var subscription=session.on(AssistantMessageDeltaEvent.class,e->delta.accept(e.getData().deltaContent()))) {
                 var result=session.sendAndWait(new MessageOptions().setPrompt(prompt),120000L).get(125,TimeUnit.SECONDS);
                 checkCancelled();

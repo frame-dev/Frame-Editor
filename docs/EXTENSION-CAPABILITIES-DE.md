@@ -224,9 +224,38 @@ context.notifyUser("Meine Extension", "Bericht ist bereit", false,
 
 notifyUser(title,message,error,actionLabel,Runnable) erzeugt eine Benachrichtigung mit optionaler Aktion. Die Aktion wird auf dem EDT ausgeführt, solange die Extension aktiviert ist. Für kurzes Feedback eignet sich status. Keine vertraulichen Pfade/Tokens in solchen Meldungen oder Logs.
 
+### Eigene Konfigurationsfenster (Frame 1.0.5)
+
+Extensions können zusätzliche eigene Konfigurationsoberflächen als Swing-Komponenten registrieren, neben den typisierten Einstellungen. Öffne die aktivierte Extension unter **View > Extensions > Extension settings** oder registriere einen eigenen Befehl:
+
+```java
+context.registerConfiguration("custom", "Meine Einstellungen", () -> {
+    var panel = new javax.swing.JPanel();
+    panel.add(new javax.swing.JLabel("Eigene Konfigurationsfelder"));
+    return new ExtensionContext.ConfigurationPage(panel);
+});
+context.registerCommand("configure", "Einstellungen öffnen", () -> context.showConfiguration("custom"));
+```
+
+Die Factory läuft erst beim Öffnen auf dem EDT und liefert jedes Mal eine neue, noch nicht eingebundene Komponente. Frame stellt das thematisch passende, nichtmodale Fenster, die Schliessen-Schaltfläche und die Fenster-Lebensdauer bereit. Erneutes Öffnen zeigt das bereits offene Fenster. Für eigene Timer, Listener oder Worker verwende `new ConfigurationPage(panel, cleanup)`; der Cleanup wird einmal beim Schliessen, Deaktivieren, Profilentladen, Deinstallieren oder Editor-Ende ausgeführt. Die Extension implementiert Validierung und explizites Speichern über ihre öffentliche Settings-/Daten-API selbst. Schliessen speichert nichts automatisch. Interne Editor-Komponenten bleiben unzugänglich; die bisherigen typisierten Einstellungen funktionieren weiterhin.
+
+### Inline-Codevorschläge (Frame 1.0.5)
+
+Eine Extension kann über einen ausdrücklich ausgelösten Benutzerbefehl einen lokalen oder asynchronen Einfügevorschlag anbieten. `beginInlineSuggestion(onCancel)` erfasst auf dem EDT das aktive beschreibbare Dokument und die Cursorposition. `showInlineSuggestion(request, insertion)` zeigt den fertigen Vorschlag im thematisch passenden Inline-Vorschaubereich, ohne den Text zu verändern. **Ctrl+Alt+Enter** übernimmt ihn als einen rückgängig machbaren Edit, **Escape** verwirft ihn. Tabulator und reguläre LSP-Vervollständigung bleiben unverändert.
+
+Lokales Beispiel:
+
+```java
+context.registerCommand("suggest", "Code vorschlagen", () ->
+    context.beginInlineSuggestion(() -> {}).ifPresent(request ->
+        context.showInlineSuggestion(request, " // Beispiel")));
+```
+
+Cursorbewegung, Auswahl, Textänderung, Datei-/Projektwechsel, ein neuer oder abgebrochener Request, Profilentladen, Deaktivieren oder Deinstallieren machen den Token ungültig. Verspätete Ergebnisse können nichts verändern; ein sichtbares LSP-Fenster hat Vorrang. Die API überträgt keine Daten und löst nicht automatisch beim Tippen eine Anfrage aus. Externe Anbieter müssen den konkret begrenzten Quelltext vor dem Senden offenlegen und bestätigen lassen, im Hintergrund arbeiten und ihre Ein-/Aus-Einstellung beachten. Ergebnisse über `runOnUiThread` zurückgeben; `cancelInlineSuggestion(request)` bricht den Request ab. Grenzen und Annahmebedingungen stehen in der API-Referenz.
+
 ## 8. Programmiersprachen, eigene Syntax und Themes
 
-Es gibt keine öffentliche Java-Methode registerTokenizer/registerLanguage für beliebige Syntax-Grammatiken. Neue Dateitypen können über lokale Frame-Sprach-YAML definiert werden. Lege diese im Ordner `languages/` der Konfiguration ab (View > Show Configuration Folder, danach Back to Project). Beispiel `example.yml`:
+Frame 1.0.5 bietet `registerSyntax(String yaml)` für die automatische Registrierung eigener Syntax beim Aktivieren einer Extension. Dieselbe Sprach-YAML kann auch manuell verwendet werden. Lege diese im Ordner `languages/` der Konfiguration ab (View > Show Configuration Folder, danach Back to Project). Beispiel `example.yml`:
 
 ```yaml
 name: Example
@@ -240,7 +269,18 @@ rules:
   annotation: '@\w+'
 ```
 
-Der API-Sprach-ID entspricht dem erkannten Sprachnamen in Kleinbuchstaben (hier example). YAML erlaubt Schlüsselwörter, Zeilenkommentar- und Zeichenkettenbegrenzer sowie geordnete Regex-Tokenregeln; das ist keine freie TextMate-Grammatik oder beliebige Parser-Injektion. Lade die Konfiguration neu beziehungsweise öffne die Datei erneut und teste echte Beispiele. Syntax-Highlighting und Code-Folding sind Editorfunktionen; ein neu registrierter LSP erzeugt allein noch keine Syntax-Grammatik. Verwende die tatsächliche erkannte Sprach-ID und die vorhandenen Aliasse.
+Lege die YAML als Ressource in deiner Extension ab und registriere sie automatisch in `activate()`:
+
+```java
+try (var in = getClass().getResourceAsStream("/languages/example.yml")) {
+    if (in == null) throw new java.io.IOException("Missing syntax resource");
+    context.registerSyntax(new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+}
+```
+
+Verwende konkrete, eindeutige Dateiendungen ohne Punkt, Wildcard oder Pfad. Explizite lokale Benutzer-YAML haben Vorrang; danach gelten aktive JARs in lexikografischer Dateinamen-Reihenfolge, dann die eingebaute Syntax und der generische Fallback. Doppelte Zuordnungen innerhalb einer JAR werden abgelehnt. Die Registrierung bleibt im Arbeitsspeicher, aktualisiert auch bereits geöffnete Tabs ohne Inhaltsverlust und wird beim Deaktivieren, Profilwechsel oder Deinstallieren automatisch entfernt. Die Benutzer-YAML bleibt unverändert. Siehe die vollständige API-Referenz und das lauffähige [Hello-Extension-Beispiel](../examples/hello-extension/README.md).
+
+Der API-Sprach-ID entspricht dem erkannten Sprachnamen in Kleinbuchstaben (hier example). YAML erlaubt Schlüsselwörter, Zeilenkommentar- und Zeichenkettenbegrenzer sowie geordnete Regex-Tokenregeln; das ist keine freie TextMate-Grammatik oder beliebige Parser-Injektion. Lade die Konfiguration bei manuellen YAML-Änderungen neu; Extension-Registrierungen aktualisieren geöffnete Tabs automatisch. Teste echte Beispiele. Syntax-Highlighting und Code-Folding sind Editorfunktionen; ein neu registrierter LSP erzeugt allein noch keine Syntax-Grammatik. Verwende die tatsächliche erkannte Sprach-ID und die vorhandenen Aliasse.
 
 ### Language Server Protocol (LSP)
 
@@ -428,3 +468,6 @@ context.notifyRich("Build fehlgeschlagen",
 ```
 
 `NotificationContent.html(...)` unterstützt eine begrenzte Auswahl lokaler HTML- und CSS-Textformatierungen (z.B. Farbe, Schriftgewicht und Hintergrundfarbe). Skripte, externe Ressourcen und automatisch ausgeführte Links sind ausgeschlossen. Die bestehende Klartext-API bleibt kompatibel.
+
+
+`activeSelection()` (1.0.5) liefert auf dem EDT einen unveränderlichen Dokumentsnapshot mit einem nichtleeren UTF-16-Auswahlbereich. `selectedText()` gibt den ausgewählten Text zurück. Die API erteilt keine automatische Berechtigung zum Übertragen oder Verändern der Daten.

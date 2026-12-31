@@ -4,6 +4,7 @@ import static ch.framedev.config.InterfaceScale.px;
 
 import ch.framedev.config.Yaml;
 import ch.framedev.extensions.*;
+import ch.framedev.syntax.Language;
 import javax.swing.*;
 import java.awt.BorderLayout;
 import java.awt.FlowLayout;
@@ -17,6 +18,7 @@ import java.util.jar.JarFile;
 /** Explicit opt-in loader. Java extensions are trusted local code, not sandboxed scripts. */
 final class ExtensionHost implements AutoCloseable {
     private final Editor editor;
+    private final InlineSuggestions inlineSuggestions;
     private final Path directory;
     private ExtensionProfiles profiles;
     private boolean updateRunning,closed;
@@ -25,6 +27,9 @@ final class ExtensionHost implements AutoCloseable {
     private final Map<String, String> failedHashes = new LinkedHashMap<>();
     private final Map<String, String> activationFailures = new LinkedHashMap<>();
     private Map<String,List<String>> languageTarget;
+    private Map<String,Language> syntaxTarget;
+    private final Map<String,Language> contributedSyntax = new LinkedHashMap<>();
+    private final Map<String,Map<String,Language>> syntaxByJar = new LinkedHashMap<>();
     private final Map<String,List<String>> contributedCommands = new LinkedHashMap<>();
     private final Map<String, Loaded> loaded = new LinkedHashMap<>();
     private final Map<String,Map<String,List<String>>> languages = new LinkedHashMap<>();
@@ -38,12 +43,19 @@ final class ExtensionHost implements AutoCloseable {
     List<RunnerEntry> allRunners(){return runners.values().stream().flatMap(List::stream).toList();}
     List<RunnerEntry> runners(String language){return runners.values().stream().flatMap(List::stream).filter(r->r.language().equalsIgnoreCase(language)).toList();}
     private final Map<String,List<ExtensionSettings.Owner>> settingOwners = new LinkedHashMap<>();
+    private record ConfigurationEntry(String id,String ownerName,String title,ExtensionContext.ConfigurationFactory factory) {}
+    private record ConfigurationKey(String jar,String id) {}
+    private record ConfigurationWindow(JDialog dialog,ExtensionContext.ConfigurationPage page) {}
+    private final Map<String,List<ConfigurationEntry>> configurationOwners = new LinkedHashMap<>();
+    private final Map<ConfigurationKey,ConfigurationWindow> configurationWindows = new LinkedHashMap<>();
+    private final Set<ConfigurationKey> openingConfigurations = new HashSet<>();
     private final Map<String,List<FormatterEntry>> formatters = new LinkedHashMap<>();
     List<FormatterEntry> formatters(String language) { return formatters.values().stream().flatMap(List::stream).filter(f -> f.language().equalsIgnoreCase(language)).toList(); }
     private record Loaded(URLClassLoader loader, Lifetime lifetime, List<FrameExtension> plugins, List<String> actions, List<ProvisionTask> provisioners, Map<String,String> panels, Map<String,ExtensionConsolePanel> consoles,List<Runnable> enableActions) {}
     private final Map<String,List<java.util.function.Consumer<ExtensionContext.WorkspaceEvent>>> workbenchEvents=new LinkedHashMap<>();
     private Path eventProject,eventFile;
     void workspaceChanged(){
+        inlineSuggestions.workspaceChanged();
         Path project=editor.selectedProjectDirectory(),file=editor.current()==null?null:editor.current().path;
         var events=new ArrayList<ExtensionContext.WorkspaceEvent>();
         if(!Objects.equals(eventProject,project))events.add(new ExtensionContext.WorkspaceEvent(ExtensionContext.WorkspaceEventType.PROJECT_CHANGED,project,file));
@@ -96,7 +108,7 @@ final class ExtensionHost implements AutoCloseable {
     private static final String PROVIDERS = "META-INF/services/ch.framedev.extensions.FrameExtension";
 
     ExtensionHost(Editor editor) { this(editor, Yaml.HOME.resolve("extensions")); }
-    ExtensionHost(Editor editor, Path directory) { this.editor = editor; this.directory = directory; }
+    ExtensionHost(Editor editor, Path directory) { this.editor = editor; this.directory = directory;this.inlineSuggestions=new InlineSuggestions(editor); }
     void start() {
         try {
             profiles = ExtensionProfiles.open(directory);
@@ -299,13 +311,16 @@ final class ExtensionHost implements AutoCloseable {
         var lifetime = new Lifetime();
         var plugins = new ArrayList<FrameExtension>();
         var stagedSettings = new ArrayList<ExtensionSettings.Owner>();
+        var stagedConfigurations = new ArrayList<ConfigurationEntry>();
         var stagedFormatters = new ArrayList<FormatterEntry>();
         var stagedRunners = new ArrayList<RunnerEntry>();
         var stagedProvisioners = new ArrayList<ProvisionTask>();
         var stagedThemes = new LinkedHashMap<String,ThemeContribution>();
+        var stagedSyntax = new LinkedHashMap<String,Language>();
         var installedThemes = new ArrayList<ThemeContribution>();
         var commands = new ArrayList<String>();
         var stagedEvents=new ArrayList<java.util.function.Consumer<ExtensionContext.WorkspaceEvent>>();
+        var stagedInlineTriggers=new ArrayList<java.util.function.BooleanSupplier>();
         var stagedEnableActions=new ArrayList<Runnable>();
         var panels = new LinkedHashMap<String,String>();
         var consoles = new LinkedHashMap<String,ExtensionConsolePanel>();
@@ -329,6 +344,25 @@ final class ExtensionHost implements AutoCloseable {
                         if (schema.size() >= 64 || schema.putIfAbsent(setting.id(),setting) != null)
                             throw new IllegalArgumentException("Duplicate or excessive extension setting: "+setting.id());
                     }
+                    public void registerConfiguration(String id,String title,ConfigurationFactory factory){
+                        requireUi();
+                        if(!lifetime.initializing)throw new IllegalStateException("Register configuration during activation");
+                        String pageId=plugin.id()+"."+key(id);
+                        if(title==null||title.isBlank()||title.length()>120||title.chars().anyMatch(Character::isISOControl)||factory==null)
+                            throw new IllegalArgumentException("Invalid configuration page");
+                        if(stagedConfigurations.size()>=64||stagedConfigurations.stream().anyMatch(page->page.id().equals(pageId)))
+                            throw new IllegalArgumentException("Duplicate or excessive configuration page: "+pageId);
+                        stagedConfigurations.add(new ConfigurationEntry(pageId,plugin.name(),title,factory));
+                    }
+                    public void showConfiguration(String id){
+                        requireUi();
+                        if(lifetime.initializing)throw new IllegalStateException("Open configuration after activation");
+                        String pageId=plugin.id()+"."+key(id);
+                        var page=configurationOwners.getOrDefault(name,List.of()).stream()
+                                .filter(item->item.id().equals(pageId)).findFirst()
+                                .orElseThrow(()->new IllegalArgumentException("Unknown configuration page: "+id));
+                        openConfiguration(editor,name,page);
+                    }
                     public <T> T settingValue(ExtensionSetting<T> setting) throws IOException {
                         lifetime.check();
                         if (schema.get(setting.id()) != setting) throw new IllegalArgumentException("Setting not registered by this extension");
@@ -344,6 +378,7 @@ final class ExtensionHost implements AutoCloseable {
                     public void open(Path path) { lifetime.check(); editor.openPath(path); }
                     public void status(String message) { lifetime.check(); editor.status.setText(message); }
                     private final Map<ch.framedev.editor.DocumentTab,String> documentIds=new IdentityHashMap<>();
+                    private final Object inlineOwner=new Object();
                     private void requireUi(){lifetime.check();if(!SwingUtilities.isEventDispatchThread())throw new IllegalStateException("Editor document/UI access requires the Swing event thread");}
                     private String key(String id){if(id==null||!id.matches("[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,79}")||id.contains(".."))throw new IllegalArgumentException("Invalid extension resource ID");return id;}
                     private String namespace(){return UUID.nameUUIDFromBytes(plugin.id().getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();}
@@ -353,10 +388,38 @@ final class ExtensionHost implements AutoCloseable {
                                 Optional.ofNullable(d.path),d.language,d.area.getText(),d.revision,d.readOnly());
                     }
                     public Optional<ExtensionContext.DocumentSnapshot> activeDocument(){requireUi();return Optional.ofNullable(editor.current()).map(this::snapshot);}
+                    public Optional<ExtensionContext.DocumentSelection> activeSelection(){
+                        requireUi();var d=editor.current();if(d==null)return Optional.empty();
+                        int start=d.area.getSelectionStart(),end=d.area.getSelectionEnd();
+                        return start==end?Optional.empty():Optional.of(new ExtensionContext.DocumentSelection(snapshot(d),start,end));
+                    }
                     public List<ExtensionContext.DocumentSnapshot> openDocuments(){requireUi();return editor.documents.values().stream().map(this::snapshot).toList();}
                     public Set<Path> dirtyDocumentPaths(){requireUi();return editor.documents.values().stream().filter(tab->tab.dirty && !tab.readOnly() && tab.path!=null).map(tab->tab.path.toAbsolutePath().normalize()).collect(java.util.stream.Collectors.toUnmodifiableSet());}
                     public AppliedRefresh refreshAppliedFiles(Path project,Map<Path,String> expectedContents){
                         requireUi();return editor.refreshAppliedFiles(project,Map.copyOf(expectedContents));
+                    }
+                    public Optional<InlineSuggestionRequest> beginInlineSuggestion(Runnable onCancel){
+                        Objects.requireNonNull(onCancel);return beginInlineSuggestion(reason->onCancel.run());
+                    }
+                    public Optional<InlineSuggestionRequest> beginInlineSuggestion(java.util.function.Consumer<InlineSuggestionCancelReason> onCancel){
+                        requireUi();
+                        if(lifetime.initializing)throw new IllegalStateException("Request inline suggestions after activation");
+                        var tab=editor.current();
+                        return tab==null?Optional.empty():inlineSuggestions.begin(name,inlineOwner,tab,snapshot(tab),onCancel);
+                    }
+                    public boolean showInlineSuggestion(InlineSuggestionRequest request,String insertion){
+                        requireUi();return inlineSuggestions.show(inlineOwner,request,insertion);
+                    }
+                    public void cancelInlineSuggestion(InlineSuggestionRequest request){
+                        requireUi();inlineSuggestions.cancel(inlineOwner,request);
+                    }
+                    public void onInlineSuggestionTrigger(Runnable callback){
+                        Objects.requireNonNull(callback);onInlineSuggestionTriggerRetry(()->{callback.run();return true;});
+                    }
+                    public void onInlineSuggestionTriggerRetry(java.util.function.BooleanSupplier callback){
+                        requireUi();if(!lifetime.initializing)throw new IllegalStateException("Register inline typing during activation");
+                        Objects.requireNonNull(callback);
+                        stagedInlineTriggers.add(()->!lifetime.live||callback.getAsBoolean());
                     }
                     public boolean editDocument(String id,int revision,int start,int end,String replacement){
                         requireUi();Objects.requireNonNull(replacement);
@@ -383,6 +446,7 @@ final class ExtensionHost implements AutoCloseable {
                         runOnUiThread(()->editor.notifyRich(plugin.name()+": "+title,content,error,actionLabel,
                                 action==null?null:()->{if(lifetime.live)runOnUiThread(action);}));
                     }
+                    public Optional<String> activeProfileName(){requireUi();return Optional.ofNullable(profiles).map(ExtensionProfiles::active);}
                     public Path dataDirectory() throws IOException {
                         lifetime.check();
                         Path root=Yaml.HOME.resolve("extension-data"),folder=root.resolve(namespace());
@@ -491,6 +555,15 @@ final class ExtensionHost implements AutoCloseable {
                         Path base=toolBase(id);
                         return ch.framedev.config.ManagedToolDownloads.select(List.copyOf(artifacts))
                                 .map(artifact->ch.framedev.config.ManagedToolDownloads.available(artifact,base));
+                    }
+                    public void registerSyntax(String yaml) {
+                        requireUi();
+                        if (!lifetime.initializing) throw new IllegalStateException("Register syntax during activation");
+                        Language definition=Language.fromExtensionYaml(yaml);
+                        var extensions=definition.extensions();
+                        if(stagedSyntax.size()+extensions.size()>256 || extensions.stream().anyMatch(stagedSyntax::containsKey))
+                            throw new IllegalArgumentException("Duplicate or excessive syntax definition in "+name);
+                        extensions.forEach(ext->stagedSyntax.put(ext,definition));
                     }
                     public void registerLanguageServer(String language,List<String> command) {
                         lifetime.check();
@@ -642,6 +715,10 @@ final class ExtensionHost implements AutoCloseable {
             runners.put(name,stagedRunners);
             workbenchEvents.put(name,List.copyOf(stagedEvents));
             refreshWorkbench(commands);
+            // Syntax registrations become visible only after successful JAR activation.
+            syntaxByJar.put(name,Map.copyOf(stagedSyntax));
+            configurationOwners.put(name,List.copyOf(stagedConfigurations));
+            inlineSuggestions.registerTriggers(name,stagedInlineTriggers);
         } catch (Exception | LinkageError | ServiceConfigurationError | AssertionError ex) {
             rethrowFatal(ex);
             lifetime.stop();
@@ -696,9 +773,11 @@ final class ExtensionHost implements AutoCloseable {
     private void unload(String name) {
         trustedLoaded.remove(name);
         languages.remove(name);
+        syntaxByJar.remove(name);
         npmInstallers.remove(name);
         nativeInstallers.remove(name);
         settingOwners.remove(name);
+        configurationOwners.remove(name);
         formatters.remove(name);
         runners.remove(name);
         editor.projectRunners.reconcile();
@@ -706,6 +785,8 @@ final class ExtensionHost implements AutoCloseable {
         var entry = loaded.remove(name);
         if (entry == null) return;
         entry.lifetime().stop();
+        inlineSuggestions.cancelJar(name);
+        closeConfigurationWindows(name);
         entry.consoles().values().forEach(ExtensionConsolePanel::close);
         entry.consoles().clear();
         entry.panels().values().forEach(editor.terminals::removeTool);
@@ -764,8 +845,26 @@ final class ExtensionHost implements AutoCloseable {
         return nativeInstallers.values().stream().map(map->map.get(id)).filter(Objects::nonNull).findFirst().orElse(List.of());
     }
 
+    private void applySyntax() {
+        var target=editor.config.languages;
+        if(syntaxTarget!=target){
+            contributedSyntax.clear();
+            syntaxTarget=target;
+        }
+        // Remove only the objects this host inserted; explicit user YAML remains authoritative.
+        contributedSyntax.forEach((extension,definition)->{
+            if(target.get(extension)==definition)target.remove(extension);
+        });
+        contributedSyntax.clear();
+        // Filename order is stable across enable order, restart and profile changes.
+        new TreeMap<>(syntaxByJar).values().forEach(definitions->definitions.forEach((extension,definition)->{
+            if(target.putIfAbsent(extension,definition)==null)contributedSyntax.put(extension,definition);
+        }));
+    }
+
     void applyLanguages() {
         if (editor.config == null) return;
+        applySyntax(); // Syntax highlighting also works with language servers disabled.
         var target = editor.config.servers;
         if (languageTarget != target) {
             contributedCommands.clear();
@@ -850,6 +949,95 @@ final class ExtensionHost implements AutoCloseable {
         failedHashes.remove(name);activationFailures.remove(name);
         applyLanguages();editor.refreshLanguageSupport();
         Files.deleteIfExists(backup);
+    }
+
+    private record SettingsChoice(String label,ExtensionSettings.Owner typed,ConfigurationEntry custom){
+        @Override public String toString(){return label;}
+    }
+    private void showExtensionSettings(java.awt.Window parent,String name){
+        var owners=settingOwners.getOrDefault(name,List.of());
+        var pages=configurationOwners.getOrDefault(name,List.of());
+        var choices=new ArrayList<SettingsChoice>();
+        owners.forEach(owner->choices.add(new SettingsChoice("Settings: "+owner.name()+" ("+owner.id()+")",owner,null)));
+        pages.forEach(page->choices.add(new SettingsChoice("Custom: "+page.ownerName()+" - "+page.title(),null,page)));
+        if(choices.isEmpty()){
+            JOptionPane.showMessageDialog(parent,"Select an enabled extension with settings or custom configuration.",
+                    "Extension settings",JOptionPane.INFORMATION_MESSAGE);return;
+        }
+        SettingsChoice selected=choices.getFirst();
+        if(choices.size()>1)selected=(SettingsChoice)JOptionPane.showInputDialog(parent,"Choose configuration",
+                "Extension settings",JOptionPane.PLAIN_MESSAGE,null,choices.toArray(),selected);
+        if(selected==null)return;
+        if(selected.custom()!=null)openConfiguration(parent,name,selected.custom());
+        else try{ExtensionSettings.show(parent,selected.typed(),()->settingOwners.get(name)==owners);}
+        catch(IOException error){editor.error(error);}
+    }
+
+    private void openConfiguration(java.awt.Window owner,String jar,ConfigurationEntry entry){
+        var key=new ConfigurationKey(jar,entry.id());
+        var plugin=loaded.get(jar);
+        if(plugin==null||!plugin.lifetime().live||!configurationOwners.getOrDefault(jar,List.of()).contains(entry))return;
+        var existing=configurationWindows.get(key);
+        if(existing!=null){
+            if(existing.dialog().isDisplayable()){existing.dialog().setVisible(true);existing.dialog().toFront();return;}
+            closeConfiguration(key,existing);
+        }
+        if(!openingConfigurations.add(key))return;
+        ExtensionContext.ConfigurationPage page=null;
+        JDialog dialog=null;
+        boolean registered=false;
+        try{
+            page=Objects.requireNonNull(entry.factory().create(),"Configuration factory returned null");
+            if(closed||loaded.get(jar)!=plugin||!plugin.lifetime().live||!configurationOwners.getOrDefault(jar,List.of()).contains(entry))
+                return;
+            if(page.component().getParent()!=null)throw new IllegalArgumentException("Configuration factory must return a new unparented component");
+            dialog=new JDialog(owner,entry.ownerName()+" - "+entry.title(),java.awt.Dialog.ModalityType.MODELESS);
+            dialog.setName("extensionConfiguration."+entry.id());
+            dialog.getAccessibleContext().setAccessibleName(entry.title());
+            dialog.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
+            var view=new JPanel(new BorderLayout(0,8));view.setBorder(BorderFactory.createEmptyBorder(px(12),px(12),px(12),px(12)));
+            view.add(new JScrollPane(page.component()),BorderLayout.CENTER);
+            var window=new ConfigurationWindow(dialog,page);
+            var buttons=new JPanel(new FlowLayout(FlowLayout.RIGHT));buttons.add(ProjectTools.button("Close",()->closeConfiguration(key,window)));
+            view.add(buttons,BorderLayout.SOUTH);
+            dialog.setContentPane(view);
+            dialog.addWindowListener(new java.awt.event.WindowAdapter(){
+                @Override public void windowClosing(java.awt.event.WindowEvent event){closeConfiguration(key,window);}
+                @Override public void windowClosed(java.awt.event.WindowEvent event){closeConfiguration(key,window);}
+            });
+            dialog.pack();
+            dialog.setSize(Math.min(px(900),Math.max(px(420),dialog.getWidth())),Math.min(px(740),Math.max(px(200),dialog.getHeight())));
+            dialog.setLocationRelativeTo(owner);
+            configurationWindows.put(key,window);registered=true;
+            dialog.setVisible(true);
+        }catch(Exception|LinkageError|ServiceConfigurationError|AssertionError error){
+            rethrowFatal(error);
+            editor.error(new IOException("Extension configuration failed: "+failureMessage(error),error));
+            if(registered)closeConfiguration(key,configurationWindows.get(key));
+        }finally{
+            openingConfigurations.remove(key);
+            if(!registered){
+                if(dialog!=null)dialog.dispose();
+                if(page!=null)cleanupConfiguration(page);
+            }
+        }
+    }
+    private void cleanupConfiguration(ExtensionContext.ConfigurationPage page){
+        try{page.onClose().run();}
+        catch(RuntimeException|LinkageError|ServiceConfigurationError|AssertionError error){
+            rethrowFatal(error);LOG.log(java.util.logging.Level.WARNING,"Extension configuration cleanup failed",error);
+        }
+    }
+    private void closeConfiguration(ConfigurationKey key,ConfigurationWindow window){
+        if(window==null||!configurationWindows.remove(key,window))return;
+        try{window.dialog().dispose();}
+        catch(RuntimeException|LinkageError|ServiceConfigurationError|AssertionError error){
+            rethrowFatal(error);LOG.log(java.util.logging.Level.WARNING,"Extension configuration window disposal failed",error);
+        }finally{cleanupConfiguration(window.page());}
+    }
+    private void closeConfigurationWindows(String jar){
+        for(var key:List.copyOf(configurationWindows.keySet()))if(key.jar().equals(jar))
+            closeConfiguration(key,configurationWindows.get(key));
     }
 
     @FunctionalInterface
@@ -980,24 +1168,7 @@ final class ExtensionHost implements AutoCloseable {
 
             } catch (Exception ex) { editor.error(ex); }
         }));
-        buttons.add(ProjectTools.button("Extension settings", () -> {
-            String name = list.getSelectedValue();
-            var owners = settingOwners.getOrDefault(name,List.of());
-            if (owners.isEmpty()) {
-                JOptionPane.showMessageDialog(dialog,"Select an enabled extension with declared settings.","Extension settings",JOptionPane.INFORMATION_MESSAGE);
-                return;
-            }
-            var owner = owners.getFirst();
-            if (owners.size() > 1) {
-                String selected = (String)JOptionPane.showInputDialog(dialog,"Settings owner","Extension settings",JOptionPane.PLAIN_MESSAGE,null,
-                        owners.stream().map(ExtensionSettings.Owner::id).toArray(String[]::new),owner.id());
-                if (selected == null) return;
-                owner = owners.stream().filter(o->o.id().equals(selected)).findFirst().orElseThrow();
-            }
-            var selectedOwner = owner;
-            try { ExtensionSettings.show(dialog,selectedOwner,()->settingOwners.get(name)==owners); }
-            catch (IOException ex) { editor.error(ex); }
-        }));
+        buttons.add(ProjectTools.button("Extension settings", () -> showExtensionSettings(dialog,list.getSelectedValue())));
         buttons.add(ProjectTools.button("Disable", () -> {
             String name = list.getSelectedValue();
             if (name != null) change.accept(() -> disableExtension(name));
@@ -1014,5 +1185,7 @@ final class ExtensionHost implements AutoCloseable {
         dialog.setLocationRelativeTo(editor);
         dialog.setVisible(true);
     }
-    @Override public void close() { closed=true; for (String name : List.copyOf(loaded.keySet())) unload(name); applyLanguages(); }
+    void attachInlineTyping(ch.framedev.editor.DocumentTab tab){inlineSuggestions.attachTyping(tab);}
+    void detachInlineTyping(ch.framedev.editor.DocumentTab tab){inlineSuggestions.detachTyping(tab);}
+    @Override public void close() { closed=true; inlineSuggestions.close();for (String name : List.copyOf(loaded.keySet())) unload(name); applyLanguages(); }
 }

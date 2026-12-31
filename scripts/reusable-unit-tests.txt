@@ -1,0 +1,12 @@
+# Only reviewed, independent unit tests; no real windows or global profile mutation.
+ch/framedev/config/JdkHomesTest.java
+ch/framedev/config/MemorySettingsTest.java
+ch/framedev/config/NativeServerCatalogTest.java
+ch/framedev/config/PlatformTest.java
+ch/framedev/editor/LspEditsTest.java
+ch/framedev/editor/SourceFormatterTest.java
+ch/framedev/syntax/CustomLanguageTokenTest.java
+ch/framedev/ui/DoubleShiftGestureTest.java
+ch/framedev/ui/ExtensionMetadataTest.java
+ch/framedev/ui/JavaProjectsTest.java
+ch/framedev/ui/TestExplorerTest.java

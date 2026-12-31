@@ -1,0 +1,9 @@
+name: HelloScript
+extensions: [hello, hscript]
+keywords: [greet, repeat, print]
+comments:
+  line: '#'
+strings: ['"', "'"]
+rules:
+  number: '\b\d+\b'
+  annotation: '@\w+'

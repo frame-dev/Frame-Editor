@@ -742,6 +742,7 @@ public class Editor extends JFrame {
 
     void removeTab(DocumentTab d) {
         debugger.detach(d);
+        extensions.detachInlineTyping(d);
         code.detach(d);
         d.completion.uninstall();
         views.group(d).remove(d.pane);
@@ -1288,6 +1289,7 @@ public class Editor extends JFrame {
                             }
                         });
         d.area.addCaretListener(e -> caretStatus(d));
+        extensions.attachInlineTyping(d);
         bindShortcuts(d);
         if (select) d.area.requestFocusInWindow();
         status();

@@ -15,6 +15,11 @@ public interface ExtensionContext {
     void registerCommand(String id, String title, Runnable action);
     /** Import a validated Frame YAML theme so it is available after restarting. */
     void registerTheme(String yaml) throws java.io.IOException;
+    /** Register a Frame language YAML definition during activation; applies only while this extension is enabled.
+     * Explicit user syntax definitions take priority. No files are written to the user's configuration. */
+    default void registerSyntax(String yaml) {
+        throw new UnsupportedOperationException("This Frame version does not support extension syntax definitions");
+    }
     /** Register a standard stdio LSP server command for a language ID. */
     void registerLanguageServer(String language, java.util.List<String> command);
     /** Register an optional stdio server and its npm packages. Trusted enabled extensions may provision Frame-local packages automatically. */
@@ -41,6 +46,13 @@ public interface ExtensionContext {
     record DocumentSnapshot(String id, Optional<Path> path, String language, String text, int revision, boolean readOnly) {}
     /** EDT-only document access, including untitled and read-only tabs. */
     default Optional<DocumentSnapshot> activeDocument() { throw new UnsupportedOperationException(); }
+    /** Immutable active editor selection; offsets use the same UTF-16 document revision as the snapshot. */
+    record DocumentSelection(DocumentSnapshot document,int start,int end) {
+        public DocumentSelection { java.util.Objects.requireNonNull(document);if(start<0||end<=start||end>document.text().length())throw new IllegalArgumentException("Invalid selection"); }
+        public String selectedText(){return document.text().substring(start,end);}
+    }
+    /** EDT-only selection access. Empty means no nonempty selection or an older host. */
+    default Optional<DocumentSelection> activeSelection(){return Optional.empty();}
     default java.util.List<DocumentSnapshot> openDocuments() { throw new UnsupportedOperationException(); }
     /** EDT-only canonical paths of open writable files containing unsaved edits. */
     default java.util.Set<Path> dirtyDocumentPaths() { throw new UnsupportedOperationException(); }
@@ -54,6 +66,36 @@ public interface ExtensionContext {
         return new AppliedRefresh(0,java.util.List.copyOf(expectedContents.keySet()));
     }
 
+    /** An immutable, explicit request for a single insertion at the active caret.
+     * The host checks request identity, document, revision, project and caret before display or acceptance. */
+    record InlineSuggestionRequest(DocumentSnapshot document,int caretOffset,String requestId) {}
+    /** Safe, source-free reason why an active inline suggestion was invalidated. */
+    enum InlineSuggestionCancelReason { CARET_OR_SELECTION_CHANGED, DOCUMENT_EDITED, FOCUS_LOST, WORKSPACE_CHANGED, ESCAPE, COMPLETION_INTERACTION, PROVIDER_REPLACED, PROVIDER_CANCELLED, EXTENSION_CLOSED, STALE_CONTEXT, PREVIEW_UNAVAILABLE }
+    /** EDT-only: capture an active writable document with a single unselected caret.
+     * Invoke from an explicit user command or an opt-in automatic typing callback. onCancel must be short and release provider work. */
+    default Optional<InlineSuggestionRequest> beginInlineSuggestion(Runnable onCancel) {
+        throw new UnsupportedOperationException("Inline suggestions unavailable");
+    }
+    /** EDT-only request with a source-free cancellation reason; older hosts report generic stale context. */
+    default Optional<InlineSuggestionRequest> beginInlineSuggestion(java.util.function.Consumer<InlineSuggestionCancelReason> onCancel) {
+        java.util.Objects.requireNonNull(onCancel);
+        return beginInlineSuggestion(()->onCancel.accept(InlineSuggestionCancelReason.STALE_CONTEXT));
+    }
+    /** EDT-only: show an insertion preview for this exact request, without changing the document.
+     * False means stale, cancelled or not safely displayable. User accepts with Tab (or Ctrl+Alt+Enter), or rejects with Escape. */
+    default boolean showInlineSuggestion(InlineSuggestionRequest request,String insertion) {
+        throw new UnsupportedOperationException("Inline suggestions unavailable");
+    }
+    /** EDT-only: cancel this extension's request and clear any preview. */
+    default void cancelInlineSuggestion(InlineSuggestionRequest request) {
+        throw new UnsupportedOperationException("Inline suggestions unavailable");
+    }
+    /** Register an EDT notification after ordinary editor typing settles. No source text is provided or copied until the extension explicitly begins a suggestion. Register during activation; disabled extensions receive no callbacks. The extension must independently respect its user opt-in, privacy settings and throttling. */
+    default void onInlineSuggestionTrigger(Runnable callback) { throw new UnsupportedOperationException("Automatic inline suggestions unavailable"); }
+    /** Like onInlineSuggestionTrigger, but return false to retry the same unchanged idle caret briefly (e.g. provider still cancelling/throttled). Return true when consumed or disabled. No text is copied by host retries. */
+    default void onInlineSuggestionTriggerRetry(java.util.function.BooleanSupplier callback) {
+        java.util.Objects.requireNonNull(callback);onInlineSuggestionTrigger(()->{callback.getAsBoolean();});
+    }
     /** Replace a range only if the identified document is still open, writable and at the expected revision. */
     default boolean editDocument(String id, int revision, int start, int end, String replacement) { throw new UnsupportedOperationException(); }
     /** Dispatch a short UI callback; callbacks from disabled extensions are ignored. */
@@ -64,12 +106,33 @@ public interface ExtensionContext {
     default void notifyRich(String title,NotificationContent content,boolean error,String actionLabel,Runnable action) {
         notifyUser(title,content.source(),error,actionLabel,action);
     }
+    /** Active extension profile name; empty on older hosts. Query on the EDT. */
+    default Optional<String> activeProfileName() { return Optional.empty(); }
     /** Persistent extension-private data directory (shared across profiles, not inside the project). */
     default Path dataDirectory() throws java.io.IOException { throw new UnsupportedOperationException(); }
     default Optional<String> readSetting(String key) throws java.io.IOException { throw new UnsupportedOperationException(); }
     default void writeSetting(String key,String value) throws java.io.IOException { throw new UnsupportedOperationException(); }
     /** Register a typed setting during activation; Frame renders the settings form. */
     default void registerSetting(ExtensionSetting<?> setting) { throw new UnsupportedOperationException("Structured settings unavailable"); }
+    /** A custom configuration panel and its window-lifetime cleanup callback.
+     * Return a new, unparented component for each opening; cleanup releases listeners and timers.
+     * The host owns the window. The extension controls validation and explicit saving through its public settings API. */
+    record ConfigurationPage(javax.swing.JComponent component, Runnable onClose) {
+        public ConfigurationPage {
+            java.util.Objects.requireNonNull(component,"Configuration component");
+            java.util.Objects.requireNonNull(onClose,"Configuration cleanup");
+        }
+        public ConfigurationPage(javax.swing.JComponent component) { this(component,()->{}); }
+    }
+    @FunctionalInterface interface ConfigurationFactory { ConfigurationPage create() throws Exception; }
+    /** Register a custom configuration page during activation, shown from Extension settings. Factory runs on EDT only when opened. */
+    default void registerConfiguration(String id,String title,ConfigurationFactory factory) {
+        throw new UnsupportedOperationException("Custom extension configuration is unavailable");
+    }
+    /** Open/reveal this extension's registered configuration page on the EDT after activation, normally from a command. */
+    default void showConfiguration(String id) {
+        throw new UnsupportedOperationException("Custom extension configuration is unavailable");
+    }
     /** Read the current validated value of a registered schema, or its declared default. */
     default <T> T settingValue(ExtensionSetting<T> setting) throws java.io.IOException { throw new UnsupportedOperationException("Structured settings unavailable"); }
     /** Show a dockable Swing tool panel after activation, normally from a registered command. */

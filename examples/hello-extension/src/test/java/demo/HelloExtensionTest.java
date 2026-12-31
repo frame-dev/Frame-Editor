@@ -23,6 +23,9 @@ class HelloExtensionTest {
             extension.activate(context);
             assertNotNull(context.theme);
             assertTrue(context.theme.contains("Hello Purple"));
+            assertNotNull(context.syntax);
+            assertTrue(context.syntax.contains("HelloScript"));
+            assertTrue(context.syntax.contains("extensions: [hello, hscript]"));
             assertEquals(Set.of("hello","panel","console"),context.commands.keySet());
             SwingUtilities.invokeAndWait(()->context.commands.get("hello").run());
             assertEquals("Hello from a Frame extension!",context.inserted);
