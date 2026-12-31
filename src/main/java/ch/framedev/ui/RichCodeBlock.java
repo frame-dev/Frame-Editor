@@ -1,6 +1,7 @@
 package ch.framedev.ui;
 
 import javax.swing.*;
+import static ch.framedev.config.InterfaceScale.px;
 import javax.swing.text.*;
 import java.awt.*;
 
@@ -63,9 +64,9 @@ public final class RichCodeBlock {
         for(int i=first;i<=last;i++){
             var paragraph=root.getElement(i);var attrs=new SimpleAttributeSet();
             attrs.addAttribute(BLOCK,true);attrs.addAttribute(FIRST,i==first);attrs.addAttribute(LAST,i==last);
-            StyleConstants.setLeftIndent(attrs,12);StyleConstants.setRightIndent(attrs,12);
-            if(i==first)StyleConstants.setSpaceAbove(attrs,6);
-            if(i==last)StyleConstants.setSpaceBelow(attrs,6);
+            StyleConstants.setLeftIndent(attrs,px(12f));StyleConstants.setRightIndent(attrs,px(12f));
+            if(i==first)StyleConstants.setSpaceAbove(attrs,px(6f));
+            if(i==last)StyleConstants.setSpaceBelow(attrs,px(6f));
             doc.setParagraphAttributes(paragraph.getStartOffset(),Math.min(end,paragraph.getEndOffset())-paragraph.getStartOffset(),attrs,true);
         }
         // Restore the trailing ordinary paragraph after the block. Style must
@@ -83,12 +84,12 @@ public final class RichCodeBlock {
                 try{
                     copy.setColor(background(pane));
                     copy.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);
-                    int x=r.x+2,w=Math.max(1,r.width-4),h=Math.max(1,r.height);
+                    int x=r.x+px(2),w=Math.max(1,r.width-px(4)),h=Math.max(1,r.height);
                     boolean first=Boolean.TRUE.equals(getElement().getAttributes().getAttribute(FIRST));
                     boolean last=Boolean.TRUE.equals(getElement().getAttributes().getAttribute(LAST));
-                    copy.fillRoundRect(x,r.y,w,h,8,8);
-                    if(!first)copy.fillRect(x,r.y,w,Math.min(5,h));
-                    if(!last)copy.fillRect(x,r.y+Math.max(0,h-5),w,Math.min(5,h));
+                    copy.fillRoundRect(x,r.y,w,h,px(8),px(8));
+                    if(!first)copy.fillRect(x,r.y,w,Math.min(px(5),h));
+                    if(!last)copy.fillRect(x,r.y+Math.max(0,h-px(5)),w,Math.min(px(5),h));
                 }finally{copy.dispose();}
             }
             super.paint(g,allocation);

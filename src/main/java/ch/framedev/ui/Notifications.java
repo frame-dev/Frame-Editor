@@ -1,6 +1,7 @@
 package ch.framedev.ui;
 
 import javax.swing.*;
+import static ch.framedev.config.InterfaceScale.px;
 import ch.framedev.extensions.NotificationContent;
 import java.awt.*;
 import java.awt.event.*;
@@ -18,11 +19,11 @@ final class Notifications {
     private final Editor editor;
     private final ArrayDeque<Notice> history = new ArrayDeque<>();
     private final JButton bell = new JButton("Notifications");
-    private final JPanel card = new JPanel(new BorderLayout(8, 8));
+    private final JPanel card = new JPanel(new BorderLayout(px(8), px(8)));
     private final NoticeCards cards = new NoticeCards();
     private final JLabel countLabel = new JLabel();
     private final JButton clearAll = new JButton("Clear all");
-    private final JPanel center = new JPanel(new BorderLayout(8, 8));
+    private final JPanel center = new JPanel(new BorderLayout(px(8), px(8)));
     private final Timer timeout = new Timer(11000, e -> dismiss());
     private int unread;
     private boolean closed,pendingToast;
@@ -35,7 +36,7 @@ final class Notifications {
     Notifications(Editor editor) {
         this.editor = editor;
         bell.setFocusable(false);
-        bell.setMargin(new Insets(1, 6, 1, 6));
+        bell.setMargin(new Insets(px(1),px(6),px(1),px(6)));
         bell.setToolTipText("Open notification center");
         bell.addActionListener(e -> show());
         bell.putClientProperty("JButton.buttonType", "toolBarButton");
@@ -44,9 +45,9 @@ final class Notifications {
         timeout.setRepeats(false);editor.addComponentListener(windowVisibility);
         center.addHierarchyListener(event->{if((event.getChangeFlags()&HierarchyEvent.SHOWING_CHANGED)!=0&&centerShowing()){dismiss();unread=0;updateBell();}});
         center.setName("notificationCenter");
-        center.setBorder(BorderFactory.createEmptyBorder(10,10,10,10));
-        var header=new JPanel(new BorderLayout(6,4));header.setOpaque(false);
-        var title=new JLabel("Notifications");title.setName("notificationCenterTitle");title.setFont(title.getFont().deriveFont(Font.BOLD, title.getFont().getSize2D()+2));
+        center.setBorder(BorderFactory.createEmptyBorder(px(10),px(10),px(10),px(10)));
+        var header=new JPanel(new BorderLayout(px(6),px(4)));header.setOpaque(false);
+        var title=new JLabel("Notifications");title.setName("notificationCenterTitle");title.setFont(title.getFont().deriveFont(Font.BOLD, title.getFont().getSize2D()+px(2f)));
         countLabel.setName("notificationCount");countLabel.setForeground(UIManager.getColor("Label.disabledForeground"));
         var labels=new JPanel();labels.setOpaque(false);labels.setLayout(new BoxLayout(labels,BoxLayout.Y_AXIS));
         labels.add(title);labels.add(countLabel);
@@ -55,24 +56,24 @@ final class Notifications {
         clearAll.addActionListener(e->{history.clear();unread=0;updateBell();dismiss();refreshHistory();});
         header.add(clearAll,BorderLayout.EAST);center.add(header,BorderLayout.NORTH);
         var scroll=new JScrollPane(cards,ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
-        scroll.setBorder(BorderFactory.createEmptyBorder());scroll.getVerticalScrollBar().setUnitIncrement(16);
+        scroll.setBorder(BorderFactory.createEmptyBorder());scroll.getVerticalScrollBar().setUnitIncrement(px(16));
         center.add(scroll,BorderLayout.CENTER);
         refreshHistory();
     }
 
     private static final class NoticeCards extends JPanel implements Scrollable {
         NoticeCards(){setLayout(new BoxLayout(this,BoxLayout.Y_AXIS));setOpaque(false);}
-        public Dimension getPreferredScrollableViewportSize(){return new Dimension(340,450);}
-        public int getScrollableUnitIncrement(Rectangle visible,int orientation,int direction){return 16;}
-        public int getScrollableBlockIncrement(Rectangle visible,int orientation,int direction){return Math.max(16,visible.height-32);}
+        public Dimension getPreferredScrollableViewportSize(){return new Dimension(px(340),px(450));}
+        public int getScrollableUnitIncrement(Rectangle visible,int orientation,int direction){return px(16);}
+        public int getScrollableBlockIncrement(Rectangle visible,int orientation,int direction){return Math.max(px(16),visible.height-px(32));}
         public boolean getScrollableTracksViewportWidth(){return true;}
         public boolean getScrollableTracksViewportHeight(){return false;}
     }
     private JComponent historyCard(Notice n){
-        var item=new JPanel(new BorderLayout(6,6));item.setName("notificationHistoryCard");
+        var item=new JPanel(new BorderLayout(px(6),px(6)));item.setName("notificationHistoryCard");
         var bg=UIManager.getColor("TextArea.background");if(bg!=null)item.setBackground(bg);
         var edge=UIManager.getColor("Component.borderColor");if(edge==null)edge=Color.GRAY;
-        item.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(edge,1,true),BorderFactory.createEmptyBorder(9,10,9,10)));
+        item.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(edge,1,true),BorderFactory.createEmptyBorder(px(9),px(10),px(9),px(10))));
         var title=new JLabel();title.putClientProperty("html.disable",true);title.setText((n.error?"Error  |  ":"Info  |  ")+n.title+(n.repeats>1?" ("+n.repeats+")":""));
         title.setName(n.error?"notificationErrorTitle":"notificationTitle");title.setFont(title.getFont().deriveFont(Font.BOLD));
         title.setToolTipText("Notification: "+n.title);
@@ -80,7 +81,7 @@ final class Notifications {
         var time=new JLabel(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss").withZone(java.time.ZoneId.systemDefault()).format(n.time));
         time.setName("notificationTime");var small=UIManager.getColor("Label.disabledForeground");if(small!=null)time.setForeground(small);
         var labels=new JPanel();labels.setOpaque(false);labels.setLayout(new BoxLayout(labels,BoxLayout.Y_AXIS));labels.add(title);labels.add(time);
-        var header=new JPanel(new BorderLayout(6,0));header.setOpaque(false);header.add(labels,BorderLayout.CENTER);
+        var header=new JPanel(new BorderLayout(px(6),0));header.setOpaque(false);header.add(labels,BorderLayout.CENTER);
         var remove=new JButton("×");remove.setName("dismissHistoryNotice");remove.setToolTipText("Remove this notification");remove.getAccessibleContext().setAccessibleName("Remove notification");remove.putClientProperty("JButton.buttonType","toolBarButton");
         remove.addActionListener(e->{if(history.removeFirstOccurrence(n)){if(latest==n)dismiss();unread=Math.min(unread,history.size());updateBell();refreshHistory();}});
         header.add(remove,BorderLayout.EAST);item.add(header,BorderLayout.NORTH);
@@ -90,8 +91,8 @@ final class Notifications {
         var content=new JScrollPane(body,ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         content.setBorder(BorderFactory.createEmptyBorder());content.setOpaque(false);content.getViewport().setOpaque(false);
         int lines=Math.clamp(n.message.length()/38+1+(int)n.message.chars().filter(c->c=='\n').count(),1,8);
-        content.setPreferredSize(new Dimension(180,Math.max(24,lines*19+6)));item.add(content,BorderLayout.CENTER);
-        var actions=new JPanel(new FlowLayout(FlowLayout.RIGHT,5,0));actions.setOpaque(false);
+        content.setPreferredSize(new Dimension(px(180),px(Math.max(24,lines*19+6))));item.add(content,BorderLayout.CENTER);
+        var actions=new JPanel(new FlowLayout(FlowLayout.RIGHT,px(5),0));actions.setOpaque(false);
         var copy=new JButton("Copy");copy.addActionListener(e->copyNotice(n,copy));actions.add(copy);
         if(n.action!=null){var action=new JButton();action.putClientProperty("html.disable",true);action.setText(Objects.requireNonNullElse(n.actionLabel,"Open action"));action.addActionListener(e->perform(n));actions.add(action);}
         item.add(actions,BorderLayout.SOUTH);
@@ -157,7 +158,7 @@ final class Notifications {
         }
         if(component instanceof JPanel panel&&"notificationHistoryCard".equals(panel.getName())){
             panel.setBackground(mix(bg,fg,.065));panel.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(mix(bg,fg,.24),1,true),BorderFactory.createEmptyBorder(10,11,10,11)));
+                BorderFactory.createLineBorder(mix(bg,fg,.24),1,true),BorderFactory.createEmptyBorder(px(10),px(11),px(10),px(11))));
         }
         if(component instanceof Container container)for(Component child:container.getComponents())styleCenter(child,bg,fg);
     }
@@ -178,17 +179,17 @@ final class Notifications {
         if (background != null) card.setBackground(background);
         if (border == null) border = Color.GRAY;
         card.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(border),
-                BorderFactory.createEmptyBorder(10, 12, 10, 12)));
+                BorderFactory.createEmptyBorder(px(10),px(12),px(10),px(12))));
         var heading = new JLabel((n.error ? "Error · " : "Info · ") + n.title);
         heading.putClientProperty("html.disable", true);
         heading.setFont(heading.getFont().deriveFont(Font.BOLD));
         if (n.error && UIManager.getColor("Actions.Red") != null) heading.setForeground(UIManager.getColor("Actions.Red"));
         var close = new JButton("×");
         close.setFocusable(false);
-        close.setMargin(new Insets(0, 4, 0, 4));
+        close.setMargin(new Insets(0,px(4),0,px(4)));
         close.setToolTipText("Dismiss notification");
         close.addActionListener(e -> dismiss());
-        var top = new JPanel(new BorderLayout(5, 0)); top.setOpaque(false);
+        var top = new JPanel(new BorderLayout(px(5),0)); top.setOpaque(false);
         top.add(heading); top.add(close, BorderLayout.EAST);
         card.add(top, BorderLayout.NORTH);
         JComponent body;
@@ -204,7 +205,7 @@ final class Notifications {
         scroll.setBorder(null); scroll.setOpaque(false); scroll.getViewport().setOpaque(false);
         card.add(scroll);
         if (n.error || n.action != null) {
-            var bottom = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0)); bottom.setOpaque(false);
+            var bottom = new JPanel(new FlowLayout(FlowLayout.RIGHT,px(4),0)); bottom.setOpaque(false);
             if (n.error) {
                 var copy = new JButton("Copy error"); copy.setFocusable(false);
                 copy.addActionListener(e -> copyNotice(n, copy)); bottom.add(copy);
@@ -244,16 +245,16 @@ final class Notifications {
 
     private void position() {
         int w = editor.getLayeredPane().getWidth(), h = editor.getLayeredPane().getHeight();
-        int width = Math.min(420, Math.max(180, w - 24));
-        int desired = latest != null && latest.format()!=NotificationContent.Format.PLAIN ? 210 : latest != null && latest.action != null ? 166 : 132;
-        int height = Math.min(desired, Math.max(75, h - 35));
-        card.setBounds(Math.max(0, w - width - 12), Math.max(0, h - height - 32), width, height);
+        int width = Math.min(px(420), Math.max(px(180), w-px(24)));
+        int desired = latest != null && latest.format()!=NotificationContent.Format.PLAIN ? px(210) : latest != null && latest.action != null ? px(166) : px(132);
+        int height = Math.min(desired, Math.max(px(75), h-px(35)));
+        card.setBounds(Math.max(0, w-width-px(12)), Math.max(0, h-height-px(32)), width, height);
     }
     private void dismiss() { pendingToast=false;timeout.stop();card.setVisible(false); }
     private void refreshHistory() {
         cards.removeAll();countLabel.setText(history.size()+" notification"+(history.size()==1?"":"s"));clearAll.setEnabled(!history.isEmpty());
-        if(history.isEmpty()){var empty=new JLabel("You're all caught up.");empty.setBorder(BorderFactory.createEmptyBorder(12,2,12,2));empty.setAlignmentX(Component.LEFT_ALIGNMENT);cards.add(empty);}
-        else for(Notice notice:history){cards.add(historyCard(notice));cards.add(Box.createVerticalStrut(8));}
+        if(history.isEmpty()){var empty=new JLabel("You're all caught up.");empty.setBorder(BorderFactory.createEmptyBorder(px(12),px(2),px(12),px(2)));empty.setAlignmentX(Component.LEFT_ALIGNMENT);cards.add(empty);}
+        else for(Notice notice:history){cards.add(historyCard(notice));cards.add(Box.createVerticalStrut(px(8)));}
         applyCenterPalette();cards.revalidate();cards.repaint();
     }
     private void show() {
