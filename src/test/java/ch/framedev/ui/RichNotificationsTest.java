@@ -91,7 +91,7 @@ class RichNotificationsTest {
             edt(()->{
                 assertEquals(NotificationContent.Format.HTML,editor.notifications.history().getFirst().format());
                 editor.actions.get("notifications").actionPerformed(null);
-                var rich=find(editor.terminals,JTextPane.class,p->"richContent".equals(p.getName()));
+                var rich=find(editor.terminals.docks.group(DockManager.Position.RIGHT),JTextPane.class,p->"richContent".equals(p.getName()));
                 assertNotNull(rich);String text=documentText(rich);assertTrue(text.contains("Index ready"),text);
                 assertEquals(new Color(0x123456),StyleConstants.getForeground(rich.getStyledDocument().getCharacterElement(text.indexOf("Index ready")).getAttributes()));
                 editor.actions.get("extension.notify.sample.plain").actionPerformed(null);return null;

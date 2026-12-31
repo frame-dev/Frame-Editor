@@ -54,7 +54,14 @@ class NotificationsTest {
                 assertEquals(1, calls.get());
                 assertFalse(card.isVisible());
                 e.actions.get("notifications").actionPerformed(null);
-                assertTrue(e.terminals.getTabCount() > 0);
+                var right=e.terminals.docks.group(DockManager.Position.RIGHT);
+                assertTrue(right.getTabCount()>0);
+                var notificationCenter=(Container)right.getSelectedComponent();
+                int before=e.notifications.history().size();
+                var remove=button(notificationCenter,"×");assertNotNull(remove);remove.doClick();
+                assertEquals(before-1,e.notifications.history().size());
+                button(notificationCenter,"Clear all").doClick();
+                assertTrue(e.notifications.history().isEmpty());
             } catch(Throwable ex) { failure.set(ex); }
             finally { if(e != null) e.dispose(); }
         });
