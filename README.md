@@ -1,9 +1,8 @@
 # Frame Editor
 
-[![Desktop packages](https://github.com/frame-dev/Frame-Editor/actions/workflows/desktop.yml/badge.svg?branch=main)](https://github.com/frame-dev/Frame-Editor/actions/workflows/desktop.yml)
 [![Latest release](https://img.shields.io/github/v/release/frame-dev/Frame-Editor?display_name=tag)](https://github.com/frame-dev/Frame-Editor/releases/latest)
 
-**[Download the latest stable release](https://github.com/frame-dev/Frame-Editor/releases/latest)** · [All releases](https://github.com/frame-dev/Frame-Editor/releases) · [Build status](https://github.com/frame-dev/Frame-Editor/actions/workflows/desktop.yml)
+**[Download the latest stable release](https://github.com/frame-dev/Frame-Editor/releases/latest)** · [All releases](https://github.com/frame-dev/Frame-Editor/releases)
 
 Build with JDK 25 and Maven, then open the app or pass one or more file paths.
 
@@ -43,7 +42,7 @@ Use **Project → Maven / Gradle tasks** to run goals from the editor. **Project
 
 Run `scripts/frame README.md` from a checkout with JDK 25 and Maven. It builds the editor if the JAR is missing. On macOS use Command for common shortcuts, Command+Shift+Z for redo and Command+click for definitions. Completion uses Control+Space. Control+wheel zooms the editor or explorer. Command+wheel also works on macOS.
 
-Build on the target platform with `scripts/package-desktop`. The output in `target/desktop/` includes a Java runtime in a Linux tarball or a macOS app ZIP. Add `--installer` for a Debian package (requires fakeroot and Debian packaging tools) or unsigned macOS DMG. The manual **Desktop packages** GitHub Actions workflow builds Windows, macOS and Linux. Maven or other build tools may require an installed runtime; trusted enabled language extensions prepare supported language servers automatically.
+Build on the target platform with `scripts/package-desktop`. The output in `target/desktop/` includes a Java runtime in a Linux tarball or a macOS app ZIP. Add `--installer` for a Debian package (requires fakeroot and Debian packaging tools) or unsigned macOS DMG. Maven or other build tools may require an installed runtime; trusted enabled language extensions prepare supported language servers automatically.
 
 ## Workspace
 
@@ -179,7 +178,7 @@ Gradle Groovy (`build.gradle`, `settings.gradle`, or any `*.gradle`) and Gradle 
 
 ### Linux keyboard shortcuts
 
-Ctrl+Space invokes completion on Linux, macOS and Windows. Some Linux desktop environments and input methods intercept Ctrl+Space globally before an application receives it. Frame also supports **Ctrl+Shift+Space** in the Linux editor when the completion shortcut is assigned and that alternative is not already assigned to another action. Alternatively use Code > Code completion or change the shortcut in Settings > Shortcuts. Frame does not change desktop or input-method settings. To run Linux-only build and GUI validation without uploading release assets, select `validate-linux` in the Desktop packages Action; it uses Xvfb and tests actual keyboard events, including typing with the LSP popup open.
+Ctrl+Space invokes completion on Linux, macOS and Windows. Some Linux desktop environments and input methods intercept Ctrl+Space globally before an application receives it. Frame also supports **Ctrl+Shift+Space** in the Linux editor when the completion shortcut is assigned and that alternative is not already assigned to another action. Alternatively use Code > Code completion or change the shortcut in Settings > Shortcuts. Frame does not change desktop or input-method settings.
 
 ## Custom syntax
 
@@ -264,7 +263,7 @@ On Windows, native packaging runs directly from Java using JDK `jpackage` and ZI
 | macOS | ZIP containing `Frame Editor.app` and bundled Java runtime | Extract and open the app |
 | Linux | Runnable `.tar.gz` and ZIP with Java runtime | Extract and execute the included launcher |
 
-**macOS signing:** the packager includes notices before the application is signed, checks the complete app signature, then extracts the ZIP and checks its signature and Java runtime again. The CI build does not use an Apple Developer ID certificate or Apple notarization. A production distribution that opens without Gatekeeper developer warnings requires both. If macOS reports a damaged app, do not disable Gatekeeper; download the corrected package and report the exact warning if it persists.
+**macOS signing:** the packager includes notices before the application is signed, checks the complete app signature, then extracts the ZIP and checks its signature and Java runtime again. The distributed packages are not signed with an Apple Developer ID certificate or notarized by Apple. A production distribution that opens without Gatekeeper developer warnings requires both. If macOS reports a damaged app, do not disable Gatekeeper; download the corrected package and report the exact warning if it persists.
 
 Each native executable is generated on its own target OS and architecture. The Windows command does not cross-build macOS or Linux executables. An optional `FRAME_PACKAGE_RUNTIME` selects an alternative compatible Windows Java runtime. The bundled Eclipse JDT LS is included and verified; see [third-party notices](THIRD-PARTY-NOTICES.txt).
 
@@ -278,25 +277,6 @@ mvn -f extensions/pom.xml clean package
 ```
 
 Each extension module produces a separate JAR in its own `target/` directory. This does not require the native desktop profile.
-
-### 4. Build all operating systems on GitHub Actions
-
-The manual **Desktop packages** workflow builds on native Windows, macOS and Linux runners in parallel. It defaults to a GitHub **release** rather than Actions artifacts, so successful packages can be downloaded from the repository's Releases page even if Actions artifact storage is exhausted. A draft is used during the build and published as a regular release only when all native tests, packaged-runtime self-tests, archive integrity checks and release asset checks succeed. The title is Frame Editor VERSION (Build NUMBER), with a semantic application version from Maven `frame.release.version` and the workflow run number for diagnostics. Published releases are marked Latest; failed builds remove only their draft, and a subsequent release run cleans abandoned failed/cancelled drafts. Start a new workflow rather than retrying only failed packaging jobs after draft cleanup. Release notes include platform downloads, recent changes, validation results and SHA-256 checksums. On every native runner, pinned Python, JavaScript/TypeScript, HTML/CSS and PHP language-server dependencies are installed, and missing real-completion test tools fail the CI job instead of silently skipping those tests. GitHub never publishes an incomplete set.
-
-From any operating system with an authenticated GitHub CLI:
-
-```sh
-gh workflow run desktop.yml --repo frame-dev/Frame-Editor -f distribution=release
-gh run list --repo frame-dev/Frame-Editor --workflow desktop.yml
-```
-
-After the workflow completes, open **Releases** in the repository, or download the latest regular release directly:
-
-```sh
-gh release download --repo frame-dev/Frame-Editor --pattern 'FrameEditor-*' --pattern 'SHA256SUMS.txt' --dir target/desktop
-```
-
-The release contains the native archives and all individual language extension JARs plus their combined ZIP. To use Actions artifacts instead, choose **artifact** in the workflow form (or `-f distribution=artifact`); artifact storage limits apply. The workflow uses separate native runners, not cross-compilation on the Windows host. Actions minutes and storage are subject to the GitHub plan and usage limits.
 
 ## Run configuration manager
 
