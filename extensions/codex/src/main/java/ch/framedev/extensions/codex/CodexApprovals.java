@@ -20,6 +20,9 @@ final class CodexApprovals {
         };
     }
     static Offer offer(JsonObject request,Path stage,String thread,String turn){
+        return offer(request,stage,thread,turn,null);
+    }
+    static Offer offer(JsonObject request,Path stage,String thread,String turn,Path mavenRoot){
         try{
             String method=string(request,"method");
             JsonObject p=object(request,"params");
@@ -61,7 +64,7 @@ final class CodexApprovals {
                 if(!files.get("read").isJsonArray())return null;
                 for(JsonElement value:files.getAsJsonArray("read")){
                     if(!value.isJsonPrimitive()||!value.getAsJsonPrimitive().isString())return null;
-                    if(!addPath(paths,value.getAsString(),stage))return null;
+                    if(!addPath(paths,value.getAsString(),stage,mavenRoot))return null;
                 }
             }
             if(!absent(files,"entries")){
@@ -69,7 +72,7 @@ final class CodexApprovals {
                 for(JsonElement value:files.getAsJsonArray("entries")){
                     if(!value.isJsonObject())return null;
                     JsonObject item=value.getAsJsonObject(),path=object(item,"path");
-                    if(!"read".equals(string(item,"access"))||!"path".equals(string(path,"type"))||!addPath(paths,string(path,"path"),stage))return null;
+                    if(!"read".equals(string(item,"access"))||!"path".equals(string(path,"type"))||!addPath(paths,string(path,"path"),stage,mavenRoot))return null;
                 }
             }
             if(paths.isEmpty()||paths.size()>5)return null;
@@ -77,7 +80,9 @@ final class CodexApprovals {
             var fs=new JsonObject();fs.add("read",JsonNull.INSTANCE);fs.add("write",JsonNull.INSTANCE);fs.add("entries",entries);
             var grant=new JsonObject();grant.add("fileSystem",fs);
             var result=new JsonObject();result.add("permissions",grant);result.addProperty("scope","turn");
-            return new Offer("Allow read-only access to these exact files for this Codex turn? Their content may be sent to Codex. No write or network access is granted.\n\n"+String.join("\n",paths.stream().map(Path::toString).toList()),result);
+            boolean distribution=mavenRoot!=null&&paths.contains(mavenRoot);
+            String prompt=distribution?"Allow read-only access to the entire verified Maven installation directory (and any listed exact files) for this Codex turn? All content within this directory can be read and may be sent to Codex. No write or network access is granted.":"Allow read-only access to these exact files for this Codex turn? Their content may be sent to Codex. No write or network access is granted.";
+            return new Offer(prompt+"\n\n"+String.join("\n",paths.stream().map(Path::toString).toList()),result);
         }catch(Exception failure){return null;}
     }
     /** The official accept decision may retry this particular command without sandbox restrictions.
@@ -107,13 +112,15 @@ final class CodexApprovals {
         return !text.isBlank()&&text.length()<=max&&text.codePoints().noneMatch(c->
                 Character.getType(c)==Character.FORMAT||Character.isISOControl(c)&&!(multiline&&(c=='\n'||c=='\r'||c=='\t')));
     }
-    private static boolean addPath(Set<Path> paths,String value,Path stage)throws Exception{
+    private static boolean addPath(Set<Path> paths,String value,Path stage,Path mavenRoot)throws Exception{
         if(value.isBlank()||value.length()>4096||value.chars().anyMatch(Character::isISOControl))return false;
         if(value.startsWith("\\\\")||value.startsWith("//"))return false; // reject remote/device paths
         Path raw=Path.of(value);
-        if(!raw.isAbsolute()||!raw.equals(raw.normalize())||!Files.isRegularFile(raw,LinkOption.NOFOLLOW_LINKS))return false;
+        if(!raw.isAbsolute()||!raw.equals(raw.normalize()))return false;
         Path actual=raw.toRealPath();
-        if(!raw.equals(actual)||actual.startsWith(stage.toRealPath())||Files.size(actual)>10_000_000)return false;
+        if(!raw.equals(actual)||actual.startsWith(stage.toRealPath()))return false;
+        boolean distribution=mavenRoot!=null&&actual.equals(mavenRoot)&&CodexBuildHints.isMavenRoot(mavenRoot);
+        if(!distribution&&(!Files.isRegularFile(raw,LinkOption.NOFOLLOW_LINKS)||Files.size(actual)>10_000_000))return false;
         for(Path part:actual){
             String name=part.toString().toLowerCase(Locale.ROOT);
             if(Set.of(".ssh",".gnupg",".codex",".git",".aws",".azure",".kube","auth.json","credentials","id_rsa","id_ed25519").contains(name)||name.startsWith(".env")||name.endsWith(".pem")||name.endsWith(".key")||name.endsWith(".pfx"))return false;

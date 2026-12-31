@@ -120,6 +120,58 @@ class CodexProtocolTest {
         assertNull(CodexApprovals.offer(gson.toJsonTree(Map.of("method","item/fileChange/requestApproval","params",params)).getAsJsonObject(),stage,"thread","turn"));
         assertTrue(CodexProcess.command(Path.of("codex")).stream().anyMatch(a->a.startsWith("shell_environment_policy.include_only=")&&a.contains("PATH")&&!a.contains("API_KEY")));
     }
+    @Test void buildHintDistinguishesRestrictedVisibilityFromMissingMaven(@TempDir Path root)throws Exception{
+        Path stage=Files.createDirectory(root.resolve("stage"));
+        Path bin=Files.createDirectory(root.resolve("Maven tool bin"));
+        boolean windows=System.getProperty("os.name").startsWith("Windows");
+        Path launcher=Files.writeString(bin.resolve(windows?"mvn.cmd":"mvn"),"fixture, never executed");
+        if(!windows)assertTrue(launcher.toFile().setExecutable(true));
+        String path=bin.toString()+java.io.File.pathSeparator+root.resolve("unrelated-private-path");
+        assertEquals(launcher.toRealPath(),CodexBuildHints.findMaven(path,windows).orElseThrow());
+        String hint=CodexBuildHints.editInstructions(stage,"run mvn clean package",path,System.getProperty("os.name"));
+        assertTrue(hint.contains(new Gson().toJson(launcher.toRealPath().toString())));
+        assertTrue(hint.contains("sandbox_permissions=require_escalated"));
+        assertTrue(hint.contains("staged workspace as its working directory"));
+        assertTrue(hint.contains("does not prove that the tool is missing"));
+        assertFalse(hint.contains("unrelated-private-path"));
+        String unrelated=CodexBuildHints.editInstructions(stage,"explain this file",path,System.getProperty("os.name"));
+        assertFalse(unrelated.contains(new Gson().toJson(launcher.toRealPath().toString())));
+        Files.writeString(stage.resolve("pom.xml"),"<project/>");
+        assertTrue(CodexBuildHints.editInstructions(stage,"build the project",path,System.getProperty("os.name")).contains("Frame resolved"));
+        assertFalse(CodexBuildHints.editInstructions(stage,"run mvn clean package",root.resolve("missing").toString(),System.getProperty("os.name")).contains("Frame resolved"));
+        assertTrue(CodexBuildHints.findMaven("relative-folder",windows).isEmpty());
+    }
+    @Test void onlyVerifiedMavenDistributionDirectoryCanBeOfferedForRead(@TempDir Path root)throws Exception{
+        Path stage=Files.createDirectory(root.resolve("stage")).toRealPath();
+        Path distro=Files.createDirectory(root.resolve("apache-maven")).toRealPath();
+        Path bin=Files.createDirectory(distro.resolve("bin"));
+        Files.createDirectory(distro.resolve("lib"));Files.createDirectory(distro.resolve("boot"));
+        boolean windows=System.getProperty("os.name").startsWith("Windows");
+        Path launcher=Files.writeString(bin.resolve(windows?"mvn.cmd":"mvn"),"fixture, never executed");
+        if(!windows)assertTrue(launcher.toFile().setExecutable(true));
+        assertEquals(distro,CodexBuildHints.mavenReadRoot(stage,"run mvn clean package",bin.toString(),System.getProperty("os.name")).orElseThrow());
+        assertTrue(CodexBuildHints.mavenReadRoot(stage,"unrelated task",bin.toString(),System.getProperty("os.name")).isEmpty());
+        assertTrue(CodexBuildHints.editInstructions(stage,"run mvn clean package",bin.toString(),System.getProperty("os.name")).contains("read-only access for the current turn"));
+        var gson=new Gson();
+        var base=new LinkedHashMap<String,Object>(Map.of("threadId","t","turnId","turn","environmentId","local","cwd",stage.toString()));
+        java.util.function.Function<Map<String,Object>,JsonObject> req=p->gson.toJsonTree(Map.of("method","item/permissions/requestApproval","params",p)).getAsJsonObject();
+        base.put("permissions",Map.of("fileSystem",Map.of("read",List.of(distro.toString()))));
+        assertNull(CodexApprovals.offer(req.apply(base),stage,"t","turn"));
+        var offered=CodexApprovals.offer(req.apply(base),stage,"t","turn",distro);
+        assertNotNull(offered);
+        assertTrue(offered.prompt().contains("entire verified Maven installation directory"));
+        assertTrue(offered.prompt().contains(distro.toString()));
+        assertEquals("turn",offered.allowed().get("scope").getAsString());
+        var granted=offered.allowed().getAsJsonObject("permissions");
+        assertFalse(granted.has("network"));
+        assertEquals("read",granted.getAsJsonObject("fileSystem").getAsJsonArray("entries").get(0).getAsJsonObject().get("access").getAsString());
+        base.put("permissions",Map.of("fileSystem",Map.of("read",List.of(root.toRealPath().toString()))));
+        assertNull(CodexApprovals.offer(req.apply(base),stage,"t","turn",distro));
+        base.put("permissions",Map.of("fileSystem",Map.of("write",List.of(distro.toString()))));
+        assertNull(CodexApprovals.offer(req.apply(base),stage,"t","turn",distro));
+        base.put("permissions",Map.of("network",Map.of("enabled",true),"fileSystem",Map.of("read",List.of(distro.toString()))));
+        assertNull(CodexApprovals.offer(req.apply(base),stage,"t","turn",distro));
+    }
     @Test void officialRuntimeNegotiatesWithoutAccountOrInference(@TempDir Path fixture)throws Exception{
         org.junit.jupiter.api.Assumptions.assumeTrue("true".equalsIgnoreCase(System.getenv("FRAME_TEST_CODEX_NATIVE")),"Explicit official runtime smoke");
         Path isolatedHome=Files.createDirectory(fixture.resolve("isolated-home")).toRealPath();
