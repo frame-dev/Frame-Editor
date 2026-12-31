@@ -141,7 +141,7 @@ class CodexProtocolTest {
         assertFalse(CodexBuildHints.editInstructions(stage,"run mvn clean package",root.resolve("missing").toString(),System.getProperty("os.name")).contains("Frame resolved"));
         assertTrue(CodexBuildHints.findMaven("relative-folder",windows).isEmpty());
     }
-    @Test void onlyVerifiedMavenDistributionDirectoryCanBeOfferedForRead(@TempDir Path root)throws Exception{
+    @Test void verifiedMavenDistributionDirectoryCanStillBeOfferedForRead(@TempDir Path root)throws Exception{
         Path stage=Files.createDirectory(root.resolve("stage")).toRealPath();
         Path distro=Files.createDirectory(root.resolve("apache-maven")).toRealPath();
         Path bin=Files.createDirectory(distro.resolve("bin"));
@@ -156,7 +156,7 @@ class CodexProtocolTest {
         var base=new LinkedHashMap<String,Object>(Map.of("threadId","t","turnId","turn","environmentId","local","cwd",stage.toString()));
         java.util.function.Function<Map<String,Object>,JsonObject> req=p->gson.toJsonTree(Map.of("method","item/permissions/requestApproval","params",p)).getAsJsonObject();
         base.put("permissions",Map.of("fileSystem",Map.of("read",List.of(distro.toString()))));
-        assertNull(CodexApprovals.offer(req.apply(base),stage,"t","turn"));
+        assertNotNull(CodexApprovals.offer(req.apply(base),stage,"t","turn"));
         var offered=CodexApprovals.offer(req.apply(base),stage,"t","turn",distro);
         assertNotNull(offered);
         assertTrue(offered.prompt().contains("entire verified Maven installation directory"));
@@ -171,6 +171,51 @@ class CodexProtocolTest {
         assertNull(CodexApprovals.offer(req.apply(base),stage,"t","turn",distro));
         base.put("permissions",Map.of("network",Map.of("enabled",true),"fileSystem",Map.of("read",List.of(distro.toString()))));
         assertNull(CodexApprovals.offer(req.apply(base),stage,"t","turn",distro));
+    }
+    @Test void exactOrdinaryFolderReadIsScopedToCurrentTurnAndFailsClosed(@TempDir Path root)throws Exception{
+        Path stage=Files.createDirectory(root.resolve("stage")).toRealPath();
+        Path folder=Files.createDirectory(root.resolve("ordinary-project")).toRealPath();
+        Path sub=Files.createDirectory(folder.resolve("src"));
+        Files.writeString(sub.resolve("Example.java"),"class Example {}");
+        var gson=new Gson();
+        var base=new LinkedHashMap<String,Object>(Map.of("threadId","t","turnId","turn","environmentId","local","cwd",stage.toString()));
+        java.util.function.Function<Map<String,Object>,JsonObject> req=p->gson.toJsonTree(Map.of("method","item/permissions/requestApproval","params",p)).getAsJsonObject();
+        base.put("permissions",Map.of("fileSystem",Map.of("read",List.of(folder.toString()))));
+        var offer=CodexApprovals.offer(req.apply(base),stage,"t","turn");
+        assertNotNull(offer);assertTrue(offer.prompt().contains("recursive READ-ONLY"));assertTrue(offer.prompt().contains("sensitive information"));
+        assertTrue(offer.prompt().contains("Folder (recursive): "+folder));
+        assertEquals("turn",offer.allowed().get("scope").getAsString());
+        var grant=offer.allowed().getAsJsonObject("permissions");
+        assertEquals(Set.of("fileSystem"),grant.keySet());
+        var fs=grant.getAsJsonObject("fileSystem");assertTrue(fs.get("write").isJsonNull());
+        var exact=fs.getAsJsonArray("entries").get(0).getAsJsonObject();
+        assertEquals("read",exact.get("access").getAsString());assertEquals("path",exact.getAsJsonObject("path").get("type").getAsString());assertEquals(folder.toString(),exact.getAsJsonObject("path").get("path").getAsString());
+        assertNull(CodexApprovals.offer(req.apply(base),stage,"t","obsolete"));
+        assertNull(CodexApprovals.offer(req.apply(base),stage,"another","turn"));
+        assertTrue(CodexApprovals.deny("item/permissions/requestApproval").getAsJsonObject("permissions").isEmpty(),"Dismiss/cancel response grants nothing");
+        base.put("permissions",Map.of("fileSystem",Map.of("entries",List.of(Map.of("path",Map.of("type","path","path",folder.toString()),"access","read")))));
+        assertEquals(offer.allowed(),CodexApprovals.offer(req.apply(base),stage,"t","turn").allowed());
+        for(Path denied:List.of(root.toRealPath(),folder.getRoot(),Path.of(System.getProperty("user.home")).toRealPath(),stage)){
+            base.put("permissions",Map.of("fileSystem",Map.of("read",List.of(denied.toString()))));
+            assertNull(CodexApprovals.offer(req.apply(base),stage,"t","turn"),"No broad root or staged root grant");
+        }
+        base.put("permissions",Map.of("fileSystem",Map.of("read",List.of(folder.toString()),"write",List.of(folder.toString()))));
+        assertNull(CodexApprovals.offer(req.apply(base),stage,"t","turn"));
+        base.put("permissions",Map.of("network",Map.of("enabled",true),"fileSystem",Map.of("read",List.of(folder.toString()))));
+        assertNull(CodexApprovals.offer(req.apply(base),stage,"t","turn"));
+        base.put("permissions",Map.of("fileSystem",Map.of("read",List.of(folder.toString()))));
+        Path secret=Files.createDirectory(sub.resolve(".ssh"));
+        assertNull(CodexApprovals.offer(req.apply(base),stage,"t","turn"),"Post-offer revalidation detects new sensitive directory");
+        Files.delete(secret);
+        Path env=Files.writeString(sub.resolve(".env.local"),"dummy fixture");
+        assertNull(CodexApprovals.offer(req.apply(base),stage,"t","turn"));Files.delete(env);
+        Path link=sub.resolve("redirect");boolean linkCreated=false;
+        try{Files.createSymbolicLink(link,stage);linkCreated=true;}catch(java.io.IOException|UnsupportedOperationException|SecurityException unavailable){}
+        if(linkCreated){
+            assertNull(CodexApprovals.offer(req.apply(base),stage,"t","turn"),"A folder containing a link is rejected");
+            Files.delete(link);
+        }
+        assertNotNull(CodexApprovals.offer(req.apply(base),stage,"t","turn"));
     }
     @Test void officialRuntimeNegotiatesWithoutAccountOrInference(@TempDir Path fixture)throws Exception{
         org.junit.jupiter.api.Assumptions.assumeTrue("true".equalsIgnoreCase(System.getenv("FRAME_TEST_CODEX_NATIVE")),"Explicit official runtime smoke");

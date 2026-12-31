@@ -350,7 +350,7 @@ public final class CodexExtension implements FrameExtension {
         if(owner!=client||!runningStage||!turnAccepted||cancelled||closed||!busy){result.complete(CodexApprovals.deny(method));return result;}
         var offer=CodexApprovals.offer(request,stage,thread,turnId,mavenRoot);
         if(offer==null){
-            if(CodexApprovals.deny(method)!=null)ui(()->append("\n[Additional access denied: only supported exact command, file-read, verified Maven installation read and managed-host requests can be approved; no blanket or persistent permissions, ambiguous file changes or unsupported actions.]\n"));
+            if(CodexApprovals.deny(method)!=null)ui(()->append("\n[Additional access denied: only supported exact command, file-read, ordinary folder-read and managed-host requests can be approved; no blanket or persistent permissions, ambiguous file changes or unsupported actions.]\n"));
             result.complete(CodexApprovals.deny(method));return result;
         }
         String approvedThread=thread,approvedTurn=turnId;
@@ -367,9 +367,16 @@ public final class CodexExtension implements FrameExtension {
             int selected=Objects.equals(option.getValue(),choices[1])?1:0;
             dialog.dispose();
             boolean current=!result.isDone()&&owner==client&&turnAccepted&&Objects.equals(approvedThread,thread)&&Objects.equals(approvedTurn,turnId)&&!cancelled&&!closed&&busy;
-            // Revalidate paths after approval, before sending any permission.
-            var checked=current&&selected==1?CodexApprovals.offer(request,stage,thread,turnId,mavenRoot):null;
-            result.complete(checked!=null&&checked.equals(offer)?offer.allowed():CodexApprovals.deny(method));
+            if(!current||selected!=1){result.complete(CodexApprovals.deny(method));return;}
+            // Revalidate potentially large directory metadata off the Swing event thread.
+            // On returning, verify the same owner and turn once more before granting.
+            Thread.startVirtualThread(()->{
+                var checked=CodexApprovals.offer(request,stage,approvedThread,approvedTurn,mavenRoot);
+                SwingUtilities.invokeLater(()->{
+                    boolean stillCurrent=!result.isDone()&&owner==client&&turnAccepted&&Objects.equals(approvedThread,thread)&&Objects.equals(approvedTurn,turnId)&&!cancelled&&!closed&&busy;
+                    result.complete(stillCurrent&&checked!=null&&checked.equals(offer)?offer.allowed():CodexApprovals.deny(method));
+                });
+            });
         });
         return result.completeOnTimeout(CodexApprovals.deny(method),2,TimeUnit.MINUTES);
     }
