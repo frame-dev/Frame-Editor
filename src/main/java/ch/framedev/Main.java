@@ -22,15 +22,34 @@ public class Main {
         System.setProperty("apple.awt.application.appearance", "system");
         SwingUtilities.invokeLater(
                 () -> {
+                    ch.framedev.ui.StartupScreen screen = null;
                     try {
-                        var editor = new Editor(args);
-                        editor.startSession(args.length == 0);
-                        editor.setVisible(true);
-                        editor.integrateDesktop();
-                    } catch (Exception e) {
-                        e.printStackTrace();
-                        JOptionPane.showMessageDialog(null, e.toString());
+                        screen = ch.framedev.ui.StartupScreen.open();
+                    } catch (RuntimeException unavailable) {
+                        // Failure of an optional progress window must not prevent startup.
                     }
+                    var splash = screen;
+                    // Let the first splash paint be processed before creating the editor.
+                    SwingUtilities.invokeLater(() -> {
+                        try {
+                            var editor = new Editor(args);
+                            if (splash != null) splash.phase(1, "Restoring workspace...");
+                            editor.startSession(args.length == 0);
+                            if (splash != null) splash.phase(2, "Opening editor...");
+                            editor.setVisible(true);
+                            if (splash != null) {
+                                splash.phase(3, "Ready");
+                                splash.close();
+                            }
+                            editor.integrateDesktop();
+                        } catch (Exception e) {
+                            if (splash != null) splash.close();
+                            e.printStackTrace();
+                            JOptionPane.showMessageDialog(null, e.toString());
+                        } finally {
+                            if (splash != null) splash.close();
+                        }
+                    });
                 });
     }
 

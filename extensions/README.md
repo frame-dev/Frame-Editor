@@ -128,7 +128,7 @@ Build with `mvn package`, install the resulting JAR, enable it, and test against
 
 - `registerCommand(id,title,action)`: command palette actions.
 - `registerTheme(yaml)`: import a validated theme (see `examples/hello-extension`).
-- `projectFolder()`, `activeFile()`, `activeText()`, `replaceSelection(text)`, `open(path)`, `status(message)`: editor integration.
+- `projectFolder()` (null with no explicit project open), `activeFile()`, `activeText()`, `replaceSelection(text)`, `open(path)`, `status(message)`: editor integration.
 - `close()`: release extension-owned resources. Do not block the Swing event thread.
 
 Extensions are trusted local Java code, not sandboxed and not VS Code-compatible. Frame verifies enabled JAR hashes on subsequent launches; changed JARs need review. Do not enable untrusted JARs. Confirm downloads; server packages are not silently installed or executed through arbitrary shell strings.

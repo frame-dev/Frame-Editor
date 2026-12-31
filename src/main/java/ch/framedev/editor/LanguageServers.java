@@ -244,7 +244,7 @@ public final class LanguageServers implements AutoCloseable {
         private volatile int generation, version;
         private volatile long transportGeneration = -1;
         private Position end;
-        private String snapshot;
+        private volatile String snapshot;
         private volatile String latestText;
         private volatile boolean closed;
         private volatile Consumer<List<Diagnostic>> diagnostics;
@@ -296,13 +296,16 @@ public final class LanguageServers implements AutoCloseable {
             var service = connection.server.getTextDocumentService();
             if (version == 0) {
                 session.open.put(path, this);
-                service.didOpen(new DidOpenTextDocumentParams(new TextDocumentItem(uri, language, ++version, text)));
+                ++version;
+                snapshot = text;
+                service.didOpen(new DidOpenTextDocumentParams(new TextDocumentItem(uri, language, version, text)));
             } else {
                 var change = new TextDocumentContentChangeEvent(text);
                 if (connection.incremental) change.setRange(new Range(new Position(0, 0), end));
-                service.didChange(new DidChangeTextDocumentParams(new VersionedTextDocumentIdentifier(uri, ++version), List.of(change)));
+                ++version;
+                snapshot = text;
+                service.didChange(new DidChangeTextDocumentParams(new VersionedTextDocumentIdentifier(uri, version), List.of(change)));
             }
-            snapshot = text;
             end = new Position((int) text.chars().filter(c -> c == '\n').count(),
                     text.length() - text.lastIndexOf('\n') - 1);
         }
@@ -983,14 +986,19 @@ public final class LanguageServers implements AutoCloseable {
         }
 
         void publishDiagnostics(Connection active, PublishDiagnosticsParams params) {
-            if (!isCurrent(active)) return;
-            var uri = java.net.URI.create(params.getUri());
-            if (!"file".equals(uri.getScheme())) return;
-            var doc = open.get(Path.of(uri));
+            if (!isCurrent(active) || params == null || params.getUri() == null || params.getDiagnostics() == null) return;
+            Path path;
+            try {
+                var uri = java.net.URI.create(params.getUri());
+                if (!"file".equalsIgnoreCase(uri.getScheme())) return;
+                path = Path.of(uri);
+            } catch (RuntimeException invalid) { return; }
+            var doc = open.get(path);
             if (doc == null) return;
             SwingUtilities.invokeLater(() -> {
                 if (isCurrent(active) && !doc.closed && doc.diagnostics != null
                         && doc.transportGeneration == active.generation
+                        && Objects.equals(doc.snapshot,doc.latestText)
                         && (params.getVersion() == null || params.getVersion() == doc.version))
                     doc.diagnostics.accept(params.getDiagnostics());
             });

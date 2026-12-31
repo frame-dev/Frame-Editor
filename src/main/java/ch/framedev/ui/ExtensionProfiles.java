@@ -1,5 +1,6 @@
 package ch.framedev.ui;
 
+import ch.framedev.editor.TextFileIO;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -7,6 +8,13 @@ import com.google.gson.JsonParser;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.channels.OverlappingFileLockException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.*;
 
 /** Per-profile trust manifests; installed extension JARs remain shared. */
@@ -15,11 +23,14 @@ final class ExtensionProfiles {
     private final Path file;
     private String active;
     private Map<String, Map<String, String>> profiles;
+    private TextFileIO.Version expected;
 
-    private ExtensionProfiles(Path file, String active, Map<String, Map<String, String>> profiles) {
+    private ExtensionProfiles(Path file, String active, Map<String, Map<String, String>> profiles,
+                              TextFileIO.Version expected) {
         this.file = file;
         this.active = active;
         this.profiles = profiles;
+        this.expected = expected;
     }
 
     static boolean safeJar(String name) {
@@ -39,9 +50,13 @@ final class ExtensionProfiles {
     static ExtensionProfiles open(Path directory) throws IOException {
         Files.createDirectories(directory);
         Path file = directory.resolve("profiles.json");
-        if (Files.exists(file)) {
+        TextFileIO.Version expected = TextFileIO.version(file);
+        if (expected.exists()) {
             try {
-                var root = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+                String manifest = Files.readString(file);
+                if (!expected.equals(TextFileIO.version(file)) || !hash(manifest).equals(expected.sha256()))
+                    throw changed();
+                var root = JsonParser.parseString(manifest).getAsJsonObject();
                 if (root.get("schema").getAsInt() != 1) throw new IllegalArgumentException("Unknown profile format");
                 String active = root.get("active").getAsString();
                 var profiles = new LinkedHashMap<String, Map<String, String>>();
@@ -59,7 +74,7 @@ final class ExtensionProfiles {
                     profiles.put(name, map);
                 }
                 if (!profiles.containsKey(active)) throw new IllegalArgumentException("Missing active profile");
-                return new ExtensionProfiles(file, active, profiles);
+                return new ExtensionProfiles(file, active, profiles, expected);
             } catch (RuntimeException ex) {
                 throw new IOException("Invalid extension profiles.json; restore or repair it before enabling extensions.", ex);
             }
@@ -75,7 +90,7 @@ final class ExtensionProfiles {
         }
         var profiles = new LinkedHashMap<String, Map<String, String>>();
         profiles.put(DEFAULT, legacy);
-        var result = new ExtensionProfiles(file, DEFAULT, profiles);
+        var result = new ExtensionProfiles(file, DEFAULT, profiles, expected);
         result.commit(DEFAULT, profiles);
         return result;
     }
@@ -168,8 +183,50 @@ final class ExtensionProfiles {
             manifests.add(name, manifest);
         });
         root.add("profiles", manifests);
-        Sessions.write(file, new GsonBuilder().setPrettyPrinting().create().toJson(root) + "\n");
-        active = newActive;
-        profiles = next;
+        String manifest = new GsonBuilder().setPrettyPrinting().create().toJson(root) + "\n";
+        // Serialize only the short commit across Frame windows/processes. A simple
+        // version comparison alone has a race between rechecking and replacing the
+        // file. Never wait on the EDT or delete another window's lock file.
+        Path lockPath = file.resolveSibling(".profiles.lock");
+        try (var channel = FileChannel.open(lockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
+            FileLock lock;
+            try { lock = channel.tryLock(); }
+            catch (OverlappingFileLockException occupied) { throw busy(); }
+            if (lock == null) throw busy();
+            try (lock) {
+                // Never silently merge or restore stale trust decisions.
+                checkCurrent();
+                try { TextFileIO.write(file, manifest, expected); }
+                catch (IOException failure) {
+                    try { checkCurrent(); }
+                    catch (IOException conflict) { conflict.addSuppressed(failure); throw conflict; }
+                    throw failure;
+                }
+                var written = TextFileIO.version(file);
+                if (!written.exists() || !hash(manifest).equals(written.sha256())) throw changed();
+                expected = written;
+                active = newActive;
+                profiles = next;
+            }
+        }
+    }
+
+    private void checkCurrent() throws IOException {
+        if (!expected.equals(TextFileIO.version(file))) throw changed();
+    }
+
+    private static IOException busy() {
+        return new IOException("Another Frame window is changing extension profiles; retry shortly.");
+    }
+
+    private static IOException changed() {
+        return new IOException("Extension profiles changed on disk; reopen Frame Editor before changing profiles.");
+    }
+
+    private static String hash(String text) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(text.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
     }
 }

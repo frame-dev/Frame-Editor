@@ -45,7 +45,7 @@ Create a separate Maven project whose name and version belong to your extension.
     <dependency>
       <groupId>ch.framedev</groupId>
       <artifactId>frame-editor</artifactId>
-      <version>1.0.3</version>
+      <version>1.0.4</version>
       <scope>provided</scope>
     </dependency>
   </dependencies>
@@ -121,7 +121,10 @@ context.registerWorkbenchAction("report", "Show project report",
                ExtensionContext.ActionPlacement.ACTIVITY,
                ExtensionContext.ActionPlacement.EDITOR_CONTEXT),
     null, "Reports", null,
-    () -> context.status("Project: " + context.projectFolder().getFileName()));
+    () -> {
+        var root = context.projectFolder();
+        context.status(root == null ? "Open a project first" : "Project: " + root);
+    });
 ```
 
 There are two overloads: `registerWorkbenchAction(id,title,placements,shortcut,action)` and the longer overload above with `group` and `javax.swing.Icon`. MENU, TOOLBAR, ACTIVITY and EDITOR_CONTEXT are the supported placements. The group is extension-local (max 80 characters; null/blank is ungrouped). Icons are optional and 1–24 pixels in each dimension; use theme-friendly colors. A desktop shortcut string can be supplied (for example a valid Swing key stroke such as `ctrl shift R`), but never replaces an existing binding; prefer null when a shortcut is unnecessary. User customization and saved preferences take priority. This API does not arbitrarily inject menus into private Frame internals.
@@ -169,7 +172,7 @@ The host owns at most one process per console, bounded UTF-8 output and stop beh
 
 ## 6. Document access, safe edits and workspace events
 
-Basic context: `projectFolder()` returns the real workspace root (not a temporary configuration-folder view); `activeFile()` and `activeText()` return Optional values, including unsaved text; `open(Path)` opens an existing file/folder; `replaceSelection(String)` edits the current buffer; `status(String)` writes a status message.
+Basic context: `projectFolder()` returns the explicitly opened workspace root, or `null` when no project is open (not a temporary configuration-folder view). `WorkspaceEvent.project()` may also be null; `activeFile()` and `activeText()` return Optional values, including unsaved text; `open(Path)` opens an existing file/folder; `replaceSelection(String)` edits the current buffer; `status(String)` writes a status message.
 
 Use revision-checked edits for asynchronous analysis:
 

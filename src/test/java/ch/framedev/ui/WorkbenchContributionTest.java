@@ -53,7 +53,14 @@ class WorkbenchContributionTest {
                         });
                         c.registerWorkbenchAction("second","Second action",EnumSet.of(ExtensionContext.ActionPlacement.MENU),"","Tools",icon,()->{});
                         c.registerWorkbenchAction("legacy","Legacy action",EnumSet.of(ExtensionContext.ActionPlacement.MENU),null,()->{});
-                        c.onWorkspaceEvent(event->{try{c.writeSetting("event",c.readSetting("event").orElse("")+event.type().name()+":"+event.file()+";");}catch(Exception ex){throw new RuntimeException(ex);}});
+                        c.registerCommand("probe-project","Probe project",()->c.status(String.valueOf(c.projectFolder())));
+                        c.onWorkspaceEvent(event->{
+                            try{
+                                c.writeSetting("event",c.readSetting("event").orElse("")+event.type().name()+":"+event.file()+";");
+                                c.writeSetting("project-event",c.readSetting("project-event").orElse("")+
+                                        event.type().name()+":"+event.project()+":"+event.file()+";");
+                            }catch(Exception ex){throw new RuntimeException(ex);}
+                        });
                     }
                 }
                 """);
@@ -64,11 +71,35 @@ class WorkbenchContributionTest {
             zip.putNextEntry(new JarEntry("sample/WorkbenchPlugin.class"));Files.copy(classes.resolve("sample/WorkbenchPlugin.class"),zip);zip.closeEntry();
             zip.putNextEntry(new JarEntry("META-INF/services/ch.framedev.extensions.FrameExtension"));zip.write("sample.WorkbenchPlugin".getBytes(java.nio.charset.StandardCharsets.UTF_8));zip.closeEntry();
         }
-        var editor=edt(()->{var e=new Editor(new String[]{root.toString()});e.setSize(1200,800);e.setVisible(true);return e;});
+        Path standalone=Files.writeString(root.resolve("standalone.txt"),"standalone").toRealPath();
+        Path configViewFile=Files.writeString(root.resolve("config-view.txt"),"configuration view").toRealPath();
+        var editor=edt(()->{var e=new Editor(new String[0]);e.setSize(1200,800);e.setVisible(true);return e;});
         try{
             edt(()->{
                 var field=Editor.class.getDeclaredField("extensions");field.setAccessible(true);
                 var host=(ExtensionHost)field.get(editor);host.enableExtension(jar.getFileName().toString());
+                var probe=editor.actions.get("extension.workbenchtst.probe-project");assertNotNull(probe);
+                probe.actionPerformed(null);assertEquals("null",editor.status.getText());
+                editor.open(standalone);
+                probe.actionPerformed(null);assertEquals("null",editor.status.getText());
+                editor.removeTab(editor.current());
+                editor.folder(root);
+                probe.actionPerformed(null);assertEquals(root.toString(),editor.status.getText());
+                editor.showConfigurationFolder();
+                probe.actionPerformed(null);assertEquals(root.toString(),editor.status.getText());
+                editor.open(configViewFile);editor.removeTab(editor.current());
+                editor.backToProject();
+                probe.actionPerformed(null);assertEquals(root.toString(),editor.status.getText());
+                editor.closeProject();
+                probe.actionPerformed(null);assertEquals("null",editor.status.getText());
+                editor.folder(root);
+                return null;
+            });
+            // Dispatch queued project and file events before the lifecycle test disables the listener.
+            edt(()->null);
+            edt(()->{
+                var field=Editor.class.getDeclaredField("extensions");field.setAccessible(true);
+                var host=(ExtensionHost)field.get(editor);
                 var action=editor.actions.get("extension.workbenchtst.panels");assertNotNull(action);
                 assertEquals(true,action.getValue(Workspace.EXTENSION_TOOLBAR));
                 assertEquals(true,action.getValue(Workspace.EXTENSION_CONTEXT));
@@ -107,6 +138,11 @@ class WorkbenchContributionTest {
             String path=root.resolve("probe.txt").toRealPath().toString();
             int opened=events.indexOf("FILE_OPENED:"+path+";"),saved=events.indexOf("FILE_SAVED:"+path+";"),closed=events.indexOf("FILE_CLOSED:"+path+";");
             assertTrue(opened>=0&&saved>opened&&closed>saved,events);
+            String projectEvents=Files.readString(Yaml.HOME.resolve("extension-data").resolve(UUID.nameUUIDFromBytes("workbenchtst".getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString()).resolve("project-event.txt"));
+            assertTrue(projectEvents.contains("FILE_OPENED:null:"+standalone+";"),projectEvents);
+            assertTrue(projectEvents.contains("FILE_OPENED:"+root+":"+configViewFile+";"),projectEvents);
+            var changed=Arrays.stream(projectEvents.split(";")).filter(event->event.startsWith("PROJECT_CHANGED:")).toList();
+            assertEquals(List.of("PROJECT_CHANGED:"+root+":null","PROJECT_CHANGED:null:null","PROJECT_CHANGED:"+root+":null"),changed,projectEvents);
         }finally{edt(()->{editor.dispose();return null;});}
     }
 }

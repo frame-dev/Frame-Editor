@@ -79,13 +79,14 @@ final class Navigation {
             if(e.terminals.docks.hasPreference("Structure")) showDockedStructure();
         } else {
             timer.stop();
+            if(structure!=null)structure.cancelPending();
             e.terminals.removeTool("Structure");
             e.layoutPanels();
         }
     }
 
     private void showDockedStructure() {
-        e.terminals.docks.onHide(structure,()->{structureVisible=false;timer.stop();});
+        e.terminals.docks.onHide(structure,()->{structureVisible=false;timer.stop();structure.cancelPending();});
         e.terminals.panel("Structure",structure);
     }
 
@@ -135,6 +136,7 @@ final class Navigation {
         KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(keys);
         e.removeWindowFocusListener(shiftFocus);shift.reset();
         timer.stop();
+        if(structure!=null)structure.dispose();
     }
 
     boolean key(KeyEvent k) {
@@ -166,7 +168,10 @@ final class Navigation {
     }
 
     void edited() {
-        if (structure!=null && structure.isShowing()) timer.restart();
+        if (structure!=null && structure.isShowing()) {
+            structure.cancelPending();
+            timer.restart();
+        }
     }
 
     private void jump(Deque<Place> from, Deque<Place> to) {

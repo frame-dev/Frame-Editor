@@ -44,7 +44,7 @@ final class ExtensionHost implements AutoCloseable {
     private final Map<String,List<java.util.function.Consumer<ExtensionContext.WorkspaceEvent>>> workbenchEvents=new LinkedHashMap<>();
     private Path eventProject,eventFile;
     void workspaceChanged(){
-        Path project=editor.projectDirectory(),file=editor.current()==null?null:editor.current().path;
+        Path project=editor.selectedProjectDirectory(),file=editor.current()==null?null:editor.current().path;
         var events=new ArrayList<ExtensionContext.WorkspaceEvent>();
         if(!Objects.equals(eventProject,project))events.add(new ExtensionContext.WorkspaceEvent(ExtensionContext.WorkspaceEventType.PROJECT_CHANGED,project,file));
         if(!Objects.equals(eventFile,file))events.add(new ExtensionContext.WorkspaceEvent(ExtensionContext.WorkspaceEventType.ACTIVE_FILE_CHANGED,project,file));
@@ -53,7 +53,7 @@ final class ExtensionHost implements AutoCloseable {
     }
     void fileEvent(ExtensionContext.WorkspaceEventType type,Path file){
         if(file==null)return;
-        dispatchWorkspaceEvents(List.of(new ExtensionContext.WorkspaceEvent(type,editor.projectDirectory(),
+        dispatchWorkspaceEvents(List.of(new ExtensionContext.WorkspaceEvent(type,editor.selectedProjectDirectory(),
                 editor.current()==null?null:editor.current().path,file)));
     }
     private void dispatchWorkspaceEvents(List<ExtensionContext.WorkspaceEvent> events){
@@ -334,7 +334,7 @@ final class ExtensionHost implements AutoCloseable {
                         if (schema.get(setting.id()) != setting) throw new IllegalArgumentException("Setting not registered by this extension");
                         return ExtensionSettings.read(settingsOwnerId,setting);
                     }
-                    public Path projectFolder() { lifetime.check(); return editor.projectDirectory(); }
+                    public Path projectFolder() { lifetime.check(); return editor.selectedProjectDirectory(); }
                     public Optional<Path> activeFile() { lifetime.check(); return Optional.ofNullable(editor.current()).map(d -> d.path); }
                     public Optional<String> activeText() { lifetime.check(); return Optional.ofNullable(editor.current()).map(d -> d.area.getText()); }
                     public void replaceSelection(String text) {

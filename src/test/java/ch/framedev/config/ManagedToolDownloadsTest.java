@@ -17,6 +17,25 @@ class ManagedToolDownloadsTest {
         finally { System.setProperty("user.home", original); }
     }
 
+    @Test void compactWindowsPackageNameRetainsFullDigestVerification() throws Exception {
+        String digest="a".repeat(64), executable="bin/codex-app-server.exe";
+        Path base=home.resolve("nested-"+"v".repeat(96));
+        String compact=ManagedToolDownloads.packageName("windows","SHA-256",digest,base,executable);
+        assertEquals("p-"+digest.substring(0,24),compact);
+        assertEquals("package-"+digest,ManagedToolDownloads.packageName("linux","SHA-256",digest,base,executable));
+        assertEquals("package-"+digest,ManagedToolDownloads.packageName("windows","SHA-256",digest,Path.of("C:/FrameTools"),executable));
+        if (ManagedToolDownloads.os().equals("windows")) {
+            var artifact=new ch.framedev.extensions.ExtensionContext.ManagedArtifact("windows",ManagedToolDownloads.arch(),"https://example.invalid/runtime.zip",digest,executable);
+            Path exe=base.resolve(compact).resolve(executable);
+            Files.createDirectories(exe.getParent());Files.write(exe,new byte[]{1});exe.toFile().setExecutable(true);
+            Path marker=base.resolve(compact).resolve(".frame-verified");
+            Files.writeString(marker,digest.substring(0,24)+"b".repeat(40));
+            assertNull(ManagedToolDownloads.available(artifact,base));
+            Files.writeString(marker,digest);
+            assertEquals(exe,ManagedToolDownloads.available(artifact,base));
+        }
+    }
+
     @Test void prefersExactArchitectureOverUniversalArtifact() {
         var universal = new ch.framedev.extensions.ExtensionContext.ManagedArtifact(ManagedToolDownloads.os(), "any",
                 "https://example.invalid/universal.zip", "a".repeat(64), "server");

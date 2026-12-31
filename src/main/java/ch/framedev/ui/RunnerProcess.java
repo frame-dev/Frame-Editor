@@ -12,14 +12,45 @@ import java.util.*;
 public final class RunnerProcess {
     record Step(String directory,List<String> arguments,Map<String,String> environment) {}
     private RunnerProcess(){}
+    /** Exactly the plans currently owned by this launcher; deleted paths are never
+     * retained in the JVM-wide deleteOnExit registry. No directory-wide cleanup. */
+    private static final class Stages {
+        static final java.util.concurrent.ConcurrentMap<Path,java.util.concurrent.atomic.AtomicBoolean> LIVE =
+                new java.util.concurrent.ConcurrentHashMap<>();
+        static {
+            Runtime.getRuntime().addShutdownHook(new Thread(()->{
+                for(Path file:LIVE.keySet())try{Files.deleteIfExists(file);}catch(IOException|RuntimeException ignored){}
+            },"Frame runner plan cleanup"));
+        }
+    }
     static Path stage(ProjectRunner.Plan plan) throws IOException {
+        var live=Stages.LIVE; // Install the shared hook before creating an owned file.
         Path file=Files.createTempFile("frame-runner-",".json");
+        live.put(file,new java.util.concurrent.atomic.AtomicBoolean());
         try{
             var steps=plan.commands().stream().map(s->new Step(s.directory().toString(),s.arguments(),s.environment())).toList();
             Files.writeString(file,new Gson().toJson(steps));
-            file.toFile().deleteOnExit();
             return file;
-        }catch(IOException|RuntimeException e){Files.deleteIfExists(file);throw e;}
+        }catch(IOException|RuntimeException e){discard(file);throw e;}
+    }
+    static void discardAsync(Path file) {
+        if(file!=null)Thread.startVirtualThread(()->discard(file));
+    }
+    static void discard(Path file) {
+        if(file==null)return;
+        var deleting=Stages.LIVE.get(file);
+        if(deleting==null||!deleting.compareAndSet(false,true))return;
+        try{
+            for(int attempt=0;attempt<3;attempt++){
+                try{Files.deleteIfExists(file);return;}
+                catch(IOException|RuntimeException failure){
+                    if(attempt<2)try{Thread.sleep(25L*(attempt+1));}
+                    catch(InterruptedException ex){Thread.currentThread().interrupt();break;}
+                }
+            }
+            // Do not include the plan, command, environment variables or local path.
+            System.err.println("Frame Runner: temporary plan cleanup failed.");
+        }finally{Stages.LIVE.remove(file,deleting);}
     }
     static List<String> command(Path file){
         Path javaExec=ch.framedev.config.JdkHomes.javaExecutable(Path.of(System.getProperty("java.home")));

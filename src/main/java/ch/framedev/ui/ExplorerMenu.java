@@ -174,7 +174,7 @@ final class ExplorerMenu {
                 }
                 case OPEN -> {
                     var path = new javax.swing.tree.TreePath(entry.getPath());
-                    if (!entry.directory) editor.open(source);
+                    if (!entry.directory) editor.openInteractive(source);
                     else if (tree.isExpanded(path)) tree.collapsePath(path);
                     else tree.expandPath(path);
                 }

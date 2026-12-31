@@ -29,6 +29,7 @@ final class InlineCompletionPopup {
     private boolean docsOpen;
     private long docsTicket;
     private String docsSelection;
+    private java.util.concurrent.CompletableFuture<String> docsRequest;
     private final Map<KeyStroke, Object> old = new HashMap<>();
     private final Map<KeyStroke, String> keys = new LinkedHashMap<>();
     private InputMap bindings;
@@ -228,10 +229,14 @@ final class InlineCompletionPopup {
         documentationPane.setBounds(x, y, width, height);
         String key = selected.getInputText() + "|" + selected.toString() + "|" + selected.getSummary();
         if (!key.equals(docsSelection)) {
+            invalidateDocumentation();
             docsSelection = key;
             documentation.setText("Loading documentation...");
-            long ticket = ++docsTicket;
-            docs.apply(selected).whenCompleteAsync((text,error) -> {
+            long ticket = docsTicket;
+            var pending = docs.apply(selected);
+            docsRequest = pending;
+            pending.whenCompleteAsync((text,error) -> {
+                if (docsRequest == pending) docsRequest = null;
                 if (!docsOpen || ticket != docsTicket || !visible()) return;
                 documentation.setText(error != null || text == null || text.isBlank() ? "No documentation available." : text);
                 documentation.setCaretPosition(0);
@@ -241,8 +246,14 @@ final class InlineCompletionPopup {
         layer.repaint();
     }
 
+    void invalidateDocumentation() {
+        docsSelection = null; docsTicket++;
+        if (docsRequest != null) { docsRequest.cancel(false); docsRequest = null; }
+    }
+
     private void hideDocumentation() {
-        docsOpen = false; docsSelection = null; docsTicket++;
+        docsOpen = false;
+        invalidateDocumentation();
         var parent = documentationPane.getParent();
         if (parent != null) { parent.remove(documentationPane); parent.repaint(); }
     }

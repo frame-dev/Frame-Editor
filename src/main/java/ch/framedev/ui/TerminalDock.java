@@ -38,6 +38,9 @@ final class TerminalDock extends JTabbedPane {
     final DockManager docks;
     private final java.util.Map<Component, Shell> runs = new java.util.IdentityHashMap<>();
     private final java.util.Map<Component, RunnerEvents> runnerEvents = new java.util.IdentityHashMap<>();
+    private final java.util.Map<Component, java.util.concurrent.atomic.AtomicBoolean> pendingStarts = new java.util.IdentityHashMap<>();
+    // A failed stop must retain ownership of any known surviving descendants so it can be retried.
+    private final java.util.Map<Component, List<ProcessHandle>> incompleteStops = new java.util.IdentityHashMap<>();
     // One automatic Run/Test/Build console per editor. The + button still opens separate shells.
     private final java.util.Set<Component> automaticTabs =
             java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
@@ -101,31 +104,42 @@ final class TerminalDock extends JTabbedPane {
     void stopRunner(RunnerEvents observer){for(var entry:List.copyOf(runnerEvents.entrySet()))if(entry.getValue()==observer){setSelectedComponent(entry.getKey());stopSelected();return;}}
     void stopAutomatic(){Component tab=automaticTab();if(tab!=null){setSelectedComponent(tab);stopSelected();}}
 
-    boolean hasActiveRuns() { return runs.values().stream().anyMatch(shell -> shell.process.isAlive()) || !stopping.isEmpty(); }
+    boolean hasActiveRuns() { return automaticRunBusy() || !stopping.isEmpty(); }
 
     private void updateStop() {
         Component tab = getSelectedComponent();
         Shell shell = runs.get(tab);
-        editor.actions.get("stopRun").setEnabled(editor.projectRunners.hasPending() || shell != null && shell.process.isAlive() && !stopping.contains(tab) || tab!=null && automaticTabs.contains(tab) && "frameTerminalPending".equals(tab.getName()));
+        editor.actions.get("stopRun").setEnabled(editor.projectRunners.hasPending()
+                || tab != null && !stopping.contains(tab) && (shell != null && (shell.process.isAlive() || incompleteStops.containsKey(tab))
+                || automaticTabs.contains(tab) && pendingStarts.containsKey(tab)));
         editor.debugger.updateControls();
     }
 
     void stopSelected() {
         Component tab = getSelectedComponent();
         Shell shell = runs.get(tab);
-        if(shell==null&&tab!=null&&automaticTabs.contains(tab)&&"frameTerminalPending".equals(tab.getName())){close(tab);return;}
-        if (shell == null || !shell.process.isAlive() || !stopping.add(tab)) return;
+        if(shell==null&&tab!=null&&automaticTabs.contains(tab)&&pendingStarts.containsKey(tab)){
+            if(stopping.add(tab)){
+                pendingStarts.get(tab).set(true);
+                RunnerEvents observer=runnerEvents.get(tab);if(observer!=null)observer.stopRequested();
+                ((JLabel)tab).setText("Cancelling startup...");
+                updateStop();
+            }
+            return;
+        }
+        if (shell == null || (!shell.process.isAlive() && !incompleteStops.containsKey(tab)) || !stopping.add(tab)) return;
         int index = indexOfComponent(tab);
         if (index < 0) return;
-        String title = getTitleAt(index);
+        String title = getTitleAt(index).replaceFirst(" \\| stop incomplete$", "");
+        List<ProcessHandle> previous = incompleteStops.getOrDefault(tab, List.of());
         RunnerEvents observer=runnerEvents.get(tab);if(observer!=null)observer.stopRequested();
         setTitleAt(index, title + " | stopping");
         updateStop();
         Thread.startVirtualThread(() -> {
             boolean stopped = false;
             // Request termination only for the process owned by this terminal and its child processes.
-            var descendants = new java.util.ArrayList<ProcessHandle>();
-            try { ProcessHandle.of(shell.process.pid()).ifPresent(handle -> descendants.addAll(handle.descendants().toList())); }
+            var descendants = new java.util.LinkedHashSet<ProcessHandle>(previous);
+            try { if(shell.process.isAlive())ProcessHandle.of(shell.process.pid()).ifPresent(handle -> descendants.addAll(handle.descendants().toList())); }
             catch (UnsupportedOperationException ignored) {}
             try {
                 shell.process.destroy();
@@ -133,19 +147,33 @@ final class TerminalDock extends JTabbedPane {
                 for (var child : descendants) if (child.isAlive()) child.destroy();
                 for (var child : descendants) if (child.isAlive()) child.destroyForcibly();
                 stopped = shell.process.waitFor(3, java.util.concurrent.TimeUnit.SECONDS);
-                for (var child : descendants) if (child.isAlive())
-                    try { child.onExit().get(2, java.util.concurrent.TimeUnit.SECONDS); }
-                    catch (Exception ignored) {}
+                // Apply a common deadline rather than waiting two seconds per child.
+                long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
+                for (var child : descendants) if (child.isAlive()) {
+                    long remaining = deadline - System.nanoTime();
+                    if (remaining <= 0) break;
+                    try { child.onExit().get(remaining, java.util.concurrent.TimeUnit.NANOSECONDS); }
+                    catch (java.util.concurrent.TimeoutException | ExecutionException ignored) {}
+                }
                 stopped = stopped && descendants.stream().noneMatch(ProcessHandle::isAlive);
             } catch (InterruptedException ex) { Thread.currentThread().interrupt(); }
             catch (RuntimeException ex) { /* Keep the incomplete status visible. */ }
             boolean confirmed = stopped;
+            List<ProcessHandle> remaining = descendants.stream().filter(ProcessHandle::isAlive).toList();
             SwingUtilities.invokeLater(() -> {
                 stopping.remove(tab);
                 int i = indexOfComponent(tab);
-                if (i >= 0) setTitleAt(i, title + (confirmed ? " | stopped (exit " + shell.process.exitValue() + ")" : " | stop incomplete"));
-                if (confirmed) runs.remove(tab);
-                editor.status.setText(confirmed ? "Run stopped (exit " + shell.process.exitValue() + ")" : "Stop incomplete; check the terminal");
+                if (i < 0) return;
+                setTitleAt(i, title + (confirmed ? " | stopped (exit " + shell.process.exitValue() + ")" : " | stop incomplete"));
+                if (confirmed) {
+                    runs.remove(tab);
+                    incompleteStops.remove(tab);
+                    RunnerEvents events=runnerEvents.remove(tab);if(events!=null)events.exited(shell.process.exitValue());
+                    if(!(tab instanceof Session))close(tab);
+                } else {
+                    incompleteStops.put(tab, remaining);
+                }
+                editor.status.setText(confirmed ? "Run stopped (exit " + shell.process.exitValue() + ")" : "Stop incomplete; retry Stop or check the terminal");
                 updateStop();
             });
         });
@@ -188,8 +216,15 @@ final class TerminalDock extends JTabbedPane {
         start(directory, title, true, () -> Runners.launchCommand(args), env, onSuccess);
     }
 
-    void executeRunner(Path directory,String title,List<String> args,java.util.Map<String,String> env,RunnerEvents events){
-        start(directory,title,true,()->Runners.launchCommand(args),env,null,events);
+    /** Accept ownership of this exact stage until the launcher reads it or exits. */
+    void executeRunner(Path directory,String title,Path stage,java.util.Map<String,String> env,RunnerEvents events){
+        try{
+            start(directory,title,true,()->Runners.launchCommand(RunnerProcess.command(stage)),env,null,events,stage);
+        }catch(RuntimeException|LinkageError failure){
+            RunnerProcess.discardAsync(stage);
+            if(events!=null)events.fail("Runner startup failed");
+            editor.notifyUser("Runner startup failed","Cannot prepare the terminal launcher.",true);
+        }
     }
     private interface Command {
         List<String> resolve() throws IOException;
@@ -213,6 +248,9 @@ final class TerminalDock extends JTabbedPane {
         start(path,title,run,command,environment,onSuccess,null);
     }
     private void start(Path path,String title,boolean run,Command command,java.util.Map<String,String> environment,Runnable onSuccess,RunnerEvents observer) {
+        start(path,title,run,command,environment,onSuccess,observer,null);
+    }
+    private void start(Path path,String title,boolean run,Command command,java.util.Map<String,String> environment,Runnable onSuccess,RunnerEvents observer,Path stage) {
         var pending =
                 new JLabel(run ? "Starting program…" : "Starting shell…", SwingConstants.CENTER);
         pending.setName("frameTerminalPending");
@@ -221,6 +259,7 @@ final class TerminalDock extends JTabbedPane {
                 || stopping.contains(previous))) {
             setSelectedComponent(previous);
             editor.showTerminal(true);
+            RunnerProcess.discardAsync(stage);
             if(observer!=null)observer.fail("Another command is running");
             if (onSuccess != null) editor.projectStatus("Dependency refresh not started: another command is running", true);
             editor.notifyUser("A command is already running",
@@ -239,16 +278,40 @@ final class TerminalDock extends JTabbedPane {
             setToolTipTextAt(index, path.toString());
             ((Session) previous).close();
         }
+        var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+        pendingStarts.put(pending,cancelled);
         if (run) automaticTabs.add(pending);
         if(observer!=null)runnerEvents.put(pending,observer);
         setSelectedComponent(pending);
         editor.showTerminal(true);
+        updateStop();
 
         // Native library extraction and shell startup may block on first use.
         new SwingWorker<Shell, Void>() {
             @Override
             protected Shell doInBackground() throws IOException {
-                return Shell.start(path, command.resolve(), environment,observer);
+                Shell started = null;
+                try{
+                    if(cancelled.get())return null;
+                    var resolved = command.resolve();
+                    if(cancelled.get())return null;
+                    started=Shell.start(path, resolved, environment,observer);
+                    if(stage!=null){
+                        // Ownership follows the actual process, not the Swing tab. The
+                        // child may not have read its argument until after PTY startup.
+                        Process process=started.process;
+                        Thread.startVirtualThread(()->{
+                            boolean interrupted=false;
+                            try{
+                                for(;;)try{process.waitFor();break;}catch(InterruptedException ex){interrupted=true;}
+                                RunnerProcess.discard(stage);
+                            }finally{if(interrupted)Thread.currentThread().interrupt();}
+                        });
+                    }
+                    return started;
+                }finally{
+                    if(started==null)RunnerProcess.discard(stage);
+                }
             }
 
             @Override
@@ -257,11 +320,34 @@ final class TerminalDock extends JTabbedPane {
                 try {
                     connector = get();
                     int index = indexOfComponent(pending);
-                    if (index < 0) {
-                        connector.close();
-                        if(observer!=null)observer.cancel();
+                    if (index < 0 || cancelled.get() || connector == null) {
+                        // A cancellation can race native PTY startup. Never close its
+                        // connector on Swing or release the pending Run until cleanup.
+                        Shell abandoned = connector;
+                        if(abandoned==null) {
+                            if(observer!=null)observer.cancel();
+                            close(pending);
+                        } else Thread.startVirtualThread(()->{
+                            var result = stopAbandoned(abandoned);
+                            SwingUtilities.invokeLater(()->{
+                                if(indexOfComponent(pending)<0)return;
+                                if(result.confirmed()){
+                                    if(observer!=null)observer.cancel();
+                                    close(pending);
+                                }else{
+                                    pendingStarts.remove(pending);
+                                    stopping.remove(pending);
+                                    incompleteStops.put(pending,result.remaining());
+                                    runs.put(pending,abandoned);
+                                    pending.setText("Stop incomplete; retry Stop");
+                                    editor.status.setText("Stop incomplete; retry Stop or check the terminal");
+                                    updateStop();
+                                }
+                            });
+                        });
                         return;
                     }
+                    pendingStarts.remove(pending);
                     var session = new Session(editor);
                     runnerEvents.remove(pending);if(observer!=null){runnerEvents.put(session,observer);observer.started();}
                     session.setTtyConnector(connector);
@@ -273,8 +359,9 @@ final class TerminalDock extends JTabbedPane {
                                 .thenAcceptAsync(
                                         process -> {
                                             int tab = indexOfComponent(session);
-                                            runnerEvents.remove(session);if(observer!=null)observer.exited(process.exitValue());
-                                            if (!stopping.contains(session)) {
+                                            // Stop owns completion until the whole captured tree has terminated.
+                                            if (runs.containsKey(session) && !stopping.contains(session) && !incompleteStops.containsKey(session)) {
+                                                runnerEvents.remove(session);if(observer!=null)observer.exited(process.exitValue());
                                                 runs.remove(session);
                                                 updateStop();
                                                 if (tab >= 0)
@@ -301,10 +388,15 @@ final class TerminalDock extends JTabbedPane {
                         | ExecutionException
                         | RuntimeException
                         | LinkageError ex) {
-                    if (connector != null) connector.close();
-                    if(observer!=null){runnerEvents.remove(pending);observer.fail(java.util.Objects.toString(ex.getMessage(),"Process startup failed"));}
+                    if (connector != null) {
+                        Shell abandoned=connector;
+                        Thread.startVirtualThread(()->stopAbandoned(abandoned));
+                    }
+                    if(observer!=null){runnerEvents.remove(pending);if(cancelled.get())observer.cancel();else observer.fail(java.util.Objects.toString(ex.getMessage(),"Process startup failed"));}
                     if (indexOfComponent(pending) >= 0) {
+                        boolean wasCancelled=cancelled.get();
                         close(pending);
+                        if(wasCancelled)return;
                         Throwable cause = ex instanceof ExecutionException ? ex.getCause() : ex;
                         editor.status.setText((run ? "Cannot run: " : "Cannot start terminal: ") + cause.getMessage());
                         editor.error(
@@ -320,6 +412,32 @@ final class TerminalDock extends JTabbedPane {
         }.execute();
     }
 
+    private record StopResult(boolean confirmed,List<ProcessHandle> remaining){}
+    private static StopResult stopAbandoned(Shell shell) {
+        // The tab may have closed while startup was in progress. Terminate only this
+        // launch and its descendants before closing the streams.
+        var children = new java.util.ArrayList<ProcessHandle>();
+        try { if(shell.process.isAlive())ProcessHandle.of(shell.process.pid()).ifPresent(handle->children.addAll(handle.descendants().toList())); }
+        catch(UnsupportedOperationException ignored){}
+        try {
+            for(var child:children)if(child.isAlive())child.destroyForcibly();
+            if(shell.process.isAlive())shell.process.destroyForcibly();
+            shell.process.waitFor(3,java.util.concurrent.TimeUnit.SECONDS);
+            long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
+            for(var child:children)if(child.isAlive()){
+                long remaining=deadline-System.nanoTime();
+                if(remaining<=0)break;
+                try{child.onExit().get(remaining,java.util.concurrent.TimeUnit.NANOSECONDS);}
+                catch(java.util.concurrent.TimeoutException|ExecutionException ignored){}
+            }
+        }catch(InterruptedException e){Thread.currentThread().interrupt();}
+        catch(RuntimeException ignored){}
+        var remaining=children.stream().filter(ProcessHandle::isAlive).toList();
+        boolean confirmed=!shell.process.isAlive()&&remaining.isEmpty();
+        if(confirmed)try{shell.close();}catch(RuntimeException ignored){}
+        return new StopResult(confirmed,remaining);
+    }
+
     void apply(Theme theme) {
         docks.apply(theme);
         for (int i = 0; i < getTabCount(); i++)
@@ -329,7 +447,14 @@ final class TerminalDock extends JTabbedPane {
 
     private void close(Component tab) {
         if (indexOfComponent(tab) < 0) return;
-        runs.remove(tab);
+        var starting=pendingStarts.remove(tab);if(starting!=null)starting.set(true);
+        var remaining=incompleteStops.remove(tab);
+        var run = runs.remove(tab);
+        if(run!=null && !stopping.contains(tab) && (run.process.isAlive() || remaining!=null))
+            Thread.startVirtualThread(()->{
+                if(remaining!=null)for(var child:remaining)if(child.isAlive())child.destroyForcibly();
+                stopAbandoned(run);
+            });
         RunnerEvents observer=runnerEvents.remove(tab);if(observer!=null)observer.cancel();
         automaticTabs.remove(tab);
         stopping.remove(tab);

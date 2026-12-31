@@ -64,15 +64,24 @@ class CompletionPresentationTest {
             return null;
         });
     }
+    @Test void documentationFutureCancellationReachesWireRequest(){
+        var wire=new CompletableFuture<CompletionItem>();
+        var mapped=CodeCompletion.cancellableDocumentation(wire,"fallback");
+        assertTrue(mapped.cancel(false));
+        assertTrue(wire.isCancelled());
+        var normal=new CompletionItem("method"); normal.setDocumentation("details");
+        assertEquals("details",CodeCompletion.cancellableDocumentation(CompletableFuture.completedFuture(normal),"fallback").join());
+    }
     @Test void realInlinePopupDisplaysMetadataAndAcceptsOriginalSelection()throws Exception{
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
         var method=proposal(CompletionItemKind.Method,"calculate","(double price, String label)","double","PriceService");
         var variable=proposal(CompletionItemKind.Variable,"result",null,"double",null);
         var accepted=new AtomicReference<Completion>();
+        var docs=new ConcurrentHashMap<Completion,CompletableFuture<String>>();
         var area=new RSyntaxTextArea();var frame=new JFrame("Completion renderer test");
         var popup=edt(()->{
             frame.add(new JScrollPane(area));frame.setSize(720,450);frame.setVisible(true);frame.toFront();area.requestFocusInWindow();
-            return new InlineCompletionPopup(area,new CodeCompletion().getListCellRenderer(),()->List.of(method,variable),accepted::set,c->CompletableFuture.completedFuture(""));
+            return new InlineCompletionPopup(area,new CodeCompletion().getListCellRenderer(),()->List.of(method,variable),accepted::set,c->docs.computeIfAbsent(c,ignored->new CompletableFuture<>()));
         });
         try{
             long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(8);
@@ -85,7 +94,13 @@ class CompletionPresentationTest {
                 @SuppressWarnings("unchecked") JList<Object> items=(JList<Object>)list;
                 var cell=(JComponent)renderer.getListCellRendererComponent(items,method,0,true,false);
                 assertTrue(cell.getAccessibleContext().getAccessibleName().contains("String label"));
+                area.getActionMap().get("frame.inlineCompletion.RIGHT").actionPerformed(new ActionEvent(area,0,"right"));
+                assertNotNull(docs.get(method));
                 area.getActionMap().get("frame.inlineCompletion.DOWN").actionPerformed(new ActionEvent(area,0,"down"));
+                assertTrue(docs.get(method).isCancelled(),"changing selection cancels obsolete documentation");
+                assertNotNull(docs.get(variable));
+                area.getActionMap().get("frame.inlineCompletion.LEFT").actionPerformed(new ActionEvent(area,0,"left"));
+                assertTrue(docs.get(variable).isCancelled(),"closing documentation cancels request");
                 area.getActionMap().get("frame.inlineCompletion.ENTER").actionPerformed(new ActionEvent(area,0,"enter"));
                 assertSame(variable,accepted.get());assertFalse(popup.visible());
                 return null;

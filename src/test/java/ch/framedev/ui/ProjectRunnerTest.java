@@ -9,6 +9,32 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ProjectRunnerTest {
+    @Test void stagedLauncherConsumesPlanAndExplicitCleanupNeverDeletesUnownedFiles(@TempDir Path root)throws Exception{
+        String javaExec=JdkHomes.javaExecutable(Path.of(System.getProperty("java.home"))).toString();
+        Path unrelated=Files.writeString(root.resolve("keep.json"),"unrelated");
+        RunnerProcess.discard(unrelated);
+        assertEquals("unrelated",Files.readString(unrelated));
+        var plan=new ProjectRunner.Plan(List.of(new ProjectRunner.Command(root,List.of(javaExec,"-version"),Map.of())));
+        Path stage=RunnerProcess.stage(plan);
+        Process process=null;
+        try{
+            assertTrue(Files.isRegularFile(stage));
+            process=new ProcessBuilder(RunnerProcess.command(stage)).directory(root.toFile()).redirectErrorStream(true)
+                    .redirectOutput(root.resolve("launcher.log").toFile()).start();
+            assertTrue(process.waitFor(30,java.util.concurrent.TimeUnit.SECONDS),"Launcher did not exit");
+            assertEquals(0,process.exitValue(),Files.readString(root.resolve("launcher.log")));
+            assertFalse(Files.exists(stage),"Child must consume its plan");
+            RunnerProcess.discard(stage);
+            // The once-owned path has been released; a later discard is a no-op.
+            Files.writeString(stage,"replacement");
+            try{RunnerProcess.discard(stage);assertEquals("replacement",Files.readString(stage));}
+            finally{Files.deleteIfExists(stage);}
+        }finally{
+            if(process!=null&&process.isAlive())process.destroyForcibly();
+            RunnerProcess.discard(stage);
+        }
+    }
+
     @Test void realSequentialProcessesRespectWorkingDirectoryEnvironmentAndFailure(@TempDir Path root)throws Exception{
         Path source=Files.writeString(root.resolve("Step.java"),"""
             class Step {

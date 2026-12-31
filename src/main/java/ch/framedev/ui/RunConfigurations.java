@@ -55,9 +55,8 @@ final class RunConfigurations {
         Path path=Path.of(command);
         if(!path.isAbsolute() && path.getParent()!=null)command=dir.resolve(path).normalize().toString();
         var args=new ArrayList<>(profile.args(root,active));
-        args.set(0,Runners.executable(command).toString());
+        args.set(0,Runners.executable(command,profile.environment()).toString());
         for(int i=1;i<args.size();i++)args.set(i,Platform.expandEnvironment(args.get(i)));
-        profile.environment();
         return args;
     }
 
@@ -185,7 +184,7 @@ final class RunConfigurations {
         var commandField=new JPanel(new BorderLayout(6,0));commandField.add(command);commandField.add(pickCommand,BorderLayout.EAST);row.accept("Executable / command",commandField);
         var pickDir=new JButton("Browse…");pickDir.addActionListener(e->NativeFolders.choose(editor,root,path->directory.setText(path.toString()),()->{var picker=new JFileChooser(root.toFile());picker.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);if(picker.showOpenDialog(dialog)==JFileChooser.APPROVE_OPTION)directory.setText(picker.getSelectedFile().toString());}));
         var dirField=new JPanel(new BorderLayout(6,0));dirField.add(directory);dirField.add(pickDir,BorderLayout.EAST);row.accept("Working directory  (relative to project or absolute)",dirField);
-        var tabs=new JTabbedPane();tabs.addTab("Arguments",new JScrollPane(arguments));var envPanel=new JPanel(new BorderLayout(4,4));envPanel.add(new JLabel("Local profile values are stored as text. Avoid saving secret tokens."),BorderLayout.NORTH);envPanel.add(new JScrollPane(env));tabs.addTab("Environment",envPanel);tabs.addTab("Command preview",new JScrollPane(preview));tabs.setPreferredSize(new Dimension(px(440), px(150)));row.accept("One argument per line • {file} / {project} • Environment NAME=value",tabs);
+        var tabs=new JTabbedPane();tabs.addTab("Arguments",new JScrollPane(arguments));var envPanel=new JPanel(new BorderLayout(4,4));envPanel.add(new JLabel("Values are stored locally as text. Avoid secrets. Explicit PATH uses absolute folders only."),BorderLayout.NORTH);envPanel.add(new JScrollPane(env));tabs.addTab("Environment",envPanel);tabs.addTab("Command preview",new JScrollPane(preview));tabs.setPreferredSize(new Dimension(px(440), px(150)));row.accept("One argument per line • {file} / {project} • Environment NAME=value",tabs);
         g.weighty=1;g.fill=GridBagConstraints.BOTH;form.add(Box.createGlue(),g);
         var split=new JSplitPane(JSplitPane.HORIZONTAL_SPLIT,left,new JScrollPane(form));split.setResizeWeight(0.25);split.setDividerLocation(225);
         var header=new JPanel(new BorderLayout());var title=new JLabel("Run configurations");title.setFont(title.getFont().deriveFont(Font.BOLD,px(23f)));header.add(title,BorderLayout.NORTH);header.add(new JLabel("Project: "+root),BorderLayout.SOUTH);

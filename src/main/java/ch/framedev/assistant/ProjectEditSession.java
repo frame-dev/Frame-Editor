@@ -28,9 +28,14 @@ public final class ProjectEditSession implements AutoCloseable {
     private final Path root, staging;
     private final Map<Path,Snapshot> baseline = new LinkedHashMap<>();
     private Review latestReview;
-    private boolean closed, applied;
+    private boolean closed, applied, cleanupComplete;
+    private final BasicFileAttributes stagingIdentity;
+    private static final int CLEANUP_ATTEMPTS=3;
 
-    private ProjectEditSession(Path root, Path staging) { this.root=root; this.staging=staging; }
+    private ProjectEditSession(Path root, Path staging) throws IOException {
+        this.root=root;this.staging=staging;
+        stagingIdentity=Files.readAttributes(staging,BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
+    }
 
     public static ProjectEditSession create(Path projectRoot, Collection<Path> files) throws IOException {
         Path root = projectRoot.toRealPath();
@@ -330,18 +335,67 @@ public final class ProjectEditSession implements AutoCloseable {
 
     private void ensureActive() throws IOException { if(closed||applied)throw new IOException("Assistant transaction is closed"); }
 
-    @Override public synchronized void close() throws IOException {
-        if(closed)return;
-        closed=true;latestReview=null;baseline.clear();
-        // Walk without following links even if the agent added a link to the staging directory.
-        if (!Files.exists(staging,LinkOption.NOFOLLOW_LINKS)) return;
+    @FunctionalInterface interface StagingDeleter { void delete(Path path) throws IOException; }
+    private static final class StagingReplaced extends IOException {
+        StagingReplaced(){super("Isolated workspace was replaced; refusing cleanup");}
+    }
+
+    // A successful cleanup is terminal. A failed cleanup never reopens the transaction,
+    // but a later close may retry the original staging directory (e.g. a Windows file lock).
+    @Override public synchronized void close() throws IOException { close(Files::deleteIfExists); }
+
+    synchronized void close(StagingDeleter deleter) throws IOException {
+        if(!closed){closed=true;latestReview=null;baseline.clear();}
+        if(cleanupComplete)return;
+        IOException failure=null;
+        for(int attempt=0;attempt<CLEANUP_ATTEMPTS;attempt++){
+            try{
+                if(!ownedStagingExists()){cleanupComplete=true;return;}
+                cleanup(deleter);
+                if(ownedStagingExists())throw new IOException("Isolated workspace cleanup did not finish");
+                cleanupComplete=true;return;
+            }catch(StagingReplaced replaced){throw replaced;}
+            catch(IOException ex){failure=ex;}
+            if(attempt+1<CLEANUP_ATTEMPTS){
+                try{Thread.sleep(50L*(attempt+1));}
+                catch(InterruptedException interrupted){
+                    Thread.currentThread().interrupt();
+                    throw new IOException("Isolated workspace cleanup interrupted",interrupted);
+                }
+            }
+        }
+        throw failure;
+    }
+
+    private boolean ownedStagingExists() throws IOException {
+        final BasicFileAttributes attrs;
+        try{attrs=Files.readAttributes(staging,BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);}
+        catch(NoSuchFileException absent){return false;}
+        boolean same=stagingIdentity.fileKey()!=null
+                ?Objects.equals(stagingIdentity.fileKey(),attrs.fileKey())
+                :Objects.equals(stagingIdentity.creationTime(),attrs.creationTime());
+        if(!same||!attrs.isDirectory()||attrs.isSymbolicLink()||!staging.equals(staging.toRealPath()))
+            throw new StagingReplaced();
+        return true;
+    }
+
+    private void cleanup(StagingDeleter deleter) throws IOException {
+        // Never follow a link or a directory alias into another location.
         Files.walkFileTree(staging,new SimpleFileVisitor<>() {
+            @Override public FileVisitResult preVisitDirectory(Path dir,BasicFileAttributes attrs)throws IOException{
+                if(!dir.startsWith(staging)||!dir.equals(dir.toRealPath()))throw new StagingReplaced();
+                if(dir.equals(staging)&&!ownedStagingExists())throw new NoSuchFileException(staging.toString());
+                return FileVisitResult.CONTINUE;
+            }
             @Override public FileVisitResult visitFile(Path file,BasicFileAttributes attrs) throws IOException {
-                Files.deleteIfExists(file);return FileVisitResult.CONTINUE;
+                if(!file.startsWith(staging)||!file.getParent().equals(file.getParent().toRealPath()))throw new StagingReplaced();
+                deleter.delete(file);return FileVisitResult.CONTINUE;
             }
             @Override public FileVisitResult postVisitDirectory(Path dir,IOException error) throws IOException {
                 if(error!=null)throw error;
-                Files.deleteIfExists(dir);return FileVisitResult.CONTINUE;
+                if(!dir.startsWith(staging)||!dir.equals(dir.toRealPath()))throw new StagingReplaced();
+                if(dir.equals(staging)&&!ownedStagingExists())return FileVisitResult.CONTINUE;
+                deleter.delete(dir);return FileVisitResult.CONTINUE;
             }
         });
     }

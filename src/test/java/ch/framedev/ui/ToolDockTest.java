@@ -84,6 +84,119 @@ class ToolDockTest {
         });
     }
 
+    @Test void pendingRunCanBeStoppedBeforeCompletionAndRetried(@TempDir Path project)throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        Path source=Files.writeString(project.resolve("Pending.java"),"""
+                class Pending {
+                    public static void main(String[] args)throws Exception{
+                        if(args[0].equals("cancel"))Thread.sleep(1500);
+                        java.nio.file.Files.writeString(java.nio.file.Path.of(args[0]+".txt"),"ok");
+                    }
+                }
+                """);
+        String javaExec=ch.framedev.config.JdkHomes.javaExecutable(Path.of(System.getProperty("java.home"))).toString();
+        Editor editor=edt(()->{var frame=new Editor(new String[0]);frame.setVisible(true);return frame;});
+        try {
+            edt(()->{
+                // SwingWorker.done cannot have run during this EDT invocation.
+                editor.terminals.execute(project,"Pending run",List.of(javaExec,source.toString(),"cancel"),Map.of());
+                assertTrue(editor.terminals.automaticRunBusy());
+                assertTrue(editor.terminals.hasActiveRuns(),"A pending native launch counts as active");
+                assertTrue(editor.actions.get("stopRun").isEnabled(),"Stop must be available immediately");
+                editor.actions.get("stopRun").actionPerformed(null);
+                assertFalse(editor.actions.get("stopRun").isEnabled(),"Stop remains disabled during cleanup");
+                assertTrue(editor.terminals.automaticRunBusy(),"Do not release Run before pending cleanup");
+                return null;
+            });
+            long end=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(20);
+            while(System.nanoTime()<end&&edt(()->editor.terminals.automaticRunBusy()))Thread.sleep(50);
+            assertFalse(edt(()->editor.terminals.automaticRunBusy()),"Cancelled startup did not release Run");
+            assertFalse(Files.exists(project.resolve("cancel.txt")));
+            edt(()->{editor.terminals.execute(project,"Retry run",List.of(javaExec,source.toString(),"retry"),Map.of());return null;});
+            end=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+            while(System.nanoTime()<end&&(!Files.isRegularFile(project.resolve("retry.txt"))||edt(()->editor.terminals.automaticRunBusy())))Thread.sleep(50);
+            assertEquals("ok",Files.readString(project.resolve("retry.txt")));
+            assertFalse(edt(()->editor.terminals.automaticRunBusy()));
+            assertFalse(Files.exists(project.resolve("cancel.txt")),"Cancelled launch must not finish in the background");
+        }finally{edt(()->{editor.dispose();return null;});}
+    }
+
+    @Test void stoppingTerminalTerminatesOwnedChildAndParent(@TempDir Path project)throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        Path source=Files.writeString(project.resolve("Tree.java"),"""
+                class Tree {
+                    public static void main(String[] args)throws Exception{
+                        if(args.length==0){Thread.sleep(60000);return;}
+                        var child=new ProcessBuilder(args[0],args[1]).inheritIO().start();
+                        java.nio.file.Files.writeString(java.nio.file.Path.of("pids.txt"),ProcessHandle.current().pid()+" "+child.pid());
+                        Thread.sleep(60000);
+                    }
+                }
+                """);
+        String javaExec=ch.framedev.config.JdkHomes.javaExecutable(Path.of(System.getProperty("java.home"))).toString();
+        Editor editor=edt(()->{
+            var frame=new Editor(new String[0]);frame.setVisible(true);
+            frame.terminals.execute(project,"Owned process tree",List.of(javaExec,source.toString(),javaExec,source.toString()),Map.of());
+            return frame;
+        });
+        List<ProcessHandle> processes=List.of();
+        try{
+            Path pids=project.resolve("pids.txt");
+            long end=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+            while(System.nanoTime()<end&&(!Files.isRegularFile(pids)||Files.readString(pids).strip().split(" ").length!=2))Thread.sleep(50);
+            processes=java.util.Arrays.stream(Files.readString(pids).strip().split(" "))
+                    .mapToLong(Long::parseLong).mapToObj(pid->ProcessHandle.of(pid).orElseThrow()).toList();
+            assertEquals(2,processes.size());assertTrue(processes.stream().allMatch(ProcessHandle::isAlive));
+            edt(()->{assertTrue(editor.actions.get("stopRun").isEnabled());editor.actions.get("stopRun").actionPerformed(null);return null;});
+            end=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(20);
+            while(System.nanoTime()<end&&(edt(()->editor.terminals.automaticRunBusy())||processes.stream().anyMatch(ProcessHandle::isAlive)))Thread.sleep(50);
+            assertFalse(edt(()->editor.terminals.automaticRunBusy()),"Run must be released after the owned tree stops");
+            assertFalse(processes.stream().anyMatch(ProcessHandle::isAlive),"Owned subprocesses must actually exit");
+        }finally{
+            edt(()->{editor.dispose();return null;});
+            for(var process:processes)if(process.isAlive())process.destroyForcibly();
+        }
+    }
+
+    @Test void stagedRunnerPlansReleasedAfterRunCancelRejectionAndStartFailure(@TempDir Path project)throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        String javaExec=ch.framedev.config.JdkHomes.javaExecutable(Path.of(System.getProperty("java.home"))).toString();
+        var plan=new ch.framedev.extensions.ProjectRunner.Plan(List.of(new ch.framedev.extensions.ProjectRunner.Command(project,List.of(javaExec,"-version"),Map.of())));
+        Path cancelled=RunnerProcess.stage(plan),rejected=RunnerProcess.stage(plan),failed=RunnerProcess.stage(plan),success=RunnerProcess.stage(plan);
+        Editor editor=edt(()->{var frame=new Editor(new String[0]);frame.setVisible(true);return frame;});
+        try{
+            edt(()->{
+                editor.terminals.executeRunner(project,"Pending staged runner",cancelled,Map.of(),null);
+                assertTrue(editor.terminals.automaticRunBusy());
+                editor.terminals.executeRunner(project,"Rejected staged runner",rejected,Map.of(),null);
+                editor.actions.get("stopRun").actionPerformed(null);
+                return null;
+            });
+            long end=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+            while(System.nanoTime()<end&&(Files.exists(cancelled)||Files.exists(rejected)||edt(()->editor.terminals.automaticRunBusy())))Thread.sleep(50);
+            assertFalse(Files.exists(cancelled),"Pending cancellation must release stage");
+            assertFalse(Files.exists(rejected),"Busy-launch rejection must release stage");
+            assertFalse(edt(()->editor.terminals.automaticRunBusy()));
+
+            edt(()->{editor.terminals.executeRunner(project.resolve("missing-directory"),"Startup failure",failed,Map.of(),null);return null;});
+            end=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+            while(System.nanoTime()<end&&(Files.exists(failed)||edt(()->editor.terminals.automaticRunBusy())))Thread.sleep(50);
+            assertFalse(Files.exists(failed),"Native startup failure must release stage");
+            assertFalse(edt(()->editor.terminals.automaticRunBusy()));
+            assertTrue(edt(()->editor.notifications.history().stream().anyMatch(n->n.message().contains("Cannot run"))));
+
+            edt(()->{editor.terminals.executeRunner(project,"Successful staged runner",success,Map.of(),null);return null;});
+            end=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+            while(System.nanoTime()<end&&(Files.exists(success)||edt(()->editor.terminals.automaticRunBusy())))Thread.sleep(50);
+            assertFalse(Files.exists(success),"Successful launch must consume stage");
+            assertFalse(edt(()->editor.terminals.automaticRunBusy()));
+            assertTrue(edt(()->editor.terminals.getTabCount()>0&&editor.terminals.getTitleAt(0).endsWith("exit 0")));
+        }finally{
+            edt(()->{editor.dispose();return null;});
+            for(Path stage:List.of(cancelled,rejected,failed,success))RunnerProcess.discard(stage);
+        }
+    }
+
     @Test void movingToolsDoesNotStopRunningTerminal(@TempDir Path project)throws Exception {
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
         Path source=Files.writeString(project.resolve("Wait.java"),"class Wait {public static void main(String[] args)throws Exception{Thread.sleep(60000);}}");

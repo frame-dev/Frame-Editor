@@ -8,6 +8,7 @@ import javax.swing.SwingUtilities;
 import java.awt.GraphicsEnvironment;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.channels.FileChannel;
 import java.nio.file.*;
 import java.util.List;
 import java.util.Map;
@@ -58,6 +59,72 @@ class ExtensionProfilesTest {
         reloaded.deleteActive();
         assertEquals("Default", reloaded.active());
         assertEquals(List.of("Default", "Custom tooling"), ExtensionProfiles.open(root).names());
+    }
+
+    @Test void concurrentProfileHandlesCannotOverwriteNewManifest(@TempDir Path root) throws Exception {
+        var first = ExtensionProfiles.open(root);
+        var stale = ExtensionProfiles.open(root);
+        first.enable("one.jar", "a".repeat(64));
+        Path manifest = root.resolve("profiles.json");
+        byte[] latest = Files.readAllBytes(manifest);
+        var failure = assertThrows(IOException.class, () -> stale.enable("two.jar", "b".repeat(64)));
+        assertTrue(failure.getMessage().contains("reopen Frame Editor"));
+        assertArrayEquals(latest, Files.readAllBytes(manifest));
+        assertTrue(stale.enabled().isEmpty(), "Failed commit must not change in-memory trust");
+        var reopened = ExtensionProfiles.open(root);
+        reopened.enable("two.jar", "b".repeat(64));
+        assertEquals(Map.of("one.jar", "a".repeat(64), "two.jar", "b".repeat(64)),
+                ExtensionProfiles.open(root).enabled());
+    }
+
+    @Test void staleProfileCopyCannotResurrectRevokedTrust(@TempDir Path root) throws Exception {
+        var current = ExtensionProfiles.open(root);
+        current.enable("revoked.jar", "a".repeat(64));
+        var stale = ExtensionProfiles.open(root);
+        current.disable("revoked.jar");
+        Path manifest = root.resolve("profiles.json");
+        byte[] revoked = Files.readAllBytes(manifest);
+        assertThrows(IOException.class, () -> stale.create("Copy stale trust", true));
+        assertEquals("Default", stale.active());
+        assertArrayEquals(revoked, Files.readAllBytes(manifest));
+        var reopened = ExtensionProfiles.open(root);
+        assertTrue(reopened.enabled().isEmpty());
+        assertEquals(List.of("Default"), reopened.names());
+        reopened.create("Fresh copy", true);
+        assertTrue(ExtensionProfiles.open(root).enabled().isEmpty());
+    }
+
+    @Test void profileCommitFailsWithoutWaitingOrOverwritingWhileAnotherWriterOwnsLock(@TempDir Path root) throws Exception {
+        var profiles = ExtensionProfiles.open(root);
+        Path manifest = root.resolve("profiles.json");
+        Path lock = root.resolve(".profiles.lock");
+        byte[] original = Files.readAllBytes(manifest);
+        try (var channel = FileChannel.open(lock, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+             var held = channel.tryLock()) {
+            assertNotNull(held);
+            var failure = assertThrows(IOException.class, () -> profiles.enable("fixture.jar", "a".repeat(64)));
+            assertTrue(failure.getMessage().contains("Another Frame window"));
+            assertArrayEquals(original, Files.readAllBytes(manifest));
+            assertTrue(profiles.enabled().isEmpty());
+        }
+        profiles.enable("fixture.jar", "a".repeat(64));
+        assertEquals(Map.of("fixture.jar", "a".repeat(64)), ExtensionProfiles.open(root).enabled());
+        assertTrue(Files.exists(lock), "Lock pathname stays shared between Frame windows");
+    }
+
+    @Test void legacyMigrationAlsoRespectsProfileWriterLock(@TempDir Path root) throws Exception {
+        String legacy = "legacy.jar\t" + "a".repeat(64);
+        Path enabled = Files.writeString(root.resolve("enabled.txt"), legacy);
+        Path lock = root.resolve(".profiles.lock");
+        try (var channel = FileChannel.open(lock, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+             var held = channel.tryLock()) {
+            assertNotNull(held);
+            assertThrows(IOException.class, () -> ExtensionProfiles.open(root));
+            assertFalse(Files.exists(root.resolve("profiles.json")));
+            assertEquals(legacy, Files.readString(enabled));
+        }
+        assertEquals(Map.of("legacy.jar", "a".repeat(64)), ExtensionProfiles.open(root).enabled());
+        assertEquals(legacy, Files.readString(enabled));
     }
 
     @Test void invalidManifestDoesNotFallBackToStaleLegacyTrust(@TempDir Path root) throws IOException {

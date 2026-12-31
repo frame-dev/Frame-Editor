@@ -60,6 +60,41 @@ class RunnerContributionTest {
         assertEquals(List.of(ProjectRunner.Phase.PREPARING,ProjectRunner.Phase.STARTED,ProjectRunner.Phase.OUTPUT,ProjectRunner.Phase.FINISHED),list);
     }
 
+    @Test void disablingRunnerInterruptsCooperativeEventCallback(@TempDir Path root)throws Exception{
+        var entered=new CountDownLatch(1);
+        var release=new CountDownLatch(1);
+        var interrupted=new CountDownLatch(1);
+        var callbacks=new java.util.concurrent.atomic.AtomicInteger();
+        var diagnostics=new java.util.concurrent.atomic.AtomicInteger();
+        var runner=new ProjectRunner(){
+            public Plan prepare(Request r,Tools tools){throw new AssertionError();}
+            public List<Diagnostic> onEvent(Event event)throws Exception{
+                callbacks.incrementAndGet();
+                if(event.phase()==Phase.PREPARING){
+                    entered.countDown();
+                    try{release.await();}
+                    catch(InterruptedException ex){interrupted.countDown();throw ex;}
+                }
+                return List.of(new Diagnostic(Path.of("sample.txt"),1,1,Severity.WARNING,"fixture"));
+            }
+        };
+        var request=new ProjectRunner.Request(ProjectRunner.Mode.RUN,root,root.resolve("sample.txt"),"fixture","",List.of(),Map.of(),null);
+        RunnerEvents events=new RunnerEvents(runner,request,values->diagnostics.incrementAndGet());
+        try{
+            assertTrue(entered.await(5,TimeUnit.SECONDS));
+            events.started();
+            events.disable();
+            assertTrue(interrupted.await(5,TimeUnit.SECONDS),"Cooperative callback must be interrupted on extension disable");
+            events.output("later".toCharArray(),0,5);
+            events.exited(0);
+            assertEquals(1,callbacks.get(),"No subsequent event after disable");
+            assertEquals(0,diagnostics.get());
+        }finally{
+            events.disable();
+            release.countDown();
+        }
+    }
+
     static <T> T edt(Callable<T> action)throws Exception{var t=new FutureTask<T>(action);SwingUtilities.invokeAndWait(t);return t.get();}
     private static void await(Callable<Boolean> condition)throws Exception{
         long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(35);

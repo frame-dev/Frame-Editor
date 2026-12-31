@@ -14,6 +14,22 @@ java -jar target/FrameEditor.jar README.md pom.xml
 
 In IntelliJ, run `ch.framedev.Main`. The Swing integration test runs when a graphical display is available.
 
+## Editor preview
+
+Development preview of Frame Editor 1.0.4, captured from the actual editor with a synthetic Java/Maven project using the Shades of Purple theme. The current stable release is linked above.
+
+**Editor and project explorer**
+
+![Frame Editor with Java syntax highlighting, tabs and project explorer](docs/screenshots/editor-java.png)
+
+**Code structure**
+
+![Java class, fields and methods in the Structure panel](docs/screenshots/editor-structure.png)
+
+**Local completion**
+
+![Local Java word completion with the Structure panel](docs/screenshots/editor-completion.png)
+
 ## What's new in 1.0.3
 
 - Browse, install, enable and uninstall verified official extensions from the integrated Extension Browser. Manage custom JARs and extension profiles separately.
@@ -134,6 +150,7 @@ Edit `runners.yml` to set a command per extension, such as `py: [python3, -u]` o
 Use the Run button and its dropdown for Run Project, saved Run Configurations, Debug and Stop. Drag a tool tab toward the left, right or bottom drop zone, or use its Dock menu. One tab group per side holds Explorer and tools; collapse a group without discarding its contents. Frame remembers dock positions and resized dimensions. It also stores normal window size/position, maximized state and independent editor/explorer zoom, and clamps restored bounds to an available monitor.
 
 Notifications appear at the bottom right without interrupting typing unless the Notification Center is visible. Open the status bar Notifications button to review the right-docked card history, dismiss individual notifications or clear all. Missing language-server support offers an action to install or enable the appropriate trusted extension/server; unexpected process exits fail pending requests and automatically retry up to three times. An intentionally stopped server is not restarted.
+
 ### Test Explorer and commands
 
 Open **Project → Test Explorer** or the flask icon in the activity bar. Discover tests in a trusted Maven/Gradle or Python project, select a class or test method, run selections or all discovered tests, and inspect output and per-test status. Python uses pytest in the project virtual environment when present, or the configured system Python; install pytest in that environment first. Reports are matched to the current run; missing reports are not reported as passing.
@@ -223,7 +240,6 @@ Install and enable the optional Python language extension. In **Language Extensi
 ### Extension profiles
 
 Open **View → Extensions**. Create a profile with any name, either empty or copied from the active profile. Switch, rename, or delete profiles in the same dialog; at least one profile must remain. The installed JARs are shared, but each profile has its own enabled extensions and verified SHA-256 records. Switching only unloads or activates the necessary extensions, refreshing the language support in open documents. Existing enabled extensions migrate into the initial default profile. Uninstalling a JAR affects all profiles; disabling it affects only the active profile.
-
 
 Use **View → Extensions** to install and explicitly enable trusted extension JARs. Plugins run with the same permissions as Frame (not sandboxed); enabled JARs are SHA-256 checked on launch. Plugins implement ch.framedev.extensions.FrameExtension, declare the implementation in META-INF/services/ch.framedev.extensions.FrameExtension, and use ExtensionContext to register palette commands, inspect the active text, edit the selection and open paths. A complete source example is in examples/hello-extension. This is Frame's own API, not VS Code extension compatibility.
 

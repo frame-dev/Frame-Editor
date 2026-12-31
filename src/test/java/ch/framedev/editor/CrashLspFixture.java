@@ -14,14 +14,23 @@ public final class CrashLspFixture implements LanguageServer, TextDocumentServic
     private final String mode;
     private final int launch;
 
-    private CrashLspFixture(String mode, int launch) { this.mode=mode; this.launch=launch; }
+    private final Path events;
+    private LanguageClient client;
+    private CrashLspFixture(String mode, int launch, Path log) {
+        this.mode=mode; this.launch=launch; events=log.resolveSibling(log.getFileName()+".events");
+    }
+    private void event(String event) {
+        try { Files.writeString(events,event+"\n",StandardOpenOption.CREATE,StandardOpenOption.APPEND); }
+        catch(java.io.IOException ex){throw new java.io.UncheckedIOException(ex);}
+    }
 
     public static void main(String[] args) throws Exception {
         Path log=Path.of(args[0]);
         Files.writeString(log, ProcessHandle.current().pid()+"\n",StandardOpenOption.CREATE,StandardOpenOption.APPEND);
         int launch=Files.readAllLines(log).size();
-        var fixture=new CrashLspFixture(args[1],launch);
+        var fixture=new CrashLspFixture(args[1],launch,log);
         var launcher=LSPLauncher.createServerLauncher(fixture,System.in,System.out);
+        fixture.client=launcher.getRemoteProxy();
         launcher.startListening().get();
     }
     @Override public CompletableFuture<InitializeResult> initialize(InitializeParams params) {
@@ -29,6 +38,8 @@ public final class CrashLspFixture implements LanguageServer, TextDocumentServic
         var capabilities=new ServerCapabilities();
         capabilities.setTextDocumentSync(TextDocumentSyncKind.Full);
         capabilities.setCompletionProvider(new CompletionOptions());
+        if(mode.equals("symbols"))capabilities.setDocumentSymbolProvider(true);
+        if(mode.equals("diagnostics"))capabilities.setHoverProvider(true);
         return CompletableFuture.completedFuture(new InitializeResult(capabilities));
     }
     @Override public CompletableFuture<Object> shutdown() { return CompletableFuture.completedFuture(null); }
@@ -41,8 +52,42 @@ public final class CrashLspFixture implements LanguageServer, TextDocumentServic
     @Override public void didSave(DidSaveTextDocumentParams p) {}
     @Override public void didChangeConfiguration(DidChangeConfigurationParams p) {}
     @Override public void didChangeWatchedFiles(DidChangeWatchedFilesParams p) {}
+    @Override public CompletableFuture<List<Either<SymbolInformation,DocumentSymbol>>> documentSymbol(DocumentSymbolParams p) {
+        String text=docs.getOrDefault(p.getTextDocument().getUri(),"");
+        if(!mode.equals("symbols"))return CompletableFuture.completedFuture(List.of());
+        if(text.startsWith("slowSymbols")){
+            event("start:"+text);
+            var pending=new CompletableFuture<List<Either<SymbolInformation,DocumentSymbol>>>();
+            pending.whenComplete((v,e)-> {if(pending.isCancelled())event("cancel:"+text);});
+            return pending;
+        }
+        var range=new Range(new Position(0,0),new Position(0,text.length()));
+        var symbol=new DocumentSymbol(text,SymbolKind.Function,range,range);
+        return CompletableFuture.completedFuture(List.of(Either.forRight(symbol)));
+    }
+    private void diagnostic(String uri,String message,Integer version) {
+        var issue=new Diagnostic(new Range(new Position(0,0),new Position(0,1)),message);
+        client.publishDiagnostics(new PublishDiagnosticsParams(uri,List.of(issue),version));
+    }
+    @Override public CompletableFuture<Hover> hover(HoverParams p) {
+        if(mode.equals("diagnostics")){
+            diagnostic("file:///bad%ZZ","malformed",1);
+            diagnostic(p.getTextDocument().getUri(),"stale",1);
+            // This valid notification travels on the same stream after the prior two.
+            // Its listener is a deterministic EDT delivery barrier for the test.
+            docs.entrySet().stream().filter(entry->entry.getValue().equals("stable"))
+                    .findFirst().ifPresent(entry->diagnostic(entry.getKey(),"barrier",1));
+        }
+        return CompletableFuture.completedFuture(null);
+    }
     @Override public CompletableFuture<Either<List<CompletionItem>, CompletionList>> completion(CompletionParams p) {
         String text = docs.getOrDefault(p.getTextDocument().getUri(),"");
+        if(mode.equals("diagnostics")&&text.equals("new")){
+            String uri=p.getTextDocument().getUri();
+            diagnostic(uri,"current",2);
+            diagnostic(uri,"current-unversioned",null);
+            client.publishDiagnostics(new PublishDiagnosticsParams(uri,List.of(),2));
+        }
         if (mode.equals("alwaysCrash") || (launch==1 && text.contains("triggerCrash"))) {
             Runtime.getRuntime().halt(17);
             return new CompletableFuture<>();

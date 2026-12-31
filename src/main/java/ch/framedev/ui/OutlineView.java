@@ -9,6 +9,8 @@ import java.awt.Color;
 import java.awt.event.*;
 import java.util.*;
 import java.util.List;
+import java.util.concurrent.*;
+import java.util.function.BiFunction;
 import java.util.regex.Pattern;
 import javax.swing.*;
 import javax.swing.event.*;
@@ -18,6 +20,9 @@ import org.eclipse.lsp4j.*;
 /** Project outline: real document symbols when available, lexical fallback otherwise. */
 final class OutlineView extends JPanel {
     record Symbol(String name,String kind,int line,int character,List<Symbol> children) {}
+    record LocalResult(List<Symbol> symbols,boolean partial) {}
+    static final int INLINE_CHARS=64*1024, INLINE_LINES=1000, INLINE_SYMBOLS=256;
+    private static final int MAX_LINES=10000, MAX_CHARS=2*1024*1024, MAX_LINE_CHARS=8192, MAX_NESTING=128;
     private static final Pattern TYPE=Pattern.compile("\\b(class|interface|enum|record|struct|trait|namespace)\\s+([\\p{L}_$][\\p{L}\\p{N}_$]*)");
     private static final Pattern FUNCTION=Pattern.compile("\\b(def|function|fun|fn)\\s+([\\p{L}_$][\\p{L}\\p{N}_$]*)\\s*\\(");
     private static final Pattern METHOD=Pattern.compile("^(?:[\\w@<>.,?\\[\\]$]+\\s+)+([\\p{L}_$][\\p{L}\\p{N}_$]*)\\s*\\([^;]*\\)\\s*(?:throws [^{]+)?\\{");
@@ -36,7 +41,14 @@ final class OutlineView extends JPanel {
     private List<Symbol> symbols=List.of();
     private DocumentTab document;
     private long generation;
-    private boolean rebuilding,collapsed;
+    private CompletableFuture<?> symbolsRequest;
+    private final ThreadPoolExecutor worker = new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(1),Thread.ofVirtual().factory());
+    private final BiFunction<String,String,LocalResult> lexicalParser;
+    private Future<?> lexicalRequest,renderRequest;
+    private long renderGeneration,symbolsGeneration,displayedGeneration=-1;
+    private int totalSymbols;
+    private boolean rebuilding,collapsed,waitingForLexical,partial;
 
     OutlineView(Runnable close, java.util.function.BiConsumer<DocumentTab, Symbol> activate) {
         this(close,activate,null);
@@ -44,8 +56,13 @@ final class OutlineView extends JPanel {
 
     OutlineView(Runnable close, java.util.function.BiConsumer<DocumentTab, Symbol> activate,
                 java.util.function.Consumer<JButton> dock) {
+        this(close,activate,dock,OutlineView::parseLocal);
+    }
+    OutlineView(Runnable close, java.util.function.BiConsumer<DocumentTab, Symbol> activate,
+                java.util.function.Consumer<JButton> dock, BiFunction<String,String,LocalResult> lexicalParser) {
         super(new BorderLayout());
         this.activate = activate;
+        this.lexicalParser=Objects.requireNonNull(lexicalParser);
         setName("structurePanel");
         tree.setName("structureTree");
         filter.setName("structureFilter");
@@ -103,6 +120,7 @@ final class OutlineView extends JPanel {
         add(scroll);
         setMinimumSize(new Dimension(px(0), px(96)));
         DockStyle.tree(tree);
+        tree.setLargeModel(true);
         tree.getSelectionModel().setSelectionMode(TreeSelectionModel.SINGLE_TREE_SELECTION);
         scroll.setBorder(BorderFactory.createEmptyBorder());
         var cell = new DockStyle.Row();
@@ -115,7 +133,7 @@ final class OutlineView extends JPanel {
         });
         ToolTipManager.sharedInstance().registerComponent(tree);
         tree.addTreeSelectionListener(e -> {
-            if (!rebuilding && tree.getLastSelectedPathComponent() instanceof DefaultMutableTreeNode n
+            if (!rebuilding && displayedGeneration==generation && tree.getLastSelectedPathComponent() instanceof DefaultMutableTreeNode n
                     && n.getUserObject() instanceof Symbol s && document != null) activate.accept(document, s);
         });
         filter.getDocument().addDocumentListener(new DocumentListener() {
@@ -178,14 +196,65 @@ final class OutlineView extends JPanel {
         scroll.setBorder(BorderFactory.createEmptyBorder());
         tree.repaint();
     }
+    private void cancelTask(Future<?> task){
+        if(task!=null){
+            task.cancel(true);
+            if(task instanceof Runnable queued)worker.remove(queued);
+        }
+    }
+    private void cancelLexical(){cancelTask(lexicalRequest);lexicalRequest=null;waitingForLexical=false;}
+    private void cancelRender(){renderGeneration++;cancelTask(renderRequest);renderRequest=null;}
+    void cancelPending(){
+        generation++;
+        cancelLexical();
+        cancelRender();
+        if(symbolsRequest!=null){symbolsRequest.cancel(false);symbolsRequest=null;}
+    }
+    void dispose(){cancelPending();worker.shutdownNow();}
+    boolean backgroundIdle(){return worker.getActiveCount()==0&&worker.getQueue().isEmpty();}
     void populate(DocumentTab d){
-        document=d;long request=++generation;
-        if(d==null){symbols=List.of();fileName.setText("No file open");fileName.setIcon(new Glyph("page",15));fileName.setToolTipText(null);rebuild();return;}
+        if(worker.isShutdown())return;
+        cancelPending();
+        document=d;long request=generation;
+        symbols=List.of();totalSymbols=0;partial=false;symbolsGeneration=generation;
+        if(d==null){fileName.setText("No file open");fileName.setIcon(new Glyph("page",15));fileName.setToolTipText(null);rebuild();return;}
         fileName.setText(d.title());fileName.setIcon(Glyph.file(d.title(),15));fileName.setToolTipText(d.path==null?d.title():d.path.toString());
-        symbols=localSymbols(d.language,d.area.getText());rebuild();
-        if(d.server==null)return;
         int revision=d.revision;
-        d.server.query(d.area.getText(),(service,id)->service.documentSymbol(new DocumentSymbolParams(id))).whenComplete((response,error)->SwingUtilities.invokeLater(()->{
+        var buffer=d.area.getDocument();
+        int length=buffer.getLength(), lines=d.area.getLineCount();
+        int lastLine=Math.max(0,Math.min(lines,MAX_LINES)-1);
+        var rows=buffer.getDefaultRootElement();
+        int prefix=Math.min(length,rows.getElement(lastLine).getEndOffset());
+        if(prefix>MAX_CHARS)prefix=rows.getElement(rows.getElementIndex(MAX_CHARS)).getStartOffset();
+        // Copy only the bounded lexical prefix if no server needs the whole snapshot.
+        // A server request and the local parser share one captured editor revision.
+        String full=d.server!=null?d.area.getText():null;
+        String text;
+        try{text=full==null?buffer.getText(0,prefix):full.substring(0,prefix);}
+        catch(javax.swing.text.BadLocationException impossible){rebuild();return;}
+        String language=d.language;
+        boolean clipped=prefix<length;
+        if(length<=INLINE_CHARS&&lines<=INLINE_LINES){
+            var local=lexicalParser.apply(language,text);publishLocal(local,clipped,count(local.symbols()));
+        }else{
+            waitingForLexical=true;
+            rebuild();
+            lexicalRequest=worker.submit(()->{
+                var local=lexicalParser.apply(language,text);
+                int count=count(local.symbols());
+                if(Thread.currentThread().isInterrupted())return;
+                SwingUtilities.invokeLater(()->{
+                    if(generation!=request||document!=d||d.revision!=revision||!waitingForLexical)return;
+                    lexicalRequest=null;
+                    publishLocal(local,clipped,count);
+                });
+            });
+        }
+        if(d.server==null)return;
+        var pending=d.server.query(full,(service,id)->service.documentSymbol(new DocumentSymbolParams(id)));
+        symbolsRequest=pending;
+        pending.whenComplete((response,error)->SwingUtilities.invokeLater(()->{
+            if(symbolsRequest==pending)symbolsRequest=null;
             if(error!=null||response==null||generation!=request||document!=d||d.revision!=revision)return;
             var parsed=new ArrayList<Symbol>();
             for(var item:response){
@@ -195,8 +264,13 @@ final class OutlineView extends JPanel {
                     parsed.add(new Symbol(info.getName(),Objects.toString(info.getKind(),"Symbol"),pos.getLine(),pos.getCharacter(),List.of()));
                 }
             }
-            if(!parsed.isEmpty()){symbols=List.copyOf(parsed);rebuild();}
+            if(!parsed.isEmpty()){
+                cancelLexical();symbols=List.copyOf(parsed);totalSymbols=count(symbols);partial=false;rebuild();
+            }
         }));
+    }
+    private void publishLocal(LocalResult local,boolean clipped,int count){
+        waitingForLexical=false;symbols=local.symbols();partial=clipped||local.partial();totalSymbols=count;rebuild();
     }
     private static Symbol fromLsp(DocumentSymbol value){
         var position=(value.getSelectionRange()==null?value.getRange():value.getSelectionRange()).getStart();
@@ -208,11 +282,16 @@ final class OutlineView extends JPanel {
         Builder(String name,String kind,int line,int column,int depth){this.name=name;this.kind=kind;this.line=line;this.column=column;this.depth=depth;}
         Symbol freeze(){return new Symbol(name,kind,line,column,children.stream().map(Builder::freeze).toList());}
     }
-    static List<Symbol> localSymbols(String language,String text){
+    static List<Symbol> localSymbols(String language,String text){return parseLocal(language,text).symbols();}
+    private static LocalResult parseLocal(String language,String text){
         var root=new Builder("","",0,0,-1);var stack=new ArrayDeque<Builder>();stack.push(root);
         String lang=Objects.toString(language,"").toLowerCase(Locale.ROOT);
-        int line=0;
-        for(String raw:text.lines().limit(10000).toList()){
+        int line=0;boolean partial=false;
+        var lines=text.lines().iterator();
+        while(lines.hasNext()&&line<MAX_LINES){
+            if(Thread.currentThread().isInterrupted())throw new CancellationException();
+            String raw=lines.next();
+            if(raw.length()>MAX_LINE_CHARS){partial=true;line++;continue;}
             String s=raw.strip();int indent=raw.length()-raw.stripLeading().length();
             String name=null,kind=null;int depth=indent;boolean container=false;
             var types=TYPE.matcher(s);var functions=FUNCTION.matcher(s);var methods=METHOD.matcher(s);var heading=HEADING.matcher(s);var key=KEY.matcher(s);var field=FIELD.matcher(s);
@@ -225,32 +304,66 @@ final class OutlineView extends JPanel {
             if(name!=null){
                 while(stack.size()>1&&stack.peek().depth>=depth)stack.pop();
                 var node=new Builder(name,kind,line,Math.max(0,raw.indexOf(name)),depth);stack.peek().children.add(node);
-                if(container)stack.push(node);
+                if(container){if(stack.size()<MAX_NESTING)stack.push(node);else partial=true;}
             }
             line++;
         }
-        return root.children.stream().map(Builder::freeze).toList();
+        return new LocalResult(root.children.stream().map(Builder::freeze).toList(),partial||lines.hasNext());
     }
 
     private static DefaultMutableTreeNode node(Symbol symbol,String query){
+        if(Thread.currentThread().isInterrupted())throw new CancellationException();
         var result=new DefaultMutableTreeNode(symbol);
         for(var child:symbol.children()){var n=node(child,query);if(n!=null)result.add(n);}
         boolean match=query.isEmpty()||symbol.name().toLowerCase(Locale.ROOT).contains(query)||symbol.kind().toLowerCase(Locale.ROOT).contains(query);
         return match||result.getChildCount()>0?result:null;
     }
+    private static DefaultTreeModel buildModel(List<Symbol> symbols,String query){
+        var root=new DefaultMutableTreeNode("Outline");
+        for(var symbol:symbols){var n=node(symbol,query);if(n!=null)root.add(n);}
+        if(root.getChildCount()==0)root.add(new DefaultMutableTreeNode(query.isBlank()?"No symbols found":"No matching symbols"));
+        return new DefaultTreeModel(root);
+    }
     private void rebuild(){
+        if(worker.isShutdown())return;
+        cancelRender();
+        if(waitingForLexical||symbolsGeneration!=generation){
+            var root=new DefaultMutableTreeNode("Outline");root.add(new DefaultMutableTreeNode("Updating symbols..."));
+            installModel(new DefaultTreeModel(root),false);
+            return;
+        }
+        var currentSymbols=symbols;
+        String query=filter.getText().strip().toLowerCase(Locale.ROOT);
+        if(totalSymbols<=INLINE_SYMBOLS){
+            installModel(buildModel(currentSymbols,query),true);
+            return;
+        }
+        long request=renderGeneration;
+        renderRequest=worker.submit(()->{
+            var model=buildModel(currentSymbols,query);
+            if(Thread.currentThread().isInterrupted())return;
+            SwingUtilities.invokeLater(()->{
+                if(renderGeneration!=request)return;
+                renderRequest=null;installModel(model,true);
+            });
+        });
+    }
+    private void installModel(DefaultTreeModel model,boolean ready){
         rebuilding=true;
         try{
-            var root=new DefaultMutableTreeNode("Outline");String q=filter.getText().strip().toLowerCase(Locale.ROOT);
-            for(var symbol:symbols){var n=node(symbol,q);if(n!=null)root.add(n);}
-            if(root.getChildCount()==0)root.add(new DefaultMutableTreeNode(q.isBlank()?"No symbols found":"No matching symbols"));
-            tree.setModel(new DefaultTreeModel(root));
-            summary.setText(count(symbols)+" symbols");applyExpansion();
+            tree.setModel(model);
+            displayedGeneration=ready?generation:-1;
+            summary.setText(ready?totalSymbols+" symbols"+(partial?" (partial)":""):"Updating...");
+            summary.setToolTipText(partial?"Lexical outline limited to 10,000 lines, 2 MiB, 8 KiB per line and bounded nesting.":null);
+            applyExpansion();
         }finally{rebuilding=false;}
     }
     private static int count(List<Symbol> list){return list.stream().mapToInt(s->1+count(s.children())).sum();}
     private void applyExpansion(){
-        if(collapsed&&filter.getText().isBlank()){for(int i=tree.getRowCount()-1;i>=0;i--)tree.collapseRow(i);}
-        else for(int i=0;i<tree.getRowCount()&&i<1500;i++)tree.expandRow(i);
+        if(collapsed&&filter.getText().isBlank()){for(int i=tree.getRowCount()-1;i>=0;i--)if(tree.isExpanded(i))tree.collapseRow(i);}
+        else for(int i=0;i<tree.getRowCount()&&i<1500;i++){
+            var path=tree.getPathForRow(i);
+            if(path!=null&&!tree.getModel().isLeaf(path.getLastPathComponent())&&!tree.isExpanded(path))tree.expandPath(path);
+        }
     }
 }

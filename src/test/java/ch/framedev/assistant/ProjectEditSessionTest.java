@@ -8,6 +8,75 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ProjectEditSessionTest {
+ @Test void temporaryCleanupFailureIsRetriedWithoutReopeningTransaction(@TempDir Path root)throws Exception {
+   Path live=Files.writeString(root.resolve("A.java"),"original");
+   try(var session=ProjectEditSession.create(root,List.of(live))){
+     Path stage=session.stagingRoot(), staged=stage.resolve("A.java");
+     var failures=new java.util.concurrent.atomic.AtomicInteger();
+     session.stageText(Path.of("A.java"),"proposal");var review=session.review();
+     session.close(path->{
+       if(path.equals(staged)&&failures.getAndIncrement()==0)throw new AccessDeniedException(path.toString());
+       Files.deleteIfExists(path);
+     });
+     assertTrue(failures.get()>=2,"same staged file must be attempted again");
+     assertFalse(Files.exists(stage));
+     assertTrue(session.readOnlyContext().isEmpty());
+     assertThrows(IOException.class,session::review);
+     assertThrows(IOException.class,()->session.stageText(Path.of("A.java"),"other"));
+     assertThrows(IOException.class,()->session.apply(review,List.of()));
+     assertEquals("original",Files.readString(live));
+
+     // Successful cleanup stays terminal even if an unrelated directory later reuses
+     // this exact path. Do not delete that replacement on another close.
+     Files.createDirectory(stage);
+     Path replacement=Files.writeString(stage.resolve("unrelated.txt"),"keep");
+     try{session.close();assertEquals("keep",Files.readString(replacement));}
+     finally{Files.deleteIfExists(replacement);Files.deleteIfExists(stage);}
+   }
+ }
+
+ @Test void failedCleanupCanBeRetriedAfterLockIsReleased(@TempDir Path root)throws Exception {
+   Path live=Files.writeString(root.resolve("A.java"),"original");
+   try(var session=ProjectEditSession.create(root,List.of(live))){
+     Path stage=session.stagingRoot(), staged=stage.resolve("A.java");
+     var attempts=new java.util.concurrent.atomic.AtomicInteger();
+     assertThrows(AccessDeniedException.class,()->session.close(path->{
+       if(path.equals(staged)){attempts.incrementAndGet();throw new AccessDeniedException(path.toString());}
+       Files.deleteIfExists(path);
+     }));
+     assertEquals(3,attempts.get(),"persistent locks have a bounded retry budget");
+     assertTrue(Files.exists(staged));
+     assertTrue(session.readOnlyContext().isEmpty());
+     assertThrows(IOException.class,session::review);
+     assertThrows(IOException.class,()->session.stageText(Path.of("A.java"),"other"));
+     session.close();
+     assertFalse(Files.exists(stage));
+     assertEquals("original",Files.readString(live));
+   }
+ }
+
+ @Test void failedCleanupRefusesReplacedStagingRoot(@TempDir Path root)throws Exception {
+   Path live=Files.writeString(root.resolve("A.java"),"original");
+   try(var session=ProjectEditSession.create(root,List.of(live))){
+     Path stage=session.stagingRoot(), staged=stage.resolve("A.java");
+     assertThrows(AccessDeniedException.class,()->session.close(path->{throw new AccessDeniedException(path.toString());}));
+     Path original=stage.resolveSibling(stage.getFileName()+"-saved");
+     Files.move(stage,original);
+     try{
+       Files.createDirectory(stage);
+       Path unrelated=Files.writeString(stage.resolve("unrelated.txt"),"keep");
+       try{
+         assertThrows(IOException.class,session::close);
+         assertEquals("keep",Files.readString(unrelated));
+         assertEquals("original",Files.readString(original.resolve(staged.getFileName())));
+         assertEquals("original",Files.readString(live));
+       }finally{Files.deleteIfExists(unrelated);Files.deleteIfExists(stage);}
+     }finally{Files.move(original,stage);}
+     session.close();
+     assertFalse(Files.exists(stage));
+   }
+ }
+
  @Test void reviewMultiFileAndNewFile(@TempDir Path root) throws Exception {
    Path a=Files.writeString(root.resolve("A.java"),"class A {}\r\n"), b=Files.writeString(root.resolve("B.java"),"class B {}");
    Path stage;

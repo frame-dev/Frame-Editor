@@ -1,6 +1,28 @@
 # Changelog
 
-## Current development build (1.0.3)
+## Current development build (1.0.4)
+
+### Performance and stability
+- Read and decode interactively opened files off the Swing event thread using a bounded worker; reject stale project-switch/close results, duplicate opens and dirty-buffer replacement. Swing document materialization remains on the event thread.
+- Honor explicit saved run-profile PATH overrides safely, and interrupt cooperative runner-event callbacks when disabled.
+- Allow retrying cleanup of an irrevocably closed isolated assistant stage after a transient deletion failure; preserve original files and refuse replaced staging paths.
+- Show a compact modern startup splash using the existing Frame brand and completed startup phases. No artificial loading delay or separate launcher process.
+- Move large Structure symbol parsing and tree-model filtering off the Swing event thread; retain immediate small-file behavior and current LSP precedence. In a Windows 8,000-symbol synthetic probe, editor-thread population dropped from 39.32 ms to 0.44 ms and symbols-ready time from 41.11 ms to 14.72 ms. Filtering yields sooner to input, although the complete filtered result takes about 5 ms longer.
+- Cancel obsolete language-server outline and completion-documentation requests when the document, selection, or visible panel changes. Ignore invalid or stale diagnostics while accepting current and unversioned diagnostics.
+- Protect the newest unsaved drafts with independent emergency recovery snapshots when the normal session write fails; never overwrite externally modified recovery files.
+- Track the explicitly selected project separately from the explorer's fallback directory, including across session restore and temporary configuration browsing. No-project extension actions receive no project root.
+- Allow Stop during pending terminal launches, preserve ownership of surviving subprocesses for retry, and clean up exactly the staged runner plans instead of retaining every previous file path until JVM exit.
+- Reject stale or competing extension profile writes rather than silently overwriting newer trust decisions.
+- Add short isolated performance probes (editor construction, project readiness, actual edits, memory, CPU and profile disk size) and sanitized CI failure summaries. These measurements are recorded in the 1.0.4 roadmap; no unmeasured speedup is claimed.
+- Add a validation-only mode for all desktop platforms, without uploading or publishing release artifacts.
+
+- Add a compact, theme-aware Codex chat and consistent approval, scope and review dialogs. Preserve exact requested access, explicit Deny / Allow once and staged file selection; dismissal grants nothing.
+- Add genuine editor preview screenshots of a synthetic Java project, Structure panel and local completion.
+
+- Fix deeply nested Windows managed-runtime launch paths while retaining full checksum verification.
+- Select available Codex models from the connected app-server; zoom chat text independently with Ctrl+wheel, Ctrl+plus/minus and Ctrl+0.
+
+## Frame Editor 1.0.3 (Build 25)
 
 ### Extension discovery and workbench
 - Add a verified official Extension Browser with searching, compatibility and installation status filters, separate Install / Enable in profile actions, and confirmed uninstall.

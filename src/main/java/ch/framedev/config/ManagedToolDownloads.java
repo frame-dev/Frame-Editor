@@ -56,7 +56,7 @@ public final class ManagedToolDownloads {
     private static Path available(DownloadSpec artifact, Path base) {
         try {
             validate(artifact);
-            Path folder = base.resolve(packageName(artifact));
+            Path folder = base.resolve(packageName(artifact, base));
             Path executable = safe(folder, artifact.executable());
             if (Files.isRegularFile(folder.resolve(".frame-verified"), LinkOption.NOFOLLOW_LINKS)
                     && Files.readString(folder.resolve(".frame-verified")).equalsIgnoreCase(artifact.digest())
@@ -87,7 +87,7 @@ public final class ManagedToolDownloads {
                 var lock = channel.lock()) {
             Path existing = available(artifact, base);
             if (existing != null) return existing;
-            Path target = base.resolve(packageName(artifact));
+            Path target = base.resolve(packageName(artifact, base));
             if (Files.exists(target)) throw new IOException("Managed tool folder is incomplete: " + target);
             Path stage = Files.createTempDirectory(base, "install-");
             try {
@@ -154,10 +154,20 @@ public final class ManagedToolDownloads {
         return out;
     }
 
-    private static String packageName(DownloadSpec artifact) {
-        // Keep SDK paths short on Windows; always verify the complete hash in the marker.
-        String digest = artifact.digest().toLowerCase(Locale.ROOT);
-        return "package-" + (artifact.algorithm().equals("SHA-512") ? digest.substring(0, 48) : digest);
+    private static String packageName(DownloadSpec artifact, Path base) {
+        return packageName(artifact.os(), artifact.algorithm(), artifact.digest(), base, artifact.executable());
+    }
+
+    static String packageName(String os, String algorithm, String hash, Path base, String executable) {
+        // Preserve normal existing package names. For deeply nested Windows profiles leave
+        // headroom for helper executables in adjacent resource directories: Java can read
+        // extended-length files that CreateProcess cannot launch. The complete verified
+        // digest still lives in the marker; a compact-name collision fails closed.
+        String digest = hash.toLowerCase(Locale.ROOT);
+        String normal = "package-" + (algorithm.equals("SHA-512") ? digest.substring(0, 48) : digest);
+        if (os.equals("windows") && base.resolve(normal).resolve(executable).toAbsolutePath().toString().length() > 230)
+            return "p-" + digest.substring(0, 24);
+        return normal;
     }
     private static void validate(DownloadSpec artifact) throws IOException {
         if (!artifact.os().equals(os()) || !(artifact.arch().equals(arch()) || artifact.arch().equals("any")))

@@ -6,6 +6,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import javax.swing.*;
 import java.awt.GraphicsEnvironment;
+import java.io.IOException;
 import java.nio.channels.*;
 import java.nio.file.*;
 import java.util.*;
@@ -90,6 +91,48 @@ class SessionRecoveryTest {
             assertEquals("latest draft", Sessions.readState(emergency).folder());
         }
     }
+
+    @Test void previousGenerationFailurePreservesLatestDirtyBuffers(@TempDir Path root) throws Exception {
+        Path file = root.resolve("session.json");
+        var store = new Sessions.RecoveryStore(file);
+        var original = state("original");
+        store.persist(original);
+        Path obstruction = Files.createDirectory(root.resolve("session.previous.json"));
+        var first = dirtyState("first draft");
+        IOException firstFailure = assertThrows(IOException.class, () -> store.persist(first));
+        assertTrue(firstFailure.getMessage().contains("latest drafts preserved"));
+        Path emergency;
+        try (var paths = Files.list(root)) {
+            emergency = paths.filter(p -> p.getFileName().toString().startsWith("session-emergency-")).findFirst().orElseThrow();
+        }
+        assertEquals(first, Sessions.readState(emergency));
+        var latest = dirtyState("latest draft");
+        assertThrows(IOException.class, () -> store.persist(latest));
+        assertEquals(latest, Sessions.readState(emergency));
+        assertEquals(original, Sessions.readState(file));
+        assertTrue(Files.isDirectory(obstruction));
+        try (var paths = Files.list(root)) {
+            assertEquals(1, paths.filter(p -> p.getFileName().toString().startsWith("session-emergency-")).count());
+        }
+
+        // If another program edits the emergency data, preserve those bytes too.
+        Files.writeString(emergency, "externally edited recovery");
+        var finalDraft = dirtyState("draft after emergency edit");
+        assertThrows(IOException.class, () -> store.persist(finalDraft));
+        assertEquals("externally edited recovery", Files.readString(emergency));
+        try (var paths = Files.list(root)) {
+            Path replacement = paths.filter(p -> p.getFileName().toString().startsWith("session-emergency-")
+                    && !p.equals(emergency)).findFirst().orElseThrow();
+            assertEquals(finalDraft, Sessions.readState(replacement));
+        }
+        assertEquals(original, Sessions.readState(file));
+    }
+
+    private static Sessions.State dirtyState(String text) {
+        var tab = new Sessions.Tab(null, 0, null, text, 0, false, null, null);
+        return new Sessions.State(null, List.of(), List.of(tab), 0, JSplitPane.HORIZONTAL_SPLIT);
+    }
+
 
     private static <T> T edt(Callable<T> action) throws Exception {
         var task = new FutureTask<>(action);

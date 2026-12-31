@@ -53,6 +53,12 @@ public final class AssistantTranscript extends JTextPane {
     private void schedule(){if(!refresh.isRunning())refresh.start();}
     /** Immediately render queued chunks, normally after a stream finishes or in tests. */
     public void flush(){refresh.stop();render();}
+    /** Rescale the rendered conversation, including existing Markdown and code, without changing its content. */
+    public void setTextFontSize(float size){
+        if(!Float.isFinite(size)||size<6||size>72)throw new IllegalArgumentException("Invalid transcript font size");
+        int start=getSelectionStart(),end=getSelectionEnd();setFont(getFont().deriveFont(size));
+        dirty=0;flush();select(Math.min(start,getDocument().getLength()),Math.min(end,getDocument().getLength()));
+    }
     private void render(){
         int first=Math.min(dirty,messages.size());if(first==messages.size())return;
         var doc=getStyledDocument();

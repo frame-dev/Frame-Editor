@@ -7,11 +7,13 @@ Every snippet below belongs inside `activate(ExtensionContext context)` unless s
 ### Show the project folder
 
 ```java
-context.registerCommand("project-path", "Show project folder", () ->
-    context.status("Project: " + context.projectFolder()));
+context.registerCommand("project-path", "Show project folder", () -> {
+    var root = context.projectFolder();
+    context.status(root == null ? "Open a project first" : "Project: " + root);
+});
 ```
 
-Try this after opening a project and again after switching to the configuration-folder explorer view. Both should report the actual project.
+Try this after opening a project and again after switching to the configuration-folder explorer view. Both should report the actual project; the welcome screen reports no project.
 
 ### Show the active file name
 
@@ -65,7 +67,12 @@ This is plain insertion; it is not a compiler-aware refactoring. The user can un
 
 ```java
 context.registerCommand("readme", "Open project README", () -> {
-    java.nio.file.Path readme = context.projectFolder().resolve("README.md");
+    var root = context.projectFolder();
+    if (root == null) {
+        context.status("Open a project first");
+        return;
+    }
+    java.nio.file.Path readme = root.resolve("README.md");
     if (java.nio.file.Files.isRegularFile(readme)) {
         context.open(readme);
     } else {
@@ -83,8 +90,10 @@ A single JAR can contain as many legitimate scoped commands as needed. Use stabl
 ```java
 context.registerCommand("version", "Extension version",
     () -> context.status("My extension 1.0.0"));
-context.registerCommand("project", "Current project",
-    () -> context.status(context.projectFolder().toString()));
+context.registerCommand("project", "Current project", () -> {
+    var root = context.projectFolder();
+    context.status(root == null ? "Open a project first" : root.toString());
+});
 context.registerCommand("text", "Insert separator",
     () -> context.replaceSelection("// ----------------\n"));
 ```
@@ -204,7 +213,7 @@ The API does not expose unrestricted injection into Frame internals, replacement
 ## E. Release checklist
 
 - [ ] Unique plugin ID, meaningful extension name, correct provider file.
-- [ ] Maven dependency uses `ch.framedev:frame-editor:1.0.3` and scope `provided`.
+- [ ] Maven dependency uses `ch.framedev:frame-editor:1.0.4` and scope `provided`.
 - [ ] Build succeeds on a supported JDK.
 - [ ] Enable the JAR and run every registered command.
 - [ ] Verify deactivation and reactivation.
@@ -254,7 +263,7 @@ on disable rather than expecting garbage collection to terminate them.
 
 ## G. Workbench action and workspace subscription (1.0.3)
 
-Register actions during activation with `registerWorkbenchAction`, enum placements `MENU`, `TOOLBAR`, `ACTIVITY`, and `EDITOR_CONTEXT`, and a nullable optional shortcut string. Each action is also reachable through the command palette. Show custom `JComponent` panels with the `DockPosition.LEFT`, `RIGHT` or `BOTTOM` argument from the action callback, not from activation. Let Frame manage floating/redocking and remember the user's preference. Use `onWorkspaceEvent` during activation to respond to `PROJECT_CHANGED` / `ACTIVE_FILE_CHANGED`; treat activeFile as nullable. The event listener disappears when its owning extension is disabled. See tested code in `examples/hello-extension`.
+Register actions during activation with `registerWorkbenchAction`, enum placements `MENU`, `TOOLBAR`, `ACTIVITY`, and `EDITOR_CONTEXT`, and a nullable optional shortcut string. Each action is also reachable through the command palette. Show custom `JComponent` panels with the `DockPosition.LEFT`, `RIGHT` or `BOTTOM` argument from the action callback, not from activation. Let Frame manage floating/redocking and remember the user's preference. Use `onWorkspaceEvent` during activation to respond to `PROJECT_CHANGED` / `ACTIVE_FILE_CHANGED`; treat project and activeFile as nullable. The event listener disappears when its owning extension is disabled. See tested code in `examples/hello-extension`.
 
 ## H. Structured settings and lifecycle output (1.0.3)
 

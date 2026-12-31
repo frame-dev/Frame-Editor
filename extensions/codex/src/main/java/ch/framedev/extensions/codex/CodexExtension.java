@@ -1,6 +1,7 @@
 package ch.framedev.extensions.codex;
 
 import ch.framedev.extensions.*;
+import static ch.framedev.config.InterfaceScale.px;
 import ch.framedev.assistant.ProjectEditSession;
 import ch.framedev.assistant.ProjectReviewDialog;
 import ch.framedev.assistant.AssistantTranscript;
@@ -18,10 +19,16 @@ public final class CodexExtension implements FrameExtension {
     private JPanel panel;
     private JTextArea state;
     private JLabel modelStatus;
+    private CodexUi.PaletteLabel connectionBadge;
     private volatile String reportedModel="";
     private AssistantTranscript transcript;
     private JTextArea prompt;
     private JComboBox<String> mode;
+    private JComboBox<CodexModels.Choice> modelPicker;
+    private volatile String selectedModel="";
+    private boolean updatingModels;
+    private float baseTranscriptSize,basePromptSize;
+    private int chatZoom=100;
     private JButton connect,login,send,cancel,reviewButton,discardButton;
     private JMenuItem logout,setupSandbox,configureMenu,installMenu;
     private record PendingReview(ProjectEditSession session,ProjectEditSession.Review review,Path root) {}
@@ -52,71 +59,116 @@ public final class CodexExtension implements FrameExtension {
         context.showRightToolPanel("assistant","Chat",panel);
     }
     private void build(){
-        panel=new JPanel(new BorderLayout(6,6));
-        panel.setBorder(BorderFactory.createEmptyBorder(8,8,8,8));
+        panel=new JPanel(new BorderLayout(px(8),px(8)));
+        panel.setName("codexChatPanel");
+        panel.setBorder(BorderFactory.createEmptyBorder(px(8),px(8),px(8),px(8)));
         state=new JTextArea("Not connected",2,12);state.setName("codexConnectionStatus");
         state.setEditable(false);state.setLineWrap(true);state.setWrapStyleWord(true);state.setOpaque(false);
         state.setFocusable(false);state.setFont(UIManager.getFont("Label.font"));
+        state.setBorder(BorderFactory.createEmptyBorder());state.getAccessibleContext().setAccessibleName("Codex connection and activity status");
         state.getDocument().addDocumentListener(new javax.swing.event.DocumentListener(){
             private void changed(){state.setToolTipText(state.getText());}
             public void insertUpdate(javax.swing.event.DocumentEvent e){changed();}
             public void removeUpdate(javax.swing.event.DocumentEvent e){changed();}
             public void changedUpdate(javax.swing.event.DocumentEvent e){changed();}
         });
-        connect=new JButton("Connect"); login=new JButton("Sign in with ChatGPT");logout=new JMenuItem("Sign out");
+        connect=CodexUi.button("Connect",true); login=CodexUi.button("Sign in with ChatGPT",true);logout=new JMenuItem("Sign out");
         configureMenu=new JMenuItem("Configure CLI");installMenu=new JMenuItem("Install Codex");
         connect.addActionListener(e->connect());login.addActionListener(e->login());logout.addActionListener(e->logout());
         configureMenu.addActionListener(e->configure());installMenu.addActionListener(e->install());
-        var setup=new JButton("Setup");setup.setName("codexSetup");
+        var setup=CodexUi.button("Setup",false);setup.setName("codexSetup");setup.setToolTipText("Codex runtime, account and sandbox settings");
         var menu=new JPopupMenu();menu.add(configureMenu);menu.add(installMenu);menu.addSeparator();menu.add(logout);
         if(System.getProperty("os.name","").toLowerCase(Locale.ROOT).contains("win")){
             setupSandbox=new JMenuItem("Check restricted Windows sandbox");
             setupSandbox.addActionListener(e->checkWindowsSandbox());menu.add(setupSandbox);
         }
         setup.addActionListener(e->menu.show(setup,0,setup.getHeight()));
-        var header=new JPanel(new BorderLayout(4,2));
-        var heading=new JLabel("Codex");heading.setFont(heading.getFont().deriveFont(Font.BOLD,heading.getFont().getSize()+2f));
-        header.add(heading,BorderLayout.WEST);
-        var controls=new JPanel(new FlowLayout(FlowLayout.TRAILING,4,0));controls.add(connect);controls.add(login);controls.add(setup);
-        header.add(controls,BorderLayout.EAST);
-        var top=new JPanel(new BorderLayout(0,3));top.add(header,BorderLayout.NORTH);
+
+        var top=CodexUi.card(new BorderLayout(0,4),8);top.setName("codexHeader");
+        var header=CodexUi.transparent(new BorderLayout(4,0));
+        var heading=CodexUi.label("Codex",CodexUi.Tone.NORMAL,20,true);
+        heading.setName("codexHeading");header.add(heading,BorderLayout.WEST);
+        connectionBadge=new CodexUi.PaletteLabel("OFFLINE",CodexUi.Tone.MUTED,11,true);
+        connectionBadge.setName("codexConnectionBadge");
+        var controls=CodexUi.transparent(new FlowLayout(FlowLayout.TRAILING,6,0));controls.add(connectionBadge);controls.add(setup);
+        header.add(controls,BorderLayout.EAST);top.add(header,BorderLayout.NORTH);
         top.add(state,BorderLayout.CENTER);
-        modelStatus=new JLabel("Model: unknown");modelStatus.setName("codexModelStatus");
-        modelStatus.putClientProperty("html.disable",Boolean.TRUE);
-        top.add(modelStatus,BorderLayout.SOUTH);
+        modelStatus=CodexUi.label("Model: unknown",CodexUi.Tone.MUTED,11,true);modelStatus.setName("codexModelStatus");
+        var account=CodexUi.transparent(new BorderLayout(4,0));account.add(modelStatus);
+        var connectControls=CodexUi.transparent(new FlowLayout(FlowLayout.TRAILING,4,0));connectControls.add(connect);connectControls.add(login);
+        account.add(connectControls,BorderLayout.EAST);
+        modelPicker=new JComboBox<>(new CodexModels.Choice[]{CodexModels.AUTO});modelPicker.setName("codexModelPicker");
+        modelPicker.getAccessibleContext().setAccessibleName("Codex model");modelPicker.setToolTipText("Models available from the connected Codex server");
+        modelPicker.addActionListener(e->{if(!updatingModels&&modelPicker.getSelectedItem() instanceof CodexModels.Choice choice)selectedModel=choice.id();});
+        var modelRow=CodexUi.transparent(new BorderLayout(4,0));modelRow.add(CodexUi.label("USE MODEL",CodexUi.Tone.MUTED,10,true),BorderLayout.WEST);modelRow.add(modelPicker);
+        top.add(account,BorderLayout.SOUTH);
         panel.add(top,BorderLayout.NORTH);
+
         transcript=new AssistantTranscript("Codex");
-        var scroll=new JScrollPane(transcript);scroll.setBorder(BorderFactory.createLineBorder(UIManager.getColor("Component.borderColor")!=null?UIManager.getColor("Component.borderColor"):Color.GRAY));
-        panel.add(scroll,BorderLayout.CENTER);
-        var bottom=new JPanel(new BorderLayout(2,4));
+        var conversation=CodexUi.card(new BorderLayout(0,4),6);conversation.setName("codexConversation");
+        var conversationTitle=CodexUi.label("CONVERSATION",CodexUi.Tone.MUTED,10,true);
+        conversationTitle.setBorder(BorderFactory.createEmptyBorder(2,6,1,6));conversation.add(conversationTitle,BorderLayout.NORTH);
+        var transcriptScroll=CodexUi.scroll(transcript);conversation.add(transcriptScroll);panel.add(conversation,BorderLayout.CENTER);
+
+        var bottom=CodexUi.card(new BorderLayout(0,6),8);bottom.setName("codexComposer");
         mode=new JComboBox<>(new String[]{"Chat (read-only)","Edit (review required)"});
         mode.getAccessibleContext().setAccessibleName("Codex mode");
-        bottom.add(mode,BorderLayout.NORTH);prompt=new JTextArea(4,16);prompt.setLineWrap(true);prompt.setWrapStyleWord(true);
+        var modeRow=CodexUi.transparent(new BorderLayout(7,0));
+        modeRow.add(CodexUi.label("MODE",CodexUi.Tone.MUTED,10,true),BorderLayout.WEST);modeRow.add(mode);
+        var choiceRows=CodexUi.transparent(new BorderLayout(0,4));choiceRows.add(modeRow,BorderLayout.NORTH);choiceRows.add(modelRow,BorderLayout.SOUTH);bottom.add(choiceRows,BorderLayout.NORTH);
+        prompt=new JTextArea(4,16);prompt.setName("codexMessageInput");prompt.setLineWrap(true);prompt.setWrapStyleWord(true);
         prompt.getAccessibleContext().setAccessibleName("Message Codex");
-        bottom.add(new JScrollPane(prompt),BorderLayout.CENTER);
-        send=new JButton("Send");cancel=new JButton("Cancel");
+        prompt.setBorder(BorderFactory.createEmptyBorder(px(6),px(8),px(6),px(8)));
+        var inputCard=CodexUi.card(new BorderLayout(),5);var promptScroll=CodexUi.scroll(prompt);inputCard.add(promptScroll);bottom.add(inputCard,BorderLayout.CENTER);
+        baseTranscriptSize=transcript.getFont().getSize2D();basePromptSize=prompt.getFont().getSize2D();
+        java.awt.event.MouseWheelListener zoom=e->{if(e.isControlDown()){e.consume();setChatZoom(chatZoom-e.getWheelRotation()*10);}};
+        transcript.addMouseWheelListener(zoom);prompt.addMouseWheelListener(zoom);transcriptScroll.addMouseWheelListener(zoom);promptScroll.addMouseWheelListener(zoom);
+        panel.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke("ctrl EQUALS"),"codexZoomIn");
+        panel.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke("ctrl MINUS"),"codexZoomOut");
+        panel.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke("ctrl 0"),"codexZoomReset");
+        panel.getActionMap().put("codexZoomIn",new AbstractAction(){public void actionPerformed(java.awt.event.ActionEvent e){setChatZoom(chatZoom+10);}});
+        panel.getActionMap().put("codexZoomOut",new AbstractAction(){public void actionPerformed(java.awt.event.ActionEvent e){setChatZoom(chatZoom-10);}});
+        panel.getActionMap().put("codexZoomReset",new AbstractAction(){public void actionPerformed(java.awt.event.ActionEvent e){setChatZoom(100);}});
+        send=CodexUi.button("Send",true);cancel=CodexUi.button("Cancel",false);
         send.addActionListener(e->send());cancel.addActionListener(e->cancel());
-        var buttons=new JPanel(new FlowLayout(FlowLayout.TRAILING,4,2));buttons.add(send);buttons.add(cancel);
-        var clear=new JButton("New chat");clear.addActionListener(e->{if(!busy){synchronized(history){history.setLength(0);}transcript.clearConversation();}});buttons.add(clear);
-        reviewButton=new JButton("Review changes (0)"); discardButton=new JButton("Discard proposal");
+        var clear=CodexUi.button("New chat",false);
+        clear.addActionListener(e->{if(!busy){synchronized(history){history.setLength(0);}transcript.clearConversation();}});
+        var buttons=CodexUi.transparent(new BorderLayout(4,0));buttons.add(clear,BorderLayout.WEST);
+        var sendControls=CodexUi.transparent(new FlowLayout(FlowLayout.TRAILING,4,0));sendControls.add(cancel);sendControls.add(send);buttons.add(sendControls,BorderLayout.EAST);
+        reviewButton=CodexUi.button("Review changes (0)",true); discardButton=CodexUi.button("Discard proposal",false);
         reviewButton.addActionListener(e->showPendingReview());discardButton.addActionListener(e->discardPendingReview());
-        var reviewControls=new JPanel(new FlowLayout(FlowLayout.LEADING,4,2));reviewControls.add(reviewButton);reviewControls.add(discardButton);
-        var footer=new JPanel();footer.setLayout(new BoxLayout(footer,BoxLayout.Y_AXIS));footer.add(buttons);footer.add(reviewControls);
+        var reviewControls=CodexUi.transparent(new FlowLayout(FlowLayout.LEADING,4,1));reviewControls.add(reviewButton);reviewControls.add(discardButton);
+        var review=CodexUi.card(new BorderLayout(0,2),5);review.setName("codexReviewActions");
+        review.add(CodexUi.label("PROPOSED CHANGES",CodexUi.Tone.MUTED,10,true),BorderLayout.NORTH);
+        review.add(reviewControls);
+        var footer=CodexUi.transparent(new BorderLayout(0,4));footer.add(buttons,BorderLayout.NORTH);footer.add(review);
         bottom.add(footer,BorderLayout.SOUTH);panel.add(bottom,BorderLayout.SOUTH);
         updateButtons();
     }
+
+    private void setChatZoom(int percent){
+        chatZoom=Math.max(60,Math.min(200,percent));
+        transcript.setTextFontSize(Math.max(6f,Math.min(72f,baseTranscriptSize*chatZoom/100f)));prompt.setFont(prompt.getFont().deriveFont(Math.max(6f,Math.min(72f,basePromptSize*chatZoom/100f))));
+        panel.revalidate();panel.repaint();
+    }
+    private void installModels(List<CodexModels.Choice> choices){
+        updatingModels=true;try{String previous=selectedModel;modelPicker.removeAllItems();modelPicker.addItem(CodexModels.AUTO);
+            for(var choice:choices){modelPicker.addItem(choice);if(choice.id().equals(previous))modelPicker.setSelectedItem(choice);}
+            selectedModel=((CodexModels.Choice)modelPicker.getSelectedItem()).id();
+        }finally{updatingModels=false;}
+    }
     private void configure(){
         if(busy)return;
-        var chooser=new JFileChooser();chooser.setDialogTitle("Choose official Codex executable");
+        var chooser=new JFileChooser();chooser.setDialogTitle("Choose official Codex executable");chooser.setApproveButtonText("Choose CLI");
         if(chooser.showOpenDialog(panel)!=JFileChooser.APPROVE_OPTION)return;
         Path path=chooser.getSelectedFile().toPath().toAbsolutePath().normalize();
-        if(JOptionPane.showConfirmDialog(panel,"Use this trusted executable?\n"+path,"Codex executable",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;
+        if(!CodexUi.confirm(panel,"Codex executable","TRUSTED LOCAL RUNTIME","Use this trusted executable?\n"+path,"Use executable",true))return;
         try{context.writeSetting("executable",path.toString());executable=path;disconnect();state.setText("CLI configured");updateButtons();}
         catch(Exception failure){state.setText("Could not save CLI path");}
     }
     private void install(){
         if(busy)return;
-        if(JOptionPane.showConfirmDialog(panel,"Download the pinned official OpenAI Codex app-server?\nThis installs only into Frame's extension tools.","Install Codex",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;
+        if(!CodexUi.confirm(panel,"Install Codex","OFFICIAL RUNTIME","Download the pinned official OpenAI Codex app-server?\nThis installs only into Frame's extension tools.","Install",false))return;
         long token=operation.incrementAndGet();cancelled=false;busy=true;state.setText("Downloading and verifying Codex...");updateButtons();
         Thread.startVirtualThread(()->{
             try{Path installed=CodexArtifacts.install(context);
@@ -159,7 +211,9 @@ public final class CodexExtension implements FrameExtension {
         var account=result.get("account");
         synchronized(this){if(!current(token)||server!=client||cancelled)return;authenticated=account!=null&&account.isJsonObject()&&"chatgpt".equals(string(account.getAsJsonObject(),"type"));}
         String text=authenticated?"Signed in with ChatGPT ("+string(account.getAsJsonObject(),"planType")+")":"Connect your ChatGPT account";
-        ui(token,()->{state.setText(text);updateButtons();});
+        List<CodexModels.Choice> models=List.of();
+        if(authenticated)try{models=CodexModels.fetch(server);}catch(Exception ignored){}
+        var choices=models;ui(token,()->{if(server==client){installModels(choices);state.setText(text);updateButtons();}});
     }
     private void login(){
         if(client==null||busy)return;long token=operation.incrementAndGet();var server=client;cancelled=false;busy=true;updateButtons();state.setText("Waiting for browser sign-in...");
@@ -211,7 +265,7 @@ public final class CodexExtension implements FrameExtension {
         long token=operation.incrementAndGet();cancelled=false;
         if(root==null){
             if(edit){state.setText("Open a project before editing");return;}
-            if(JOptionPane.showConfirmDialog(panel,"Send your prompt and recent conversation only? No project files will be shared.","Tool-free Chat",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;
+            if(!CodexUi.confirm(panel,"Tool-free Chat","READ-ONLY CHAT","Send your prompt and recent conversation only? No project files will be shared.","Send prompt",false))return;
             busy=true;runningStage=true;cancelled=false;prompt.setText("");transcript.begin(message);updateButtons();
             Thread.startVirtualThread(()->{try{runTurn(context.dataDirectory(),List.of(),message,false);}catch(Exception failure){ui(token,()->{runningStage=false;busy=false;state.setText(cancelled?"Cancelled; reconnect to continue.":"Could not prepare tool-free chat.");updateButtons();});}});
             return;
@@ -227,10 +281,12 @@ public final class CodexExtension implements FrameExtension {
         if(files.isEmpty()&&edit){failed("No supported project files found.");return;}
         var list=new JList<Path>(files.toArray(Path[]::new));list.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
         list.setSelectedIndices(initialScope(files,root,context.activeFile().orElse(null),edit));
-        var content=new JPanel(new BorderLayout());
-        content.add(new JLabel(edit?"<html>All supported project files are selected for Edit by default.<br>Only checked/selected files are staged and shared with Codex. Excluded files and secrets are not staged.<br>Deselect files you do not want to share; the assistant cannot overwrite omitted existing files.</html>":"<html>Select files to share with Codex. Only these staged files and your prompt<br>will be available to the agent, together with recent conversation. Never select secrets. Use Ctrl+A for all.</html>"),BorderLayout.NORTH);
-        var scroll=new JScrollPane(list);scroll.setPreferredSize(new Dimension(450,260));content.add(scroll,BorderLayout.CENTER);
-        if(JOptionPane.showConfirmDialog(panel,content,edit?"Edit scope (isolated copy)":"Chat scope (read-only copy)",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION||(edit&&list.isSelectionEmpty())){
+        var content=CodexUi.scope(list,edit);
+        var dialog=new CodexUi.PromptDialog(panel,edit?"Edit scope (isolated copy)":"Chat scope (read-only copy)",
+                edit?"PROJECT EDIT  /  EXPLICIT REVIEW":"PROJECT CHAT  /  READ ONLY",content,"Cancel","Share selected files",true,690,540);
+        boolean confirmed;
+        try{dialog.setVisible(true);confirmed=dialog.confirmed();}finally{dialog.dispose();}
+        if(!confirmed||(edit&&list.isSelectionEmpty())){
             busy=false;updateButtons();state.setText("Cancelled");return;
         }
         List<Path> chosen=list.getSelectedValuesList();
@@ -274,7 +330,7 @@ public final class CodexExtension implements FrameExtension {
             phase="Preparing isolated workspace";
             String selectedContext=edit?"":chatContext(stage.readOnlyContext());
             phase="Starting restricted thread";
-            var started=server.request("thread/start",CodexProcess.threadParams(stage.stagingRoot(),edit)).get();
+            var started=server.request("thread/start",CodexProcess.threadParams(stage.stagingRoot(),edit,selectedModel)).get();
             phase="Verifying restricted thread";
             CodexProcess.verifyThread(started,stage.stagingRoot(),edit);
             reportedModel=reportedModel(started);ui(token,this::updateButtons);
@@ -356,18 +412,15 @@ public final class CodexExtension implements FrameExtension {
         String approvedThread=thread,approvedTurn=turnId;
         ui(()->{
             if(result.isDone()||owner!=client||!turnAccepted||!Objects.equals(approvedThread,thread)||!Objects.equals(approvedTurn,turnId)||cancelled||closed||!busy){result.complete(CodexApprovals.deny(method));return;}
-            var text=new JTextArea(offer.prompt(),12,52);text.setEditable(false);text.setLineWrap(true);text.setWrapStyleWord(true);text.setCaretPosition(0);
-            Object[] choices={"Deny","Allow once"};
-            var option=new JOptionPane(new JScrollPane(text),JOptionPane.WARNING_MESSAGE,JOptionPane.DEFAULT_OPTION,null,choices,choices[0]);
-            var dialog=option.createDialog(panel,"Codex additional access");
+            var dialog=CodexUi.approval(panel,offer.prompt());
             approvalDialog=dialog;
             result.whenComplete((value,error)->SwingUtilities.invokeLater(()->{if(approvalDialog==dialog)dialog.dispose();}));
             if(!result.isDone())dialog.setVisible(true);
             if(approvalDialog==dialog)approvalDialog=null;
-            int selected=Objects.equals(option.getValue(),choices[1])?1:0;
+            boolean selected=dialog.confirmed();
             dialog.dispose();
             boolean current=!result.isDone()&&owner==client&&turnAccepted&&Objects.equals(approvedThread,thread)&&Objects.equals(approvedTurn,turnId)&&!cancelled&&!closed&&busy;
-            if(!current||selected!=1){result.complete(CodexApprovals.deny(method));return;}
+            if(!current||!selected){result.complete(CodexApprovals.deny(method));return;}
             // Revalidate potentially large directory metadata off the Swing event thread.
             // On returning, verify the same owner and turn once more before granting.
             Thread.startVirtualThread(()->{
@@ -417,7 +470,7 @@ public final class CodexExtension implements FrameExtension {
         if(!sameProject(proposal.root())){state.setText("Open the original project to review this proposal, or discard it.");return;}
         reviewOpen=true;updateButtons();
         try{
-            var decision=ProjectReviewDialog.show(panel,"Codex: Review proposed changes",proposal.review());
+            var decision=ProjectReviewDialog.show(panel,"Codex: Review proposed changes",proposal.review(),true);
             if(closed||pendingReview!=proposal)return;
             if(decision.action()==ProjectReviewDialog.Action.DISCARD){discardPendingReview();return;}
             if(decision.action()==ProjectReviewDialog.Action.CLOSE){state.setText("Review pending. Reopen Review changes when ready.");return;}
@@ -455,7 +508,11 @@ public final class CodexExtension implements FrameExtension {
         PendingReview old=pendingReview;if(old==null)return;pendingReview=null;discard(old.session());
         state.setText("Proposal discarded. No files changed.");updateButtons();
     }
-    private void discard(ProjectEditSession retained){try{retained.close();}catch(Exception ignored){}if(session==retained)session=null;}
+    private void discard(ProjectEditSession retained){
+        if(session==retained)session=null;
+        Runnable cleanup=()->{try{retained.close();}catch(Exception ignored){}};
+        if(SwingUtilities.isEventDispatchThread())Thread.startVirtualThread(cleanup);else cleanup.run();
+    }
     private void event(CodexProcess source,JsonObject event){
         if(source!=client)return;
         long eventToken=operation.get();String method=string(event,"method");var p=event.has("params")&&event.get("params").isJsonObject()?event.getAsJsonObject("params"):new JsonObject();
@@ -483,15 +540,21 @@ public final class CodexExtension implements FrameExtension {
         else state.setText("Cancelling...");
         updateButtons();
     }
-    private synchronized CodexProcess detachClient(){CodexProcess old=client;client=null;authenticated=false;reportedModel="";return old;}
+    private synchronized CodexProcess detachClient(){CodexProcess old=client;client=null;authenticated=false;reportedModel="";selectedModel="";return old;}
     private void disconnect(){CodexProcess old=detachClient();if(old!=null){if(SwingUtilities.isEventDispatchThread())Thread.startVirtualThread(old::stopAndWait);else old.stopAndWait();}}    private void updateButtons(){
         if(panel==null)return;boolean available=!busy&&!reviewOpen;
         connect.setEnabled(available&&client==null);login.setEnabled(available&&client!=null&&!authenticated);
         connect.setVisible(client==null);login.setVisible(client!=null&&!authenticated);
+        if(connectionBadge!=null){
+            connectionBadge.setText(busy?"WORKING":authenticated?"SIGNED IN":client!=null?"CONNECTED":"OFFLINE");
+            connectionBadge.tone(busy?CodexUi.Tone.ACCENT:authenticated?CodexUi.Tone.SUCCESS:CodexUi.Tone.MUTED);
+        }
         configureMenu.setEnabled(available);installMenu.setEnabled(available);
         String displayedModel=reportedModel.isBlank()?"unknown":reportedModel;
         modelStatus.setText("Model: "+(displayedModel.length()>40?displayedModel.substring(0,39)+"…":displayedModel));
         modelStatus.setToolTipText("Model: "+displayedModel);
+        if(modelPicker!=null){modelPicker.setEnabled(available&&authenticated&&pendingReview==null&&modelPicker.getItemCount()>1);
+            if(client==null&&modelPicker.getItemCount()>1)installModels(List.of());}
         logout.setEnabled(available&&authenticated);send.setEnabled(available&&authenticated&&pendingReview==null);cancel.setEnabled(busy&&!cancelled);
         if(setupSandbox!=null)setupSandbox.setEnabled(client!=null&&available);
         if(reviewButton!=null){int count=pendingReview==null?0:pendingReview.review().changes().size();reviewButton.setText("Review changes ("+count+")");reviewButton.setEnabled(available&&pendingReview!=null);discardButton.setEnabled(available&&pendingReview!=null);}

@@ -3,13 +3,14 @@ on:
   workflow_dispatch:
     inputs:
       distribution:
-        description: Download destination
+        description: Validation or distribution mode
         type: choice
         options:
           - release
           - artifact
           - validate-linux
-        default: release
+          - validate-all
+        default: validate-all
         required: true
 
 permissions:
@@ -137,6 +138,7 @@ jobs:
         run: |
           python -B scripts/test_release_metadata.py
           python -B scripts/test_cleanup_release_drafts.py
+          python -B scripts/test_ci_test_summary.py
       - name: Verify native archive integrity and contents
         run: python scripts/release_metadata.py verify
       - name: Build and verify optional extensions (Linux)
@@ -234,6 +236,11 @@ jobs:
           path: target/release-extensions/*
           if-no-files-found: error
           retention-days: 1
+
+      - name: Summarize failed Maven tests without sensitive output
+        if: failure()
+        shell: bash
+        run: python -B scripts/ci_test_summary.py --root . --output "$GITHUB_STEP_SUMMARY"
 
   publish-release:
     needs: [prepare-release, package]

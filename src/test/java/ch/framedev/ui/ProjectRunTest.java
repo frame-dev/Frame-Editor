@@ -46,6 +46,39 @@ class ProjectRunTest {
         assertThrows(IllegalArgumentException.class,()->new ProjectTools.Profile("bad","java","","bad name=value",".").environment());
     }
 
+    @Test void explicitProfilePathResolvesAndExecutesOnlyValidatedAbsoluteTools(@TempDir Path root)throws Exception {
+        boolean windows=java.io.File.separatorChar=='\\';
+        Path tools=Files.createDirectories(root.resolve("profile tools"));
+        Path probe=Files.writeString(tools.resolve(windows?"frame-profile-probe.cmd":"frame-profile-probe"),
+                windows?"@echo off\r\necho PROFILE-%~1\r\n":"#!/bin/sh\nprintf 'PROFILE-%s\\n' \"$1\"\n");
+        if(!windows)assertTrue(probe.toFile().setExecutable(true));
+        String pathKey=windows?"Path":"PATH";
+        var profile=new ProjectTools.Profile("Fixture","frame-profile-probe","value with spaces",pathKey+"="+tools,".");
+        var resolved=RunConfigurations.resolved(profile,root,null);
+        assertEquals(probe,Path.of(resolved.getFirst()));
+        assertEquals("value with spaces",resolved.getLast());
+        assertEquals(tools.toString(),profile.environment().get("PATH"));
+        var builder=ch.framedev.config.Platform.process(resolved).directory(root.toFile()).redirectErrorStream(true);
+        builder.environment().putAll(profile.environment());
+        var process=builder.start();
+        try{
+            assertTrue(process.waitFor(20,java.util.concurrent.TimeUnit.SECONDS),"Profile executable did not exit");
+            String output=new String(process.getInputStream().readAllBytes());
+            assertEquals(0,process.exitValue(),output);
+            assertTrue(output.contains("PROFILE-value with spaces"),output);
+        }finally{if(process.isAlive())process.destroyForcibly();}
+        // An explicit override must not silently use Frame's bundled/global Java.
+        assertThrows(NoSuchFileException.class,()->RunConfigurations.resolved(new ProjectTools.Profile("empty","java","","PATH=","."),root,null));
+        // Neither an empty component nor a relative path may resolve a project-local executable.
+        assertThrows(NoSuchFileException.class,()->RunConfigurations.resolved(new ProjectTools.Profile("relative","frame-profile-probe","","PATH="+java.io.File.pathSeparator+"profile tools","."),root,null));
+        assertThrows(NoSuchFileException.class,()->RunConfigurations.resolved(new ProjectTools.Profile("missing","frame-profile-probe","","PATH="+root.resolve("missing"),"."),root,null));
+        // Explicit absolute paths continue to work even when the profile PATH is empty.
+        var absolute=new ProjectTools.Profile("absolute",probe.toString(),"value","PATH=",".");
+        assertEquals(probe,Path.of(RunConfigurations.resolved(absolute,root,null).getFirst()));
+        assertDoesNotThrow(()->RunConfigurations.resolved(new ProjectTools.Profile("default","java","-version","","."),root,null));
+        if(windows)assertThrows(IllegalArgumentException.class,()->new ProjectTools.Profile("duplicate","java","","PATH=x\nPath=y",".").environment());
+    }
+
     @Test void outlineFallbackGroupsClassMembers() {
         var symbols=OutlineView.localSymbols("java","class Test {\n    private String value;\n    public void run() {\n    }\n}");
         assertEquals("Test",symbols.getFirst().name());

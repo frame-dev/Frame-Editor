@@ -12,17 +12,19 @@ final class RunnerEvents {
     private final Consumer<List<ProjectRunner.Diagnostic>> diagnostics;
     private final LinkedBlockingDeque<ProjectRunner.Event> queue=new LinkedBlockingDeque<>(512);
     private final StringBuilder line=new StringBuilder();
+    private final Thread dispatcher;
     private volatile boolean stopped;
     private boolean finished, readEnded, exitObserved, launched, stopRequested;
     private Integer exitCode;
     RunnerEvents(ProjectRunner runner,ProjectRunner.Request request,Consumer<List<ProjectRunner.Diagnostic>> diagnostics){
         this.runner=runner;this.request=request;this.diagnostics=diagnostics;
-        Thread.startVirtualThread(this::dispatch);
+        dispatcher=Thread.ofVirtual().unstarted(this::dispatch);
+        dispatcher.start();
         event(ProjectRunner.Phase.PREPARING,"",null);
     }
     private void dispatch(){
         try{
-            while(true){
+            while(!stopped){
                 var next=queue.take();
                 if(stopped)return;
                 try {
@@ -54,6 +56,7 @@ final class RunnerEvents {
     private void emitLine(){if(!line.isEmpty()){event(ProjectRunner.Phase.OUTPUT,line.toString(),null);line.setLength(0);}}
     synchronized void readerEnded(){readEnded=true;finishWhenReady();}
     synchronized void exited(int code){
+        if(stopped||finished)return;
         exitObserved=true;exitCode=code;finishWhenReady();
         // Some PTY implementations do not issue EOF until the widget closes.
         if(!finished)Thread.startVirtualThread(()->{try{Thread.sleep(1500);}catch(InterruptedException e){Thread.currentThread().interrupt();}synchronized(this){readEnded=true;finishWhenReady();}});
@@ -63,5 +66,13 @@ final class RunnerEvents {
     }
     synchronized void cancel(){stopRequested();emitLine();event(ProjectRunner.Phase.CANCELLED,"",null);}
     synchronized void fail(String message){emitLine();event(ProjectRunner.Phase.FAILED,message,null);}
-    synchronized void disable(){stopped=true;queue.clear();queue.offer(new ProjectRunner.Event(request,ProjectRunner.Phase.CANCELLED,"Extension disabled",null));}
+    synchronized void disable(){
+        if(stopped)return;
+        stopped=true;
+        queue.clear();
+        queue.offer(new ProjectRunner.Event(request,ProjectRunner.Phase.CANCELLED,"Extension disabled",null));
+        // Unload must release cooperative blocking callbacks too. A third-party
+        // callback ignoring interruption cannot be forcibly stopped safely.
+        dispatcher.interrupt();
+    }
 }

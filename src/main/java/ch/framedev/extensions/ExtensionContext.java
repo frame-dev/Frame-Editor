@@ -5,6 +5,7 @@ import java.util.Optional;
 
 /** Extension commands run on the Swing event thread. Keep them fast. */
 public interface ExtensionContext {
+    /** Explicitly opened project root, or null when no project is open. Configuration browsing does not change it. */
     Path projectFolder();
     Optional<Path> activeFile();
     Optional<String> activeText();
@@ -94,7 +95,7 @@ public interface ExtensionContext {
      * Not invoked during editor startup, automatic updates or profile switching. Do not authenticate or send requests here. */
     default void onExplicitEnable(Runnable action) {}
     enum WorkspaceEventType { PROJECT_CHANGED, ACTIVE_FILE_CHANGED, FILE_OPENED, FILE_CLOSED, FILE_SAVED }
-    /** The active tab at dispatch time, and the specific file for a file lifecycle event. */
+    /** Project is null when no project is open; the active tab and lifecycle file may also be null. */
     record WorkspaceEvent(WorkspaceEventType type,java.nio.file.Path project,java.nio.file.Path activeFile,java.nio.file.Path file) {
         public WorkspaceEvent(WorkspaceEventType type,java.nio.file.Path project,java.nio.file.Path activeFile){this(type,project,activeFile,activeFile);}
     }

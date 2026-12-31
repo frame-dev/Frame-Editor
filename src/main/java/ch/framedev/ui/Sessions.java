@@ -62,7 +62,7 @@ final class Sessions {
                 boolean reopen = restore && e.config.settings.flag("restoreSession");
                 Path folder = validPath(state.folder);
                 if (reopen && folder != null && Files.isDirectory(folder)) e.folder(folder);
-                if (!restore && e.projectDirectory() != null) remember(e.projectDirectory());
+                if (!restore && e.selectedProjectDirectory() != null) remember(e.selectedProjectDirectory());
                 restore(state, reopen);
             }
             if (!secondary) restoreOtherWindows();
@@ -223,7 +223,7 @@ final class Sessions {
                         d.override, text, d.stamp, group != e.tabs,
                         text != null ? d.savedFingerprint() : null, d.recoveryOrigin));
             }
-        Path folder = e.projectDirectory();
+        Path folder = e.selectedProjectDirectory();
         return new State(folder == null ? null : folder.toString(), List.copyOf(recent),
                 List.copyOf(tabs), current, e.views.split.getOrientation());
     }
@@ -272,6 +272,7 @@ final class Sessions {
         private TextFileIO.Version expected;
         private boolean primaryValid;
         private Path emergency;
+        private TextFileIO.Version emergencyVersion;
 
         RecoveryStore(Path file) throws IOException {
             this.file = file;
@@ -309,20 +310,50 @@ final class Sessions {
 
         void persist(State state) throws IOException {
             String text = JSON.toJson(state);
-            if (emergency != null || !expected.equals(TextFileIO.version(file))) {
-                if (emergency == null) emergency = file.resolveSibling("session-emergency-" + UUID.randomUUID() + ".json");
-                write(emergency, text);
-                throw new IOException("Recovery file changed externally; latest drafts preserved in " + emergency.getFileName());
+            try {
+                if (emergency != null || !expected.equals(TextFileIO.version(file)))
+                    throw new IOException("Recovery file changed externally or emergency recovery is already active");
+                if (primaryValid && expected.exists()) {
+                    String old = Files.readString(file);
+                    if (!expected.equals(TextFileIO.version(file)))
+                        throw new IOException("Recovery file changed while preparing its previous generation");
+                    write(previous(file), old);
+                }
+                TextFileIO.write(file, text, expected);
+                expected = TextFileIO.version(file);
+                primaryValid = true;
+            } catch (IOException failure) {
+                // A failure at ANY stage (including rotating the previous generation)
+                // must not lose the newest dirty buffers, especially on final window close.
+                try {
+                    preserveEmergency(text);
+                } catch (IOException preservationFailure) {
+                    var reported = new IOException("Recovery failed; could not preserve latest drafts in an emergency snapshot", failure);
+                    reported.addSuppressed(preservationFailure);
+                    throw reported;
+                }
+                throw new IOException("Recovery failed; latest drafts preserved in " + emergency.getFileName(), failure);
             }
-            if (primaryValid && expected.exists()) {
-                String old = Files.readString(file);
-                if (!expected.equals(TextFileIO.version(file)))
-                    throw new IOException("Recovery file changed while preparing its previous generation");
-                write(previous(file), old);
+        }
+
+        private void preserveEmergency(String text) throws IOException {
+            // Keep one emergency generation under normal retry conditions, but don't
+            // overwrite an externally edited/replaced emergency file.
+            boolean reuse = false;
+            if (emergency != null && emergencyVersion != null) {
+                try { reuse = emergencyVersion.equals(TextFileIO.version(emergency)); }
+                catch (IOException inaccessible) { /* preserve it and choose another name */ }
             }
-            TextFileIO.write(file, text, expected);
-            expected = TextFileIO.version(file);
-            primaryValid = true;
+            if (!reuse) {
+                emergency = file.resolveSibling("session-emergency-" + UUID.randomUUID() + ".json");
+                emergencyVersion = TextFileIO.version(emergency);
+                if (emergencyVersion.exists()) {
+                    emergencyVersion = null; // Never adopt an unexpectedly existing recovery file.
+                    throw new IOException("Emergency recovery path already exists");
+                }
+            }
+            TextFileIO.write(emergency, text, emergencyVersion);
+            emergencyVersion = TextFileIO.version(emergency);
         }
     }
 

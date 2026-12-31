@@ -197,6 +197,7 @@ final class Views {
                         });
         group.addChangeListener(
                 a -> {
+                    if (e.backgroundInteractiveOpen()) return;
                     if (group.getSelectedIndex() >= 0) active = group;
                     e.status();
                 });
@@ -205,6 +206,7 @@ final class Views {
                     public void mousePressed(MouseEvent a) {
                         int i = group.indexAtLocation(a.getX(), a.getY());
                         if (i < 0) return;
+                        e.interactiveSelectionIntent();
                         active = group;
                         e.status();
                         if (SwingUtilities.isLeftMouseButton(a)) {

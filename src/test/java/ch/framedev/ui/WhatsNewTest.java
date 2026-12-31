@@ -36,12 +36,12 @@ class WhatsNewTest {
                             try{
                                 var body=find(dialog,JTextPane.class,"releaseNotesMarkdown");assertNotNull(body);assertTrue(body.isShowing());assertFalse(body.isEditable());
                                 String notes=body.getDocument().getText(0,body.getDocument().getLength());
-                                assertTrue(notes.contains("Extension discovery and workbench"),notes);assertFalse(notes.contains("### Extension discovery"));
-                                assertTrue(notes.contains("Language tooling and indentation"),notes);
-                                assertTrue(StyleConstants.isBold(body.getStyledDocument().getCharacterElement(notes.indexOf("Extension discovery and workbench")).getAttributes()));
-                                var version=find(dialog,JLabel.class,"releaseNotesVersion");assertNotNull(version);assertTrue(version.getText().contains("1.0.3"),version.getText());
+                                assertTrue(notes.contains("Performance and stability"),notes);assertFalse(notes.contains("### Performance and stability"));
+                                assertTrue(notes.contains("emergency recovery snapshots"),notes);
+                                assertTrue(StyleConstants.isBold(body.getStyledDocument().getCharacterElement(notes.indexOf("Performance and stability")).getAttributes()));
+                                var version=find(dialog,JLabel.class,"releaseNotesVersion");assertNotNull(version);assertTrue(version.getText().contains(ExtensionMetadata.frameVersion()),version.getText());
                                 var scroll=find(dialog,JScrollPane.class,"releaseNotesScroll");assertNotNull(scroll);assertTrue(body.getScrollableTracksViewportWidth());
-                                body.select(notes.indexOf("Extension discovery and workbench"),notes.indexOf("Extension discovery and workbench")+9);assertEquals("Extension",body.getSelectedText());
+                                body.select(notes.indexOf("Performance and stability"),notes.indexOf("Performance and stability")+11);assertEquals("Performance",body.getSelectedText());
                                 assertFalse(body.getEditorKit() instanceof javax.swing.text.html.HTMLEditorKit);
                                 assertEquals(editor.config.theme.color("foreground"),body.getForeground());
                             }catch(Throwable ex){failure.set(ex);}finally{dialog.dispose();}

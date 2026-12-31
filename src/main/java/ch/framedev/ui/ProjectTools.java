@@ -331,6 +331,7 @@ final class ProjectTools {
                 if (index <= 0 || !line.substring(0,index).matches("[A-Za-z_][A-Za-z0-9_]*"))
                     throw new IllegalArgumentException("Expected NAME=value with a valid variable name");
                 String key=line.substring(0,index);
+                if(java.io.File.separatorChar=='\\'&&key.equalsIgnoreCase("PATH"))key="PATH";
                 if(vars.putIfAbsent(key, line.substring(index + 1))!=null)
                     throw new IllegalArgumentException("Duplicate environment variable: "+key);
             }

@@ -12,6 +12,7 @@ import java.awt.event.MouseWheelEvent;
 import java.awt.event.MouseWheelListener;
 import java.io.*;
 import java.nio.file.*;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
 
 public class DocumentTab {
@@ -55,6 +56,42 @@ public class DocumentTab {
     }
 
     public DocumentTab(Path file, MouseWheelListener zoom, Map<String, Language> custom) throws IOException {
+        this(file == null ? null : load(file), zoom, custom);
+    }
+
+    /** Immutable, Swing-free file snapshot prepared on a worker for interactive opens. */
+    public record LoadedFile(Path path, String text, long stamp, String fingerprint,
+                             String newline, boolean bom) {}
+
+    public static LoadedFile load(Path requested) throws IOException {
+        Path file = requested.toRealPath();
+        var before = Files.readAttributes(file, BasicFileAttributes.class);
+        if (!before.isRegularFile()) throw new IOException("Not a regular file: " + file);
+        byte[] bytes = Files.readAllBytes(file);
+        var after = Files.readAttributes(file, BasicFileAttributes.class);
+        if (!after.isRegularFile() || bytes.length != before.size() || before.size() != after.size()
+                || !before.lastModifiedTime().equals(after.lastModifiedTime())
+                || !Objects.equals(before.fileKey(), after.fileKey()))
+            throw new IOException("File changed while opening: " + file);
+        String text = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+        if (text.indexOf('\uFFFD') >= 0) {
+            // Match Files.readString's strict input handling; a genuine replacement character is valid.
+            java.nio.charset.StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes));
+        }
+        if (text.indexOf(0) >= 0) throw new IOException("Binary file cannot be opened as text: " + file);
+        boolean bom = text.startsWith("\uFEFF");
+        String newline = text.contains("\r\n") ? "\r\n" : text.contains("\r") ? "\r" : "\n";
+        String normalized = text.substring(bom ? 1 : 0).replace("\r\n", "\n").replace('\r', '\n');
+        return new LoadedFile(file, normalized, after.lastModifiedTime().toMillis(),
+                HexFormat.of().formatHex(digest(bytes)), newline, bom);
+    }
+
+    /** Swing components and document materialization must still run on the EDT. */
+    public static DocumentTab fromLoaded(LoadedFile loaded, MouseWheelListener zoom, Map<String, Language> custom) {
+        return new DocumentTab(Objects.requireNonNull(loaded), zoom, custom);
+    }
+
+    private DocumentTab(LoadedFile loaded, MouseWheelListener zoom, Map<String, Language> custom) {
         pane =
                 new RTextScrollPane(area) {
                     @Override
@@ -63,28 +100,15 @@ public class DocumentTab {
                         if (!e.isConsumed()) super.processMouseWheelEvent(e);
                     }
                 };
-        path = file == null ? null : file.toRealPath();
-        if (file != null) {
-            file = path;
-            if (!Files.isRegularFile(file)) throw new IOException("Not a regular file: " + file);
-            // Hash the original bytes instead of re-encoding a potentially huge
-            // document. The fast String constructor keeps ASCII files compact.
-            byte[] bytes = Files.readAllBytes(file);
-            String text = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
-            if (text.indexOf('\uFFFD') >= 0) {
-                // Match Files.readString's strict malformed-input handling; a
-                // genuine UTF-8 replacement character is valid.
-                java.nio.charset.StandardCharsets.UTF_8.newDecoder()
-                        .decode(java.nio.ByteBuffer.wrap(bytes));
-            }
-            if (text.indexOf(0) >= 0) throw new IOException("Binary file cannot be opened as text: " + file);
-            stamp = Files.getLastModifiedTime(file).toMillis();
-            savedDigest = digest(bytes);
-            bom = text.startsWith("\uFEFF");
-            newline = text.contains("\r\n") ? "\r\n" : text.contains("\r") ? "\r" : "\n";
+        path = loaded == null ? null : loaded.path();
+        if (loaded != null) {
+            stamp = loaded.stamp();
+            savedDigest = HexFormat.of().parseHex(loaded.fingerprint());
+            bom = loaded.bom();
+            newline = loaded.newline();
             // Resolve syntax before bulk insertion, not after the document is populated.
             syntax(custom);
-            area.setText(text.substring(bom ? 1 : 0).replace("\r\n", "\n").replace('\r', '\n'));
+            area.setText(loaded.text());
             area.setCaretPosition(0);
             area.discardAllEdits();
         }

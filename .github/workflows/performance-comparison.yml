@@ -1,0 +1,58 @@
+name: Performance comparison (no release)
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+      - uses: actions/checkout@v4
+        with:
+          ref: v1.0.3-build.25
+          path: baseline
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          cache-dependency-path: |
+            candidate/pom.xml
+            baseline/pom.xml
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build baseline and candidate JARs without publishing
+        shell: bash
+        run: |
+          mvn -B -f baseline/pom.xml -DskipTests -Dframe.build.number=25 package
+          mvn -B -f candidate/pom.xml -DskipTests package
+      - name: Check summary parser
+        run: python -B candidate/scripts/test_compare_workbench.py
+      - name: Install virtual display (console-only Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          if ! command -v xvfb-run >/dev/null || ! command -v Xvfb >/dev/null || ! command -v xauth >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb xauth
+          fi
+      - name: Compare identical synthetic fixtures
+        shell: bash
+        run: |
+          cmd=(python -B candidate/scripts/compare_workbench.py --baseline baseline/target/FrameEditor.jar --candidate candidate/target/FrameEditor.jar --java-home "$JAVA_HOME" --output perf-results --summary "$GITHUB_STEP_SUMMARY" --pairs 3)
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            xvfb-run -a -s '-screen 0 1440x1000x24' "${cmd[@]}"
+          else
+            "${cmd[@]}"
+          fi

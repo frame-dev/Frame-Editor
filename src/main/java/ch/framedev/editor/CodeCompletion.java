@@ -49,6 +49,7 @@ public final class CodeCompletion extends AutoCompletion {
     private void invalidateRequest() {
         requestGeneration++;
         if (server != null) server.cancelCompletion();
+        if (inline != null) inline.invalidateDocumentation();
         ((Provider) getCompletionProvider()).serverItems = List.of();
     }
 
@@ -141,11 +142,18 @@ public final class CodeCompletion extends AutoCompletion {
                 || proposal.caret != getTextComponent().getCaretPosition())
             return java.util.concurrent.CompletableFuture.completedFuture(existing == null ? proposal.getShortDescription() : existing);
         var doc = server;
-        return doc.query(proposal.snapshot, (service, id) -> service.resolveCompletionItem(proposal.item))
-                .handle((resolved, error) -> {
-                    String text = error == null && resolved != null ? documentationText(resolved) : null;
-                    return text == null ? proposal.getShortDescription() : text;
-                });
+        var request = doc.query(proposal.snapshot, (service, id) -> service.resolveCompletionItem(proposal.item));
+        return cancellableDocumentation(request, proposal.getShortDescription());
+    }
+
+    static java.util.concurrent.CompletableFuture<String> cancellableDocumentation(
+            java.util.concurrent.CompletableFuture<CompletionItem> request, String fallback) {
+        var mapped = request.handle((resolved, error) -> {
+            String text = error == null && resolved != null ? documentationText(resolved) : null;
+            return text == null ? fallback : text;
+        });
+        mapped.whenComplete((value,error) -> { if (mapped.isCancelled()) request.cancel(false); });
+        return mapped;
     }
 
     static String documentationText(CompletionItem item) {

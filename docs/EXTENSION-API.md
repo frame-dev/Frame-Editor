@@ -3,7 +3,7 @@
 **Public Java package:** `ch.framedev.extensions`  
 **API version:** 1  
 **Required build runtime:** JDK 25 or compatible later JDK; compile with release 25.  
-**Artifact:** `ch.framedev:frame-editor:1.0.3` (provided dependency).
+**Artifact:** `ch.framedev:frame-editor:1.0.4` (provided dependency).
 **Compatibility:** Frame's own Java API, not the VS Code extension API or IntelliJ Platform SDK.
 
 This is the normative reference for the public interfaces in the current source tree. See [Language extension developer guide](../extensions/README.md) for a full Maven project and examples of language-server adapters.
@@ -32,7 +32,7 @@ All extension commands and UI activation run on the Swing event dispatch thread.
 
 | Signature | Behavior and constraints |
 | --- | --- |
-| `Path projectFolder()` | Current project root. The temporary configuration-folder explorer view does not replace it. |
+| `Path projectFolder()` | Explicitly opened project root, or `null` when no project is open. The temporary configuration-folder explorer view does not replace it. |
 | `Optional<Path> activeFile()` | Path of the selected saved document, or empty for an untitled file/no active document. Do not assume a document exists. |
 | `Optional<String> activeText()` | Current document buffer, including unsaved edits; empty when there is no active document. |
 | `void replaceSelection(String text)` | Replaces the current editor selection, or inserts at the caret. No-op if no document is selected. It changes the user's editor buffer, not the on-disk file directly. |
@@ -284,7 +284,7 @@ The official Frame example is in [extensions/python-formatting](../extensions/py
 
 ### Build and try your own formatter
 
-1. Create a Maven Java 25 project with `ch.framedev:frame-editor:1.0.3` as a **provided** dependency. Build Frame first with `mvn install`.
+1. Create a Maven Java 25 project with `ch.framedev:frame-editor:1.0.4` as a **provided** dependency. Build Frame first with `mvn install`.
 2. Put the provider class in `src/main/java/example/formatting/`.
 3. Put its fully-qualified name, e.g. `example.formatting.NativeFormatters`, in `src/main/resources/META-INF/services/ch.framedev.extensions.FrameExtension`.
 4. Run `mvn package` and install the JAR via View > Extensions > Install JAR. Review and enable it.
@@ -445,8 +445,8 @@ context, not private editor classes.
 | `registerWorkbenchAction(String id,String title,Set<ActionPlacement> placements,String shortcut,Runnable action)` | Register during activation, with MENU, TOOLBAR, ACTIVITY, EDITOR_CONTEXT placements. It also registers the command; optional desktop shortcut must not override an existing binding. |
 | `onWorkspaceEvent(Consumer<WorkspaceEvent> listener)` | Register during activation; PROJECT_CHANGED, ACTIVE_FILE_CHANGED, FILE_OPENED, FILE_SAVED and FILE_CLOSED callbacks on the EDT. Listener removed when disabled/profile changes. |
 
-`WorkspaceEvent(type, project, activeFile, file)` supplies paths; an untitled or absent
-active file may be null. Use the document snapshot API when you need a revision,
+`WorkspaceEvent(type, project, activeFile, file)` supplies paths; `project` is null
+when no project is open, and an untitled or absent active file may also be null. Use the document snapshot API when you need a revision,
 text or read-only state. The callbacks execute on the EDT: read the event and
 schedule lengthy work on a worker thread. A panel may be moved, floated,
 redocked, collapsed and restored using Frame's docking controls. These are

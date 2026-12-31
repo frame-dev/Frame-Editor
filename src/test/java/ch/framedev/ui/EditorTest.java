@@ -82,15 +82,15 @@ class EditorTest {
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
         Path source = Files.createDirectory(project.resolve("src"));
         Path javaFile = ExplorerFiles.create(source, "Example", ExplorerFiles.Kind.JAVA_CLASS);
-        onEdt(
+        var editor = onEdt(
                 () -> {
-                    var editor = new Editor(new String[0]);
+                    var frame = new Editor(new String[0]);
                     try {
-                        var explorer = editor.explorer;
-                        explorer.showFolder(project, editor::open);
-                        editor.visible = true;
-                        editor.layoutPanels();
-                        editor.setVisible(true);
+                        var explorer = frame.explorer;
+                        explorer.showFolder(project, frame::openInteractive);
+                        frame.visible = true;
+                        frame.layoutPanels();
+                        frame.setVisible(true);
                         var tree = (JTree) explorer.getViewport().getView();
                         tree.setSelectionRow(0);
                         var rootMenu = explorer.menu.popup(tree);
@@ -107,6 +107,17 @@ class EditorTest {
                         var fileMenu = explorer.menu.popup(tree);
                         assertEquals("Open", ((JMenuItem) fileMenu.getComponent(1)).getText());
                         ((JMenuItem) fileMenu.getComponent(1)).doClick(0);
+                        return frame;
+                    } catch (Exception | AssertionError failure) {
+                        frame.dispose();
+                        throw failure;
+                    }
+                });
+        try {
+            await(() -> editor.current() != null && javaFile.toRealPath().equals(editor.current().path));
+            onEdt(() -> {
+                        var explorer = editor.explorer;
+                        var tree = (JTree) explorer.getViewport().getView();
                         var tab = editor.current();
                         assertEquals(javaFile.toRealPath(), tab.path);
                         assertTrue(tab.area.getTabsEmulated());
@@ -148,11 +159,9 @@ class EditorTest {
                         assertNull(tab.path);
                         assertTrue(tab.dirty);
                         assertSame(tab, editor.current());
-                    } finally {
-                        editor.dispose();
-                    }
-                    return null;
-                });
+                        return null;
+                    });
+        } finally { onEdt(() -> { editor.dispose(); return null; }); }
     }
 
     @Test
@@ -995,21 +1004,31 @@ class EditorTest {
     @Test
     void stopsOwnedRunAndConfirmsExit(@TempDir Path root) throws Exception {
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        Path marker = root.resolve("pid.txt");
         Path program = Files.writeString(root.resolve("Wait.java"),
-                "class Wait { public static void main(String[] args) throws Exception { Thread.sleep(60000); } }");
+                "class Wait { public static void main(String[] args) throws Exception { java.nio.file.Files.writeString(java.nio.file.Path.of(\"pid.txt\"),Long.toString(ProcessHandle.current().pid())); Thread.sleep(60000); } }");
         Editor editor = onEdt(() -> {
             var e = new Editor(new String[0]);
             e.setVisible(true);
             e.terminals.execute(root, "Stop test", java.util.List.of("java", program.toString()), java.util.Map.of());
             return e;
         });
+        ProcessHandle owned = null;
         try {
-            try { await(() -> editor.actions.get("stopRun").isEnabled()); }
+            try { await(() -> editor.actions.get("stopRun").isEnabled()
+                    && editor.terminals.getSelectedComponent() instanceof com.jediterm.terminal.ui.JediTermWidget
+                    && Files.isRegularFile(marker) && !Files.readString(marker).isBlank()); }
             catch (AssertionError error) { fail("Run did not start: "+onEdt(()->editor.status.getText()),error); }
+            owned=ProcessHandle.of(Long.parseLong(Files.readString(marker))).orElseThrow();
+            assertTrue(owned.isAlive());
             onEdt(() -> { editor.actions.get("stopRun").actionPerformed(null); return null; });
             await(() -> editor.terminals.getTabCount() > 0 && editor.terminals.getTitleAt(0).contains("stopped (exit"));
             assertFalse(onEdt(() -> editor.actions.get("stopRun").isEnabled()));
-        } finally { onEdt(() -> { editor.dispose(); return null; }); }
+            assertFalse(owned.isAlive(),"Owned process must actually exit");
+        } finally {
+            onEdt(() -> { editor.dispose(); return null; });
+            if(owned!=null&&owned.isAlive())owned.destroyForcibly();
+        }
     }
 
 
@@ -1097,6 +1116,7 @@ class EditorTest {
                 editor.actions.get("config").actionPerformed(null);
                 assertEquals(Yaml.HOME,editor.explorer.directory());
                 assertEquals(root,editor.projectDirectory());
+                assertEquals(root.toString(),editor.sessions.capture(false).folder());
                 assertTrue(editor.actions.get("backToProject").isEnabled());
                 editor.actions.get("config").actionPerformed(null);
                 editor.actions.get("backToProject").actionPerformed(null);
@@ -1112,16 +1132,34 @@ class EditorTest {
     void closeProjectReturnsToWelcome(@TempDir Path root) throws Exception {
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
         Path source = Files.writeString(root.resolve("file.txt"), "test");
-        onEdt(() -> {
+        var closed = onEdt(() -> {
             var editor = new Editor(new String[0]);
             try {
+                assertNull(editor.sessions.capture(false).folder(), "Fallback home is not an opened project");
                 editor.folder(root);
+                assertEquals(root.toString(), editor.sessions.capture(false).folder());
                 editor.open(source);
                 assertEquals(1, editor.documents.size());
                 editor.closeProject();
                 assertTrue(editor.documents.isEmpty());
                 assertEquals(Path.of(System.getProperty("user.home")).toAbsolutePath().normalize(), editor.explorer.directory());
                 assertEquals("Frame Editor", editor.getTitle());
+                var state = editor.sessions.capture(false);
+                assertNull(state.folder(), "Closing the project must not persist the fallback home");
+                assertEquals(java.util.List.of(root.toString()), state.recent());
+                return state;
+            } finally { editor.dispose(); }
+        });
+        new Sessions.RecoveryStore(Yaml.HOME.resolve("session.json")).persist(closed);
+        onEdt(() -> {
+            var editor = new Editor(new String[0]);
+            try {
+                editor.startSession(true);
+                assertNull(editor.selectedProjectDirectory());
+                assertTrue(editor.documents.isEmpty());
+                assertEquals("Frame Editor", editor.getTitle());
+                assertEquals(closed.recent(),editor.sessions.capture(false).recent(),
+                        "Session restore must not add the explorer fallback to recent projects");
             } finally { editor.dispose(); }
             return null;
         });

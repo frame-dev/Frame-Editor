@@ -22,3 +22,7 @@ The source and documentation in this extension module are provided under the
 separate license; the upstream Codex app-server and third-party dependencies
 remain subject to their own licenses. Installing or modifying this extension
 does not change those separate licensing terms.
+
+## Model selection and chat zoom (Frame 1.0.4)
+
+After sign-in, the model selector uses the model list reported by the connected Codex app-server; Automatic leaves the server default unchanged. The actual model reported for each new thread remains visible. Ctrl+mouse wheel or Ctrl+plus/minus changes conversation and composer text size; Ctrl+0 resets the chat size. This does not change the main editor zoom or permissions.

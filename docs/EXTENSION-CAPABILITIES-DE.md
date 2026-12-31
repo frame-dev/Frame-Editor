@@ -45,7 +45,7 @@ Erstelle danach ein eigenes Maven-Projekt. Name und Version gehören der Extensi
     <dependency>
       <groupId>ch.framedev</groupId>
       <artifactId>frame-editor</artifactId>
-      <version>1.0.3</version>
+      <version>1.0.4</version>
       <scope>provided</scope>
     </dependency>
   </dependencies>
@@ -121,7 +121,10 @@ context.registerWorkbenchAction("report", "Show project report",
                ExtensionContext.ActionPlacement.ACTIVITY,
                ExtensionContext.ActionPlacement.EDITOR_CONTEXT),
     null, "Reports", null,
-    () -> context.status("Projekt: " + context.projectFolder().getFileName()));
+    () -> {
+        var root = context.projectFolder();
+        context.status(root == null ? "Zuerst ein Projekt öffnen" : "Projekt: " + root);
+    });
 ```
 
 Es existieren zwei Überladungen: `registerWorkbenchAction(id,title,placements,shortcut,action)` und die obige Version mit `group` und `javax.swing.Icon`. MENU, TOOLBAR, ACTIVITY und EDITOR_CONTEXT sind die unterstützten Positionen. Die optionale Gruppe ist ausschließlich innerhalb der Extension gültig (maximal 80 Zeichen; null/leerer Wert bedeutet keine Gruppe). Icons müssen zwischen 1 und 24 Pixeln groß sein und sollten die Farben des aktiven Themes berücksichtigen. Ein gültiges Desktop-Tastenkürzel kann angegeben werden, beispielsweise `ctrl shift R`; es überschreibt jedoch keine vorhandene Belegung. Wenn kein Kürzel nötig ist, verwende null. Benutzerkonfiguration und gespeicherte Einstellungen haben Vorrang. Die Schnittstelle erlaubt keinen uneingeschränkten Eingriff in private Editor-Menüs.
@@ -169,7 +172,7 @@ Der Host verwaltet pro Konsole höchstens einen Prozess, begrenzte UTF-8-Ausgabe
 
 ## 6. Dokumentzugriff, sichere Änderungen und Workspace-Events
 
-Basisfunktionen: `projectFolder()` liefert den tatsächlichen Workspace-Stammordner, nicht einen vorübergehend angezeigten Konfigurationsordner. `activeFile()` und `activeText()` liefern Optional-Werte; der Text enthält auch ungespeicherte Änderungen. `open(Path)` öffnet eine vorhandene Datei oder einen Ordner. `replaceSelection(String)` bearbeitet den aktuellen Editor-Puffer. `status(String)` zeigt eine Statusmeldung.
+Basisfunktionen: `projectFolder()` liefert den ausdrücklich geöffneten Workspace-Stammordner, oder `null`, wenn kein Projekt geöffnet ist. Ein vorübergehend angezeigter Konfigurationsordner ändert den Projektpfad nicht; auch `WorkspaceEvent.project()` kann `null` sein. `activeFile()` und `activeText()` liefern Optional-Werte; der Text enthält auch ungespeicherte Änderungen. `open(Path)` öffnet eine vorhandene Datei oder einen Ordner. `replaceSelection(String)` bearbeitet den aktuellen Editor-Puffer. `status(String)` zeigt eine Statusmeldung.
 
 Nutze revisionsgeprüfte Änderungen bei asynchroner Verarbeitung:
 

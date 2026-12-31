@@ -47,6 +47,16 @@ public class Editor extends JFrame {
     final TerminalDock terminals;
     private final LanguageServers servers = new LanguageServers();
     private boolean cleaningWorkspace;
+    private static final int MAX_PENDING_OPENS = 32;
+    private final Deque<InteractiveOpen> pendingOpens = new ArrayDeque<>();
+    private InteractiveOpen loadingOpen;
+    private Thread openWorker;
+    private long openGeneration, openIntent;
+    private int openPause;
+    private Runnable deferredOpenFinish;
+    private boolean disposed, installingInteractive, backgroundInteractive;
+    private DocumentTab observedSelection;
+    private JTabbedPane observedGroup;
     final JSplitPane workspace = new JSplitPane(JSplitPane.VERTICAL_SPLIT, null, null);
     private JFileChooser chooser;
     private JFileChooser chooser() {
@@ -118,7 +128,7 @@ public class Editor extends JFrame {
         reload();
         installFrameIcons();
         // Measure the first tree with the configured look and feel already installed.
-        explorer.showFolder(Path.of(System.getProperty("user.home")), this::open);
+        explorer.showFolder(Path.of(System.getProperty("user.home")), this::openInteractive);
         setMinimumSize(new Dimension(500, 350));
         setLocationRelativeTo(null);
         windowPreferences = new WindowPreferences(this, Yaml.HOME.resolve("window-state.json"));
@@ -185,11 +195,14 @@ public class Editor extends JFrame {
     }
 
     private Path configReturnFolder;
+    // The explorer can browse a fallback directory without an explicitly opened project.
+    private Path selectedProject;
+    Path selectedProjectDirectory() { return selectedProject; }
     Path projectDirectory() { return configReturnFolder == null ? explorer.directory() : configReturnFolder; }
 
     void showConfigurationFolder() {
         if(configReturnFolder==null)configReturnFolder=explorer.directory();
-        explorer.showFolder(Yaml.HOME,this::open);
+        explorer.showFolder(Yaml.HOME,this::openInteractive);
         actions.get("backToProject").setEnabled(configReturnFolder!=null);
         visible=true;
         layoutPanels();
@@ -201,7 +214,14 @@ public class Editor extends JFrame {
         Path target=configReturnFolder;
         configReturnFolder=null;
         actions.get("backToProject").setEnabled(false);
-        explorer.showFolder(Files.isDirectory(target)?target:Path.of(System.getProperty("user.home")),this::open);
+        boolean available=Files.isDirectory(target);
+        explorer.showFolder(available?target:Path.of(System.getProperty("user.home")),this::openInteractive);
+        if(!available){
+            cancelInteractiveOpens();
+            selectedProject=null;
+            sessions.changed();
+            extensions.workspaceChanged();
+        }
         visible=true;
         layoutPanels();
         views.refresh();
@@ -217,11 +237,13 @@ public class Editor extends JFrame {
             error(new IOException("Missing folder " + path));
             return;
         }
+        cancelInteractiveOpens();
         configReturnFolder=null;
         actions.get("backToProject").setEnabled(false);
-        explorer.showFolder(path, this::open);
+        explorer.showFolder(path, this::openInteractive);
+        selectedProject=explorer.directory();
         tests.close();
-        sessions.remember(explorer.directory());
+        sessions.remember(selectedProject);
         servers.close();
         documents.values().forEach(this::configure);
         visible = true;
@@ -246,12 +268,17 @@ public class Editor extends JFrame {
                 "open",
                 "Open…",
                 () -> {
-                    NativeFolders.chooseFile(this, explorer.directory(), this::open, () -> {
+                    long generation = openGeneration;
+                    java.util.function.Consumer<Path> selected = file -> {
+                        if (!disposed && generation == openGeneration) openInteractive(file);
+                    };
+                    NativeFolders.chooseFile(this, explorer.directory(), selected, () -> {
+                        if (disposed || generation != openGeneration) return;
                         var chooser = chooser();
                         SwingUtilities.updateComponentTreeUI(chooser);
                         chooser.setCurrentDirectory(explorer.directory().toFile());
                         chooser.setFileSelectionMode(JFileChooser.FILES_ONLY);
-                        if (chooser.showOpenDialog(this) == 0) open(chooser.getSelectedFile().toPath());
+                        if (chooser.showOpenDialog(this) == 0) selected.accept(chooser.getSelectedFile().toPath());
                     });
                 });
         actions.register(
@@ -804,6 +831,7 @@ public class Editor extends JFrame {
         });
     }
     void status() {
+        observeOpenSelection();
         extensions.workspaceChanged();
         var d = current();
         views.refresh();
@@ -1024,7 +1052,10 @@ public class Editor extends JFrame {
         setTitle("Frame Editor");
     }
 
+    // Internal callers (navigation, session restore, extensions and runners) rely on
+    // immediate current()/caret access. Keep this synchronous contract intact.
     void open(Path file) {
+        openIntent++;
         try {
             if (file != null) {
                 file = file.toRealPath();
@@ -1048,7 +1079,148 @@ public class Editor extends JFrame {
         }
     }
 
+    @FunctionalInterface
+    interface OpenLoader { DocumentTab.LoadedFile load(Path file) throws IOException; }
+
+    private static final class InteractiveOpen {
+        final Path requested;
+        final long generation;
+        final OpenLoader loader;
+        long intent;
+        JTabbedPane group;
+        InteractiveOpen(Path requested, long generation, long intent, JTabbedPane group, OpenLoader loader) {
+            this.requested = requested; this.generation = generation; this.intent = intent;
+            this.group = group; this.loader = loader;
+        }
+    }
+
+    /** Only interactive explorer/chooser opens use the worker path. */
+    void openInteractive(Path file) { openInteractive(file, DocumentTab::load); }
+
+    void openInteractive(Path file, OpenLoader loader) {
+        if (!SwingUtilities.isEventDispatchThread()) {
+            SwingUtilities.invokeLater(() -> openInteractive(file, loader));
+            return;
+        }
+        if (disposed) return;
+        if (file == null) { open(null); return; }
+        Path requested = file.toAbsolutePath().normalize();
+        observeOpenSelection();
+        long intent = ++openIntent;
+        for (var doc : documents.values()) if (requested.equals(doc.path)) {
+            select(doc);
+            return;
+        }
+        // Repeated clicks on a pending path are another selection intent, not another read.
+        if (loadingOpen != null && loadingOpen.generation == openGeneration && requested.equals(loadingOpen.requested)) {
+            loadingOpen.intent = intent; loadingOpen.group = views.active; return;
+        }
+        for (var request : pendingOpens) if (request.generation == openGeneration && requested.equals(request.requested)) {
+            request.intent = intent; request.group = views.active; return;
+        }
+        if (pendingOpens.size() >= MAX_PENDING_OPENS) {
+            notifyUser("Open file", "File-opening queue is full; try again shortly.", false);
+            return;
+        }
+        pendingOpens.addLast(new InteractiveOpen(requested, openGeneration, intent, views.active, loader));
+        startNextInteractiveOpen();
+    }
+
+    private void startNextInteractiveOpen() {
+        if (disposed || openPause > 0 || loadingOpen != null || pendingOpens.isEmpty()) return;
+        var request = pendingOpens.removeFirst();
+        loadingOpen = request;
+        status.setText(openingLabel(request));
+        openWorker = Thread.startVirtualThread(() -> {
+            DocumentTab.LoadedFile loaded = null;
+            Exception failure = null;
+            try { loaded = request.loader.load(request.requested); }
+            catch (IOException | RuntimeException error) { failure = error; }
+            finally {
+                var result = loaded;
+                var problem = failure;
+                SwingUtilities.invokeLater(() -> finishInteractiveOpen(request, result, problem));
+            }
+        });
+    }
+
+    private void finishInteractiveOpen(InteractiveOpen request, DocumentTab.LoadedFile loaded, Exception failure) {
+        if (loadingOpen != request) return;
+        // A modal save/discard confirmation has a nested EDT loop. Don't let a
+        // new tab appear halfway through the close checklist.
+        if (openPause > 0) {
+            deferredOpenFinish = () -> finishInteractiveOpen(request, loaded, failure);
+            return;
+        }
+        loadingOpen = null;
+        openWorker = null;
+        try {
+            if (disposed || request.generation != openGeneration) return;
+            if (failure != null) { openStatus(request, "Open failed"); error(failure); return; }
+            if (loaded == null) { openStatus(request, "Open failed"); error(new IOException("File opening did not complete")); return; }
+            observeOpenSelection();
+            boolean select = request.intent == openIntent;
+            // Check canonical identity again: a synchronous open, alias, or earlier
+            // queued request may have opened it since this worker began. Never replace it.
+            for (var doc : documents.values()) if (loaded.path().equals(doc.path)) {
+                if (select) { installingInteractive = true; try { select(doc); } finally { installingInteractive = false; } }
+                return;
+            }
+            var group = request.group == views.other && views.split.getParent() != null ? views.other : tabs;
+            installingInteractive = true;
+            backgroundInteractive = !select && !documents.isEmpty();
+            try {
+                var doc = DocumentTab.fromLoaded(loaded, event -> {
+                    if (config.settings.flag("zoomWithCtrl") && zoom.adjust(event, config.theme.fontSize())) refreshZoom();
+                }, config.languages);
+                installDocument(doc, group, !backgroundInteractive);
+            } catch (RuntimeException error) { openStatus(request, "Open failed"); error(error); }
+            finally { backgroundInteractive = false; installingInteractive = false; }
+        } finally {
+            if (!disposed && request.generation == openGeneration) openStatus(request, "Ready");
+            startNextInteractiveOpen();
+        }
+    }
+
+    private static String openingLabel(InteractiveOpen request) {
+        return "Opening " + request.requested.getFileName() + "...";
+    }
+
+    private void openStatus(InteractiveOpen request, String text) {
+        if (openingLabel(request).equals(status.getText())) status.setText(text);
+    }
+
+    private void observeOpenSelection() {
+        DocumentTab doc = current();
+        if (doc != observedSelection || views.active != observedGroup) {
+            observedSelection = doc;
+            observedGroup = views.active;
+            if (!installingInteractive) openIntent++;
+        }
+    }
+
+    void interactiveSelectionIntent() { if (!installingInteractive) openIntent++; }
+    boolean backgroundInteractiveOpen() { return backgroundInteractive; }
+    boolean hasPendingInteractiveOpen() { return loadingOpen != null || !pendingOpens.isEmpty(); }
+
+    private void cancelInteractiveOpens() {
+        openGeneration++;
+        openIntent++;
+        pendingOpens.clear();
+        // Keep a single worker even if its filesystem read cannot be interrupted.
+        if (openWorker != null) openWorker.interrupt();
+    }
+
+    private void resumeInteractiveOpens() {
+        if (--openPause > 0) return;
+        var finish = deferredOpenFinish;
+        deferredOpenFinish = null;
+        if (finish != null) finish.run();
+        else startNextInteractiveOpen();
+    }
+
     DocumentTab openReadOnlySource(String title, String uri, String text) throws IOException {
+        openIntent++;
         for (var d : documents.values()) if (uri.equals(d.virtualUri)) {
             select(d);
             return d;
@@ -1068,7 +1240,9 @@ public class Editor extends JFrame {
         return d;
     }
 
-    private void installDocument(DocumentTab d) {
+    private void installDocument(DocumentTab d) { installDocument(d, views.active, true); }
+
+    private void installDocument(DocumentTab d, JTabbedPane group, boolean select) {
         configure(d);
         if (documents.isEmpty()) {
             editing(true);
@@ -1081,12 +1255,12 @@ public class Editor extends JFrame {
         documents.put(d.pane, d);
         sessions.changed();
         views.install(d);
-        views.active.addTab(
+        group.addTab(
                 d.title(),
                 Glyph.file(d.title()),
                 d.pane,
                 d.readOnly() ? d.virtualUri : d.path == null ? null : d.path.toString());
-        select(d);
+        if (select) select(d);
         d.area.getDocument()
                 .addDocumentListener(
                         new DocumentListener() {
@@ -1115,7 +1289,7 @@ public class Editor extends JFrame {
                         });
         d.area.addCaretListener(e -> caretStatus(d));
         bindShortcuts(d);
-        d.area.requestFocusInWindow();
+        if (select) d.area.requestFocusInWindow();
         status();
         extensions.fileEvent(ch.framedev.extensions.ExtensionContext.WorkspaceEventType.FILE_OPENED,d.path);
     }
@@ -1279,38 +1453,50 @@ public class Editor extends JFrame {
     }
 
     void closeProject() {
-        if (terminals.hasActiveRuns() || tests.hasActiveRun() || actions.get("stopDebug").isEnabled()) {
+        if (projectRunners.hasPending() || terminals.hasActiveRuns() || tests.hasActiveRun() || actions.get("stopDebug").isEnabled()) {
             showMessageDialog(this, "Stop the running build, program, test or debugger before closing this project.",
                     "Close Project", INFORMATION_MESSAGE);
             return;
         }
-        var open = new ArrayList<>(documents.values());
-        for (var d : open) if (!confirm(d)) return;
-        if (terminals.hasToolTabs() && showConfirmDialog(this, "Close project terminal and tool tabs as well?",
-                "Close Project", YES_NO_OPTION) != YES_OPTION) return;
-        terminals.closeAll();
-        tests.close();
-        for (var d : open) removeTab(d);
-        servers.close();
-        configReturnFolder=null;
-        actions.get("backToProject").setEnabled(false);
-        explorer.showFolder(Path.of(System.getProperty("user.home")), this::open);
-        visible = false;
-        startScreen();
-        layoutPanels();
-        views.refresh();
+        openPause++;
+        try {
+            var open = new ArrayList<>(documents.values());
+            for (var d : open) if (!confirm(d)) return;
+            if (terminals.hasToolTabs() && showConfirmDialog(this, "Close project terminal and tool tabs as well?",
+                    "Close Project", YES_NO_OPTION) != YES_OPTION) return;
+            cancelInteractiveOpens();
+            terminals.closeAll();
+            tests.close();
+            for (var d : open) removeTab(d);
+            servers.close();
+            configReturnFolder=null;
+            selectedProject=null;
+            actions.get("backToProject").setEnabled(false);
+            explorer.showFolder(Path.of(System.getProperty("user.home")), this::openInteractive);
+            visible = false;
+            startScreen();
+            layoutPanels();
+            views.refresh();
+            sessions.changed();
+            extensions.workspaceChanged();
+        } finally { resumeInteractiveOpens(); }
     }
 
     void exit() {
-        var active = current();
-        for (var d : documents.values()) if (!confirm(d)) return;
-        if (active != null) select(active);
-        sessions.finish();
-        dispose();
+        openPause++;
+        try {
+            var active = current();
+            for (var d : documents.values()) if (!confirm(d)) return;
+            if (active != null) select(active);
+            sessions.finish();
+            dispose();
+        } finally { resumeInteractiveOpens(); }
     }
 
     @Override
     public void dispose() {
+        disposed = true;
+        cancelInteractiveOpens();
         if (Platform.LINUX) KeyboardFocusManager.getCurrentKeyboardFocusManager()
                 .removeKeyEventDispatcher(completionKeys);
         if (windowPreferences != null) windowPreferences.close();

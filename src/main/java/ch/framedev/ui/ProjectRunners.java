@@ -241,18 +241,18 @@ final class ProjectRunners {
             }catch(Exception ex){failure=ex;}
             Path prepared=stage;Exception error=failure;
             SwingUtilities.invokeLater(()->{
-                if(pending!=job){discard(prepared);return;}
+                if(pending!=job){RunnerProcess.discardAsync(prepared);return;}
                 pending=null;
                 editor.actions.get("stopRun").setEnabled(false);
                 editor.debugger.updateControls();
                 if(job.cancelled().get()||!editor.isDisplayable()||!entries(d).contains(selected)||!sameProject(root)||d.dirty||!Objects.equals(file,d.path)){
-                    events.cancel();discard(prepared);editor.status.setText("Runner preparation cancelled");return;
+                    events.cancel();RunnerProcess.discardAsync(prepared);editor.status.setText("Runner preparation cancelled");return;
                 }
                 if(error!=null){events.fail(Objects.toString(error.getMessage(),error.toString()));editor.notifyUser(selected.title()+" failed",Objects.toString(error.getMessage(),error.toString()),true);return;}
                 if(prepared==null){events.cancel();return;}
-                if(editor.terminals.automaticRunBusy()){events.fail("Another command is running");discard(prepared);editor.notifyUser("Runner not started","Another command is running.",false);return;}
+                if(editor.terminals.automaticRunBusy()){events.fail("Another command is running");RunnerProcess.discardAsync(prepared);editor.notifyUser("Runner not started","Another command is running.",false);return;}
                 String title=mode==ProjectRunner.Mode.DEBUG?DEBUG_TITLE+selected.title():mode+" - "+selected.title();
-                active=new Active(selected,events);editor.terminals.executeRunner(root,title,RunnerProcess.command(prepared),Map.of(),events);
+                active=new Active(selected,events);editor.terminals.executeRunner(root,title,prepared,Map.of(),events);
             });
         });
         return true;
@@ -261,5 +261,5 @@ final class ProjectRunners {
         try{return root.equals(canonical(editor.projectDirectory()));}
         catch(IOException|RuntimeException ex){return false;}
     }
-    private static void discard(Path path){if(path!=null)try{Files.deleteIfExists(path);}catch(IOException ignored){}}
+
 }

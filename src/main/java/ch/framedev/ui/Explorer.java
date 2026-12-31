@@ -164,7 +164,7 @@ class Explorer extends JScrollPane {
                         var item = tree.getPathForLocation(e.getX(), e.getY());
                         if (item != null
                                 && item.getLastPathComponent() instanceof Entry entry
-                                && Files.isRegularFile(entry.path)) open.accept(entry.path);
+                                && !entry.directory) open.accept(entry.path);
                     }
                 });
         setViewportView(tree);

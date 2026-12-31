@@ -92,15 +92,19 @@ final class NativeFolders {
                     else if(choice.error()!=null)SwingUtilities.invokeLater(()->{
                         if(editor.isDisplayable())editor.notifyUser("Windows picker failed",choice.error(),true,"Use alternate picker",fallback);
                     });
-                    else if(choice.path()!=null)SwingUtilities.invokeLater(()->{
+                    else if(choice.path()!=null){
                         Path path=choice.path();
-                        if(!editor.isDisplayable())return;
-                        if(folderMode?Files.isDirectory(path):Files.isRegularFile(path))selected.accept(path);
-                        else editor.status.setText("Selected path no longer exists: "+path);
-                    });
+                        boolean valid=folderMode?Files.isDirectory(path):Files.isRegularFile(path);
+                        SwingUtilities.invokeLater(()->{
+                            if(!editor.isDisplayable())return;
+                            if(valid)selected.accept(path);
+                            else editor.status.setText("Selected path no longer exists: "+path);
+                        });
+                    }
                 }else if (code == 0 && !result.isBlank()) {
                     Path folder = Path.of(result);
-                    SwingUtilities.invokeLater(() -> { if (editor.isDisplayable() && (folderMode ? Files.isDirectory(folder) : Files.isRegularFile(folder))) selected.accept(folder); });
+                    boolean valid=folderMode?Files.isDirectory(folder):Files.isRegularFile(folder);
+                    SwingUtilities.invokeLater(() -> { if (editor.isDisplayable() && valid) selected.accept(folder); });
                 } else if (code > 1) SwingUtilities.invokeLater(fallback);
             } catch (Exception ex) { SwingUtilities.invokeLater(fallback); }
         });

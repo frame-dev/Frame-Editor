@@ -103,6 +103,39 @@ public final class Runners {
         throw new NoSuchFileException(program, null, hint);
     }
 
+    /** Resolve a bare executable using an explicitly selected run-profile PATH.
+     * Do not search the project working directory, shell expansions or the host
+     * PATH when the profile deliberately replaces it. Explicit paths and profiles
+     * without a PATH override keep the ordinary validated resolver. */
+    public static Path executable(String program,Map<String,String> profileEnvironment)throws IOException {
+        boolean windows=File.separatorChar=='\\';
+        String profilePath=null;
+        for(var entry:profileEnvironment.entrySet()){
+            boolean isPath=windows?entry.getKey().equalsIgnoreCase("PATH"):entry.getKey().equals("PATH");
+            if(isPath){
+                if(profilePath!=null)throw new IOException("Duplicate PATH in run configuration");
+                profilePath=entry.getValue();
+            }
+        }
+        Path requested=Path.of(Platform.expandEnvironment(program));
+        if(profilePath==null||requested.isAbsolute()||requested.getParent()!=null)return executable(program);
+        var names=program.equals("python3")?List.of("python3","python"):List.of(requested.toString());
+        for(String entry:profilePath.split(java.util.regex.Pattern.quote(File.pathSeparator),-1)){
+            if(entry.isBlank())continue;
+            try{
+                // Windows PATH commonly encloses a directory containing spaces in quotes.
+                if(windows&&entry.length()>=2&&entry.startsWith("\"")&&entry.endsWith("\""))entry=entry.substring(1,entry.length()-1);
+                Path directory=Path.of(entry);
+                if(!directory.isAbsolute())continue;
+                for(String name:names)for(String candidate:executableNames(name,windows)){
+                    Path file=directory.resolve(candidate);
+                    if(available(file))return file.toAbsolutePath().normalize();
+                }
+            }catch(InvalidPathException ignored){}
+        }
+        throw new NoSuchFileException(program,null,"Executable missing from the run profile's PATH. Use an absolute executable or add its absolute directory to the profile.");
+    }
+
     static List<String> executableNames(String name, boolean windows) {
         if (!windows || name.toLowerCase(Locale.ROOT).matches(".*\\.(exe|cmd|bat|com)$"))
             return List.of(name);
