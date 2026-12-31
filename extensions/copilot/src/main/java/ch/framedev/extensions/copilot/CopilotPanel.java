@@ -1,6 +1,7 @@
 package ch.framedev.extensions.copilot;
 
 import ch.framedev.assistant.ProjectEditSession;
+import ch.framedev.assistant.ProjectReviewDialog;
 import ch.framedev.extensions.ExtensionContext;
 import javax.swing.*;
 import java.awt.*;
@@ -60,6 +61,7 @@ final class CopilotPanel extends JPanel implements AutoCloseable {
     private void update(){
         login.setEnabled(!busy&&!signedIn);logout.setEnabled(!busy&&signedIn);files.setEnabled(!busy&&pending==null);
         send.setEnabled(!busy&&signedIn&&pending==null);stop.setEnabled(busy&&pending==null);mode.setEnabled(!busy&&pending==null);
+        reviewButton.setText(review==null ? "Review changes" : "Review changes ("+review.changes().size()+")");
         reviewButton.setEnabled(!busy&&pending!=null);discard.setEnabled(!busy&&pending!=null);
     }
     private <T> void run(Callable<T> work,java.util.function.Consumer<T> completed){
@@ -121,19 +123,25 @@ final class CopilotPanel extends JPanel implements AutoCloseable {
     private void showReview(){
         if(pending==null||review==null)return;
         if(review.changes().isEmpty()){discard();return;}
-        JList<ProjectEditSession.Change> list=new JList<>(review.changes().toArray(ProjectEditSession.Change[]::new));
-        list.setCellRenderer((l,c,i,s,f)->new DefaultListCellRenderer().getListCellRendererComponent(l,c.kind()+" "+c.relativePath(),i,s,f));
-        JTextArea before=new JTextArea(),after=new JTextArea();for(JTextArea t:List.of(before,after)){t.setEditable(false);t.setFont(new Font(Font.MONOSPACED,Font.PLAIN,12));}
-        JSplitPane diff=new JSplitPane(JSplitPane.HORIZONTAL_SPLIT,new JScrollPane(before),new JScrollPane(after));diff.setResizeWeight(.5);
-        list.addListSelectionListener(e->{var c=list.getSelectedValue();if(c!=null){before.setText(c.before());after.setText(c.after());before.setCaretPosition(0);after.setCaretPosition(0);}});
-        list.setSelectedIndex(0);
-        JPanel view=new JPanel(new BorderLayout());view.add(new JLabel("Before (left) · Proposed (right) — review all changes before applying"),BorderLayout.NORTH);view.add(new JScrollPane(list),BorderLayout.WEST);view.add(diff,BorderLayout.CENTER);view.setPreferredSize(new Dimension(860,450));
-        if(JOptionPane.showConfirmDialog(this,view,"Review "+review.changes().size()+" file change(s)",JOptionPane.OK_CANCEL_OPTION,JOptionPane.PLAIN_MESSAGE)!=JOptionPane.OK_OPTION)return;
-        if(JOptionPane.showConfirmDialog(this,"Apply exactly these reviewed changes to the project? Tests will not be run automatically.","Apply changes",JOptionPane.YES_NO_OPTION)==JOptionPane.YES_OPTION){
-            ProjectEditSession s=pending;var r=review;Set<Path> dirty=Set.copyOf(context.dirtyDocumentPaths());
-            // Bounded, local writes only. Keep the EDT occupied for the atomic reviewed apply so no buffer can become dirty between validation and write.
-            try{s.apply(r,dirty);pending=null;review=null;status.setText("Applied "+r.changes().size()+" change(s)");output.append("\nApplied reviewed changes. Run tests from Frame when ready.\n");Thread.startVirtualThread(()->{try{s.close();}catch(Exception ignored){}});update();}catch(Exception ex){status.setText("Apply failed · "+CopilotBackend.redact(ex.getMessage()));}
-        }
+        var session=pending;var reviewed=review;
+        if(!Objects.equals(selectedRoot,context.projectFolder())){status.setText("Return to the original project to review or discard the proposal.");return;}
+        var decision=ProjectReviewDialog.show(this,"Review GitHub Copilot changes",reviewed);
+        // Modal review dispatches other UI events: verify the proposal and owner
+        // are still current before any project write.
+        if(closed||pending!=session||review!=reviewed)return;
+        if(decision.action()==ProjectReviewDialog.Action.CLOSE)return;
+        if(decision.action()==ProjectReviewDialog.Action.DISCARD){discard();return;}
+        if(!Objects.equals(selectedRoot,context.projectFolder())){status.setText("Project changed; return to the original project before applying.");return;}
+        try{
+            // Keep the EDT occupied for bounded atomic apply so no editor buffer
+            // can become dirty between validation and the actual write.
+            session.applySelected(reviewed,decision.selected(),Set.copyOf(context.dirtyDocumentPaths()));
+            pending=null;review=null;
+            status.setText("Applied "+decision.selected().size()+" selected change(s)");
+            output.append("\nApplied "+decision.selected().size()+" selected change(s). Unselected files were left unchanged. Run tests from Frame when ready.\n");
+            Thread.startVirtualThread(()->{try{session.close();}catch(Exception ignored){}});
+            update();
+        }catch(Exception ex){status.setText("Apply failed - "+CopilotBackend.redact(ex.getMessage()));}
     }
     private void discard(){var s=pending;pending=null;review=null;if(s!=null)run(()->{s.close();return true;},ignored->status.setText("Proposal discarded"));update();}
     private void discardCompleted(){var s=completedProposal;completedProposal=null;if(s!=null)Thread.startVirtualThread(()->{try{s.close();}catch(Exception ignored){}});}
