@@ -3,7 +3,7 @@
 - Check for Performance fixes
 - Check for Stability Issues
 
-Status: Frame Editor 1.0.4 Build 27 was officially published on 2026-12-31 following explicit user approval and successful required platform validation: https://github.com/frame-dev/Frame-Editor/releases/tag/v1.0.4-build.27. Unchecked exploratory performance and compatibility items remain documented rather than claiming unverified results.
+Status: Frame Editor 1.0.4 Build 27 was officially published on 2026-12-31 following explicit user approval and successful required platform validation: <https://github.com/frame-dev/Frame-Editor/releases/tag/v1.0.4-build.27>. Unchecked exploratory performance and compatibility items remain documented rather than claiming unverified results.
 
 ## Performance
 
@@ -165,7 +165,7 @@ Structure gains reproduce on Debian; mixed reused-profile typing results require
 
 ### GitHub cross-platform benchmark, Build 26 source
 
-Three alternating paired synthetic runs per fixture. Full reports: https://github.com/frame-dev/Frame-Editor/actions/runs/53005547098. These are comparative measurements, not pass/fail speed promises.
+Three alternating paired synthetic runs per fixture. Full reports: <https://github.com/frame-dev/Frame-Editor/actions/runs/53005547098>. These are comparative measurements, not pass/fail speed promises.
 
 | 8,000-symbol structure panel | Baseline EDT | Candidate EDT | Baseline ready | Candidate ready |
 | --- | ---: | ---: | ---: | ---: |
@@ -175,4 +175,4 @@ Three alternating paired synthetic runs per fixture. Full reports: https://githu
 
 Filter result readiness is slower (Windows 3.55 to 7.87 ms, macOS 4.64 to 25.71 ms, Ubuntu 3.30 to 6.79 ms), while EDT responsiveness improves. Fresh 372k-character typing median: Windows 5.66 to 7.91 ms, macOS 6.86 to 7.40 ms, Ubuntu 4.46 to 5.09 ms. Reused macOS profile shows slower constructor (1736.89 to 2293.62 ms) and edit pair (7.31 to 9.41 ms); Windows and Ubuntu reused large editing improve modestly. Investigate these mixed timings in future optimization, no general speedup claim. Profile size is unchanged for like-for-like large reused fixtures on all platforms.
 
-- [x] Build 27 final release verified: all three required platform jobs and Publish job succeeded; latest regular release, not a draft/prerelease. 27 release assets including 20 individual extension JARs, extension ZIP/index, four platform archives and SHA256SUMS.txt. https://github.com/frame-dev/Frame-Editor/actions/runs/53009386921
+- [x] Build 27 final release verified: all three required platform jobs and Publish job succeeded; latest regular release, not a draft/prerelease. 27 release assets including 20 individual extension JARs, extension ZIP/index, four platform archives and SHA256SUMS.txt. <https://github.com/frame-dev/Frame-Editor/actions/runs/53009386921>
