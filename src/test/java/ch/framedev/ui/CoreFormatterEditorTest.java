@@ -8,6 +8,7 @@ import javax.swing.*;
 import java.awt.GraphicsEnvironment;
 import java.nio.file.*;
 import java.util.List;
+import java.util.ArrayList;
 import java.util.concurrent.*;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -30,6 +31,29 @@ class CoreFormatterEditorTest {
     private static void await(Callable<Boolean> condition,String failure) throws Exception {
         long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
         while(!edt(condition)) {if(System.nanoTime()>deadline)fail(failure);Thread.sleep(30);}
+    }
+    // The shared status label is transient: caret and workspace callbacks may
+    // replace it between polls. Observe the actual format completion event as
+    // well as the dirty buffer and exact content, not a persistent label.
+    private static final class FormatObservation implements AutoCloseable {
+        private final Editor editor;
+        private final List<String> messages = new ArrayList<>();
+        private final java.beans.PropertyChangeListener listener;
+        FormatObservation(Editor editor, boolean refreshAfterResult) throws Exception {
+            this.editor = editor;
+            listener = event -> {
+                String message = String.valueOf(event.getNewValue());
+                messages.add(message);
+                if (refreshAfterResult && message.startsWith("Formatted"))
+                    SwingUtilities.invokeLater(editor::status);
+            };
+            edt(() -> { editor.status.addPropertyChangeListener("text", listener); return null; });
+        }
+        boolean saw(String prefix) { return messages.stream().anyMatch(message -> message.startsWith(prefix)); }
+        String details() throws Exception { return edt(() -> messages.toString()); }
+        @Override public void close() throws Exception {
+            edt(() -> { editor.status.removePropertyChangeListener("text", listener); return null; });
+        }
     }
     @Test void yamlIndentMigratesAndUsesSpacesForRealTabAndAutoIndent(@TempDir Path project) throws Exception {
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
@@ -76,12 +100,17 @@ class CoreFormatterEditorTest {
             DocumentTab one=edt(()->{editor.open(y1);assertEquals("Spaces: 2",editor.indentation.getText());return editor.current();});
             DocumentTab two=edt(()->{editor.open(y2);chooseWidth(editor,"1 space");assertEquals("Spaces: 1",editor.indentation.getText());
                 assertEquals(1,one.area.getTabSize());assertEquals(1,editor.current().area.getTabSize());return editor.current();});
-            edt(()->{editor.select(one);editor.actions.get("format").actionPerformed(null);return null;});
-            await(()->one.dirty&&editor.status.getText().startsWith("Formatted"),"One-space YAML format failed");
+            try (var result = new FormatObservation(editor,false)) {
+                edt(()->{editor.select(one);editor.actions.get("format").actionPerformed(null);return null;});
+                await(()->one.dirty&&result.saw("Formatted"),"One-space YAML format failed");
+            }
             String formattedYaml=edt(one.area::getText); assertTrue(formattedYaml.contains("\n nested:\n  enabled: true"),formattedYaml);
             edt(()->{editor.open(xml);assertEquals("Spaces: 2",editor.indentation.getText());chooseWidth(editor,"3 spaces");assertEquals("Spaces: 3",editor.indentation.getText());return null;});
-            DocumentTab xmlTab=edt(()->{var d=editor.current();editor.actions.get("format").actionPerformed(null);return d;});
-            await(()->xmlTab.dirty&&editor.status.getText().startsWith("Formatted"),"Three-space XML format failed");
+            DocumentTab xmlTab=edt(editor::current);
+            try (var result = new FormatObservation(editor,false)) {
+                edt(()->{editor.actions.get("format").actionPerformed(null);return null;});
+                await(()->xmlTab.dirty&&result.saw("Formatted"),"Three-space XML format failed");
+            }
             assertTrue(edt(xmlTab.area::getText).contains("\n   <modelVersion>"));
             edt(()->{editor.open(java);assertEquals("Spaces: 4",editor.indentation.getText());editor.open(text);assertEquals("Tabs: 4",editor.indentation.getText());
                 chooseWidth(editor,"2 spaces");assertEquals("Spaces: 2",editor.indentation.getText());assertEquals(1,two.area.getTabSize());return null;});
@@ -124,8 +153,12 @@ class CoreFormatterEditorTest {
             };
             for(String[] row:examples){
                 Path file=Files.writeString(project.resolve(row[0]),row[2]);
-                DocumentTab tab=edt(()->{editor.open(file);var d=editor.current();assertEquals(row[1],d.language);editor.actions.get("format").actionPerformed(null);return d;});
-                await(()->tab.dirty && editor.status.getText().startsWith("Formatted"),"Format Document failed for "+row[0]);
+                DocumentTab tab=edt(()->{editor.open(file);var d=editor.current();assertEquals(row[1],d.language);return d;});
+                try (var result = new FormatObservation(editor,true)) {
+                    edt(()->{editor.actions.get("format").actionPerformed(null);return null;});
+                    try { await(()->tab.dirty && result.saw("Formatted"),"Format Document failed for "+row[0]); }
+                    catch (AssertionError failure) { throw new AssertionError(failure.getMessage()+"; observed status: "+result.details()+"; buffer: "+edt(tab.area::getText),failure); }
+                }
                 String output=edt(tab.area::getText);
                 assertTrue(output.contains(row[3]),output);
                 assertEquals(row[2],Files.readString(file),"Formatter must not silently save");
@@ -137,8 +170,11 @@ class CoreFormatterEditorTest {
             for(String[] row:invalid){
                 Path file=Files.writeString(project.resolve(row[0]),row[1]);
                 int prior=edt(()->editor.notifications.history().size());
-                DocumentTab tab=edt(()->{editor.open(file);var d=editor.current();editor.actions.get("format").actionPerformed(null);return d;});
-                await(()->editor.notifications.history().size()>prior && editor.status.getText().startsWith("Formatting failed"),"Missing invalid formatter diagnostic for "+row[0]);
+                DocumentTab tab=edt(()->{editor.open(file);return editor.current();});
+                try (var result = new FormatObservation(editor,false)) {
+                    edt(()->{editor.actions.get("format").actionPerformed(null);return null;});
+                    await(()->editor.notifications.history().size()>prior && result.saw("Formatting failed"),"Missing invalid formatter diagnostic for "+row[0]);
+                }
                 assertEquals(row[1],edt(tab.area::getText));assertFalse(edt(()->tab.dirty));
                 assertEquals(row[1],Files.readString(file));
                 edt(()->{editor.removeTab(tab);return null;});
