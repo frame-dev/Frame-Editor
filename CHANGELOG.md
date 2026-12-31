@@ -30,6 +30,8 @@
 
 - Render What's New release notes with the safe theme-aware Markdown view, including headings, lists and fenced code blocks, while preserving the once-per-release display and manual reopen.
 
+- Discover installed Maven from the host PATH, distinguish sandbox-hidden tools from missing installations, and request an exact scoped directory read or one-time command approval when needed. Cancel a stuck Codex operation without blocking the editor, reject pending permission prompts, and clean the isolated stage only after owned process termination is confirmed.
+
 ### Language tooling and indentation
 - Improve completion rows with themed symbol-kind badges and language-server-provided signatures, parameter types, return/detail text and full tooltips. Preserve original completion insertion and keyboard navigation.
 - Fix JSON and YAML managed Node startup on Debian and schema completion matching for quoted values. Verify real separate LSPs, schema diagnostics and Ctrl+Space actions.
