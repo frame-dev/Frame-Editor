@@ -25,7 +25,8 @@ final class Notifications {
     private final JPanel center = new JPanel(new BorderLayout(8, 8));
     private final Timer timeout = new Timer(11000, e -> dismiss());
     private int unread;
-    private boolean closed;
+    private boolean closed,pendingToast;
+    private final ComponentAdapter windowVisibility=new ComponentAdapter(){@Override public void componentShown(ComponentEvent e){if(pendingToast&&!closed&&latest!=null)showToast(latest);}};
     private Notice latest;
     private final ComponentAdapter resize = new ComponentAdapter() {
         @Override public void componentResized(ComponentEvent e) { position(); }
@@ -40,12 +41,13 @@ final class Notifications {
         bell.putClientProperty("JButton.buttonType", "toolBarButton");
         card.setName("frameNotification");
         card.setVisible(false);
-        timeout.setRepeats(false);
+        timeout.setRepeats(false);editor.addComponentListener(windowVisibility);
+        center.addHierarchyListener(event->{if((event.getChangeFlags()&HierarchyEvent.SHOWING_CHANGED)!=0&&centerShowing()){dismiss();unread=0;updateBell();}});
         center.setName("notificationCenter");
         center.setBorder(BorderFactory.createEmptyBorder(10,10,10,10));
         var header=new JPanel(new BorderLayout(6,4));header.setOpaque(false);
-        var title=new JLabel("Notifications");title.setFont(title.getFont().deriveFont(Font.BOLD, title.getFont().getSize2D()+2));
-        countLabel.setForeground(UIManager.getColor("Label.disabledForeground"));
+        var title=new JLabel("Notifications");title.setName("notificationCenterTitle");title.setFont(title.getFont().deriveFont(Font.BOLD, title.getFont().getSize2D()+2));
+        countLabel.setName("notificationCount");countLabel.setForeground(UIManager.getColor("Label.disabledForeground"));
         var labels=new JPanel();labels.setOpaque(false);labels.setLayout(new BoxLayout(labels,BoxLayout.Y_AXIS));
         labels.add(title);labels.add(countLabel);
         header.add(labels,BorderLayout.CENTER);
@@ -72,11 +74,11 @@ final class Notifications {
         var edge=UIManager.getColor("Component.borderColor");if(edge==null)edge=Color.GRAY;
         item.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(edge,1,true),BorderFactory.createEmptyBorder(9,10,9,10)));
         var title=new JLabel();title.putClientProperty("html.disable",true);title.setText((n.error?"Error  |  ":"Info  |  ")+n.title+(n.repeats>1?" ("+n.repeats+")":""));
-        title.setFont(title.getFont().deriveFont(Font.BOLD));
+        title.setName(n.error?"notificationErrorTitle":"notificationTitle");title.setFont(title.getFont().deriveFont(Font.BOLD));
         title.setToolTipText("Notification: "+n.title);
         if(n.error&&UIManager.getColor("Actions.Red")!=null)title.setForeground(UIManager.getColor("Actions.Red"));
         var time=new JLabel(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss").withZone(java.time.ZoneId.systemDefault()).format(n.time));
-        var small=UIManager.getColor("Label.disabledForeground");if(small!=null)time.setForeground(small);
+        time.setName("notificationTime");var small=UIManager.getColor("Label.disabledForeground");if(small!=null)time.setForeground(small);
         var labels=new JPanel();labels.setOpaque(false);labels.setLayout(new BoxLayout(labels,BoxLayout.Y_AXIS));labels.add(title);labels.add(time);
         var header=new JPanel(new BorderLayout(6,0));header.setOpaque(false);header.add(labels,BorderLayout.CENTER);
         var remove=new JButton("×");remove.setName("dismissHistoryNotice");remove.setToolTipText("Remove this notification");remove.getAccessibleContext().setAccessibleName("Remove notification");remove.putClientProperty("JButton.buttonType","toolBarButton");
@@ -125,11 +127,49 @@ final class Notifications {
         history.addFirst(latest);
         while (history.size() > 100) history.removeLast();
         updateBell();
-        if (center.isShowing()) refreshHistory();
-        render(latest);
+        if(centerShowing()){refreshHistory();unread=0;updateBell();dismiss();}
+        else showToast(latest);
     }
 
     private void updateBell() { bell.setText(unread == 0 ? "Notifications" : "Notifications (" + unread + ")"); }
+
+    private boolean centerShowing(){return center.isShowing()&&center.getWidth()>0&&center.getHeight()>0;}
+    private void showToast(Notice n){
+        if(centerShowing()){dismiss();return;}
+        if(!editor.isShowing()||editor.getLayeredPane().getWidth()<=0){pendingToast=true;return;}
+        pendingToast=false;render(n);
+    }
+
+    private Color palette(String key,Color fallback){return editor.config==null?fallback:editor.config.theme.color(key);}
+    private static Color mix(Color first,Color second,double amount){
+        return new Color((int)(first.getRed()*(1-amount)+second.getRed()*amount),(int)(first.getGreen()*(1-amount)+second.getGreen()*amount),(int)(first.getBlue()*(1-amount)+second.getBlue()*amount));
+    }
+    private void styleCenter(Component component,Color bg,Color fg){
+                if(component instanceof JLabel label){
+            Color tone=fg;
+            if("notificationTime".equals(label.getName())||"notificationCount".equals(label.getName()))tone=mix(bg,fg,.75);
+            if("notificationErrorTitle".equals(label.getName())&&UIManager.getColor("Actions.Red")!=null)tone=UIManager.getColor("Actions.Red");
+            label.setForeground(tone);
+        }
+        if(component instanceof JButton button){
+            button.setForeground(fg);button.setBackground(mix(bg,fg,.10));
+            button.putClientProperty("JButton.buttonType","toolBarButton");
+        }
+        if(component instanceof JPanel panel&&"notificationHistoryCard".equals(panel.getName())){
+            panel.setBackground(mix(bg,fg,.065));panel.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(mix(bg,fg,.24),1,true),BorderFactory.createEmptyBorder(10,11,10,11)));
+        }
+        if(component instanceof Container container)for(Component child:container.getComponents())styleCenter(child,bg,fg);
+    }
+    void applyTheme(){
+        SwingUtilities.updateComponentTreeUI(center);
+        refreshHistory();
+        if(card.isVisible()&&latest!=null)render(latest);
+    }
+    private void applyCenterPalette(){
+        Color bg=palette("sidebar",UIManager.getColor("Panel.background")),fg=palette("foreground",UIManager.getColor("Label.foreground"));
+        if(bg!=null&&fg!=null){center.setBackground(bg);styleCenter(center,bg,fg);}
+    }
 
     private void render(Notice n) {
         card.removeAll();
@@ -180,8 +220,11 @@ final class Notifications {
             editor.getLayeredPane().add(card, JLayeredPane.POPUP_LAYER);
             editor.getLayeredPane().addComponentListener(resize);
         }
+        var layer=editor.getLayeredPane();
+        layer.setLayer(card,JLayeredPane.POPUP_LAYER.intValue()+10,0);
+        layer.moveToFront(card);
         position();
-        card.setVisible(true); card.revalidate(); card.repaint();
+        card.setVisible(true); card.revalidate(); layer.repaint(card.getBounds());
         timeout.setInitialDelay(n.error ? 16000 : 11000); timeout.restart();
     }
 
@@ -206,20 +249,20 @@ final class Notifications {
         int height = Math.min(desired, Math.max(75, h - 35));
         card.setBounds(Math.max(0, w - width - 12), Math.max(0, h - height - 32), width, height);
     }
-    private void dismiss() { timeout.stop(); card.setVisible(false); }
+    private void dismiss() { pendingToast=false;timeout.stop();card.setVisible(false); }
     private void refreshHistory() {
         cards.removeAll();countLabel.setText(history.size()+" notification"+(history.size()==1?"":"s"));clearAll.setEnabled(!history.isEmpty());
         if(history.isEmpty()){var empty=new JLabel("You're all caught up.");empty.setBorder(BorderFactory.createEmptyBorder(12,2,12,2));empty.setAlignmentX(Component.LEFT_ALIGNMENT);cards.add(empty);}
         else for(Notice notice:history){cards.add(historyCard(notice));cards.add(Box.createVerticalStrut(8));}
-        cards.revalidate();cards.repaint();
+        applyCenterPalette();cards.revalidate();cards.repaint();
     }
     private void show() {
         dismiss(); unread = 0; updateBell(); refreshHistory();
         if(!editor.terminals.docks.hasPreference("Notifications"))editor.terminals.docks.pin("Notifications",DockManager.Position.RIGHT);
-        editor.terminals.panel("Notifications", center);
+        SwingUtilities.updateComponentTreeUI(center);editor.terminals.panel("Notifications", center);applyCenterPalette();
     }
     void close() {
-        closed = true; dismiss();
+        closed = true; dismiss();editor.removeComponentListener(windowVisibility);
         editor.getLayeredPane().removeComponentListener(resize);
         if (card.getParent() != null) card.getParent().remove(card);
         history.clear(); cards.removeAll();

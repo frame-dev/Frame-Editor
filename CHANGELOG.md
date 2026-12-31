@@ -24,6 +24,8 @@
 
 - Dock the notification center on the right by default with a vertical, scrollable card history, per-notice removal, copy/action controls and Clear all. Transient toasts remain in the bottom-right corner.
 
+- Make notification colors follow light/dark themes and keep startup/hidden-center toasts visible; suppress duplicates only when the Notification Center is actually visible. Search Everywhere recognizes two short Shift press/release taps without responding to held-key autorepeat.
+
 ### Language tooling and indentation
 - Improve completion rows with themed symbol-kind badges and language-server-provided signatures, parameter types, return/detail text and full tooltips. Preserve original completion insertion and keyboard navigation.
 - Fix JSON and YAML managed Node startup on Debian and schema completion matching for quoted values. Verify real separate LSPs, schema diagnostics and Ctrl+Space actions.

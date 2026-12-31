@@ -543,6 +543,7 @@ public class Editor extends JFrame {
         if (workspace.getBottomComponent() == null) SwingUtilities.updateComponentTreeUI(terminals);
         terminals.apply(t);
         tests.applyTheme(t);
+        notifications.applyTheme();
     }
 
     private void bindShortcuts(DocumentTab d) {
