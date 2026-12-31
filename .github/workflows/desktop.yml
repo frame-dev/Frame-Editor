@@ -139,7 +139,13 @@ jobs:
           python -B scripts/test_cleanup_release_drafts.py
       - name: Verify native archive integrity and contents
         run: python scripts/release_metadata.py verify
+      - name: Build and verify optional extensions (Linux)
+        if: runner.os == 'Linux'
+        env:
+          FRAME_TEST_CODEX_NATIVE: 'true'
+        run: xvfb-run -a -s '-screen 0 1440x1000x24' mvn -B -f extensions/pom.xml package
       - name: Build and verify optional extensions
+        if: runner.os != 'Linux'
         env:
           FRAME_TEST_CODEX_NATIVE: 'true'
         run: mvn -B -f extensions/pom.xml package
