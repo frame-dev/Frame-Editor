@@ -17,6 +17,8 @@ final class CodexProcess implements AutoCloseable {
     private final java.util.concurrent.atomic.AtomicLong ids=new java.util.concurrent.atomic.AtomicLong();
     private final Consumer<JsonObject> events;
     private volatile boolean closing,readerEnded;
+    private final java.util.concurrent.atomic.AtomicBoolean stopStarted=new java.util.concurrent.atomic.AtomicBoolean();
+    private final CompletableFuture<Boolean> stopped=new CompletableFuture<>();
     private volatile java.util.function.Function<JsonObject,CompletableFuture<JsonObject>> approvalHandler;
     void approvalHandler(java.util.function.Function<JsonObject,CompletableFuture<JsonObject>> handler){approvalHandler=handler;}
     boolean connected(){return !closing&&!readerEnded&&process.isAlive();}
@@ -94,11 +96,13 @@ final class CodexProcess implements AutoCloseable {
         try{send(reply);}catch(IOException ignored){}
     }
     synchronized void send(JsonObject message)throws IOException {
+        if(closing)throw new IOException("Codex connection closed.");
         writer.write(JSON.toJson(message));writer.newLine();writer.flush();
     }
     CompletableFuture<JsonObject> request(String method,Map<String,?> params) {
         long id=ids.incrementAndGet();var future=new CompletableFuture<JsonObject>();
         pending.put(id,future);
+        if(closing){pending.remove(id);future.completeExceptionally(new IOException("Codex connection closed."));return future;}
         var message=new JsonObject();message.addProperty("id",id);message.addProperty("method",method);message.add("params",JSON.toJsonTree(params));
         try{send(message);}catch(IOException failure){pending.remove(id);future.completeExceptionally(failure);}
         return future.orTimeout(35,TimeUnit.SECONDS).whenComplete((r,f)->pending.remove(id));
@@ -179,11 +183,34 @@ final class CodexProcess implements AutoCloseable {
         if(System.getProperty("os.name","").toLowerCase(Locale.ROOT).contains("win"))command.addAll(List.of("-c","windows.sandbox=\"mxc\""));
         return List.copyOf(command);
     }
-    @Override public void close() {
+    /** Terminate the owned process tree, and fail pending requests without waiting for EOF.
+     * Concurrent callers share one termination result. Never call this from the EDT. */
+    boolean stopAndWait() {
         closing=true;
-        try{writer.close();}catch(IOException ignored){}
-        var children=process.descendants().toList();
-        children.forEach(ProcessHandle::destroyForcibly);process.destroyForcibly();
-        try { process.waitFor(2,TimeUnit.SECONDS); } catch(InterruptedException interrupted){Thread.currentThread().interrupt();}
+        approvalHandler=null;
+        pending.values().forEach(f->f.completeExceptionally(new IOException("Codex connection closed.")));
+        pending.clear();
+        if(stopStarted.compareAndSet(false,true)){
+            boolean dead=false;
+            try {
+                var children=process.descendants().toList();
+                // Stop both parent and its captured descendants before touching the
+                // writer, whose lock can be held by a blocked pipe write.
+                children.forEach(ProcessHandle::destroyForcibly);
+                process.destroyForcibly();
+                long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+                while(System.nanoTime()<deadline&&(process.isAlive()||children.stream().anyMatch(ProcessHandle::isAlive))){
+                    children.stream().filter(ProcessHandle::isAlive).forEach(ProcessHandle::destroyForcibly);
+                    if(process.isAlive())process.destroyForcibly();
+                    Thread.sleep(25);
+                }
+                dead=!process.isAlive()&&children.stream().noneMatch(ProcessHandle::isAlive);
+            }catch(InterruptedException ex){Thread.currentThread().interrupt();}
+            catch(RuntimeException failure){/* retain staged workspace if termination cannot be established */}
+            finally{stopped.complete(dead);}
+        }
+        try{return stopped.get(6,TimeUnit.SECONDS);}
+        catch(Exception failure){if(failure instanceof InterruptedException)Thread.currentThread().interrupt();return false;}
     }
+    @Override public void close(){ stopAndWait(); }
 }
