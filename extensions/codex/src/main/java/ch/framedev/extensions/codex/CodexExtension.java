@@ -379,9 +379,16 @@ public final class CodexExtension implements FrameExtension {
             if(!sameProject(proposal.root())){state.setText("Project changed; reopen the original project before applying.");return;}
             try{
                 proposal.session().applySelected(proposal.review(),decision.selected(),context.dirtyDocumentPaths());
-                int accepted=decision.selected().size();pendingReview=null;discard(proposal.session());
-                state.setText("Applied "+accepted+" selected file change(s). Unselected changes discarded.");
-                append("\n[Applied "+accepted+" selected file change(s).]\n");
+                int accepted=decision.selected().size();
+                var expected=new LinkedHashMap<Path,String>();
+                proposal.review().changes().stream().filter(change->decision.selected().contains(change.relativePath())).forEach(change->expected.put(change.relativePath(),change.after()));
+                ExtensionContext.AppliedRefresh refresh;
+                try{refresh=context.refreshAppliedFiles(proposal.root(),expected);}
+                catch(RuntimeException failure){refresh=new ExtensionContext.AppliedRefresh(0,List.copyOf(expected.keySet()));}
+                pendingReview=null;discard(proposal.session());
+                String detail="Applied "+accepted+" selected file change(s). "+refresh.refreshed()+" open tab(s) updated."
+                        +(refresh.skipped().isEmpty()?"":" "+refresh.skipped().size()+" refresh conflict(s); buffers preserved.");
+                state.setText(detail);append("\n["+detail+"]\n");
                         }catch(Exception failure){
                 String detail=reviewApplyFailure(failure);
                 state.setText(detail);append("\n["+detail+"]\n");

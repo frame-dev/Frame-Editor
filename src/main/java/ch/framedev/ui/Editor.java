@@ -1189,6 +1189,45 @@ public class Editor extends JFrame {
         }
     }
 
+    ch.framedev.extensions.ExtensionContext.AppliedRefresh refreshAppliedFiles(Path project,java.util.Map<Path,String> contents){
+        if(!SwingUtilities.isEventDispatchThread())throw new IllegalStateException("Refresh requires EDT");
+        var skipped=new java.util.ArrayList<Path>();int refreshed=0;boolean changed=false;
+        Path root;
+        try{
+            root=project.toRealPath();
+            if(!root.equals(projectDirectory().toRealPath()))throw new IOException("Project changed");
+        }catch(IOException|RuntimeException failure){return new ch.framedev.extensions.ExtensionContext.AppliedRefresh(0,java.util.List.copyOf(contents.keySet()));}
+        for(var entry:contents.entrySet()){
+            Path relative=entry.getKey();String expected=entry.getValue();
+            try{
+                if(relative==null||relative.isAbsolute()||!relative.equals(relative.normalize())||relative.startsWith("..")||relative.toString().isBlank()||expected==null)
+                    throw new IOException("Invalid applied path");
+                Path target=root.resolve(relative).normalize();
+                if(!target.startsWith(root)||!Files.isRegularFile(target,LinkOption.NOFOLLOW_LINKS)||!target.equals(target.toRealPath()))
+                    throw new IOException("Applied path changed");
+                byte[] bytes=expected.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                if(bytes.length>512*1024||Files.size(target)!=bytes.length)throw new IOException("Applied version changed");
+                var version=TextFileIO.version(target);
+                String fingerprint=java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+                if(!version.exists()||!target.equals(version.target())||!fingerprint.equals(version.sha256()))
+                    throw new IOException("Applied version changed");
+                var open=documents.values().stream().filter(d->target.equals(d.path)).toList();
+                if(open.stream().anyMatch(d->d.dirty||d.readOnly()))throw new IOException("Open buffer is dirty or read only");
+                for(var d:open){
+                    if(!d.reloadAppliedText(expected,version))throw new IOException("Open buffer could not be refreshed");
+                    var tabs=views.group(d);int tab=tabs.indexOfComponent(d.pane);
+                    if(tab>=0)tabs.setTitleAt(tab,d.title());
+                    if(d.server!=null)d.server.saved(d.area.getText());
+                    refreshed++;
+                }
+                servers.fileSaved(target);changed=true;
+                extensions.fileEvent(ch.framedev.extensions.ExtensionContext.WorkspaceEventType.FILE_SAVED,target);
+            }catch(Exception failure){if(relative!=null)skipped.add(relative);}
+        }
+        if(changed){sessions.changed();explorer.refresh(null);status();}
+        return new ch.framedev.extensions.ExtensionContext.AppliedRefresh(refreshed,skipped);
+    }
+
     private void updateTab(DocumentTab d) {
         var tabs = views.group(d);
         int index = tabs.indexOfComponent(d.pane);

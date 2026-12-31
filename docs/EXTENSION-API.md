@@ -566,3 +566,6 @@ notification source. Rich content is bounded to the same 16,000-character
 limit as plain notifications. Actions and posted notices remain scoped to the
 enabled extension lifetime. On hosts without rich support, the default API
 falls back to literal source text.
+## Refreshing accepted external edits
+
+After a reviewed atomic disk transaction, trusted extensions can call `refreshAppliedFiles(Path originalProject, Map<Path,String> expectedContents)` on the UI thread. Only the verified selected post-apply contents refresh existing clean tabs; dirty or independently modified files are returned as skipped. This does not write files. Keep the live project review and approval separate from refresh.

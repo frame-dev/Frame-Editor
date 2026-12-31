@@ -33,7 +33,7 @@ public final class RichContentView {
 
     /** EDT: create a theme-native, read-only view. Content cannot perform actions. */
     public static JTextPane render(NotificationContent content){
-        var pane=new JTextPane();pane.setEditable(false);pane.setName("richContent");
+        var pane=new JTextPane();RichCodeBlock.install(pane);pane.setEditable(false);pane.setName("richContent");
         pane.setOpaque(false);pane.setBorder(BorderFactory.createEmptyBorder(2,2,2,2));
         String source=content.source();if(source.length()>LIMIT)source=source.substring(0,LIMIT)+"…";
         var style=new SimpleAttributeSet();StyleConstants.setFontFamily(style,pane.getFont().getFamily());
@@ -89,6 +89,12 @@ public final class RichContentView {
         for(Rule rule:rules)if(rule.selector.startsWith(".")?element.hasClass(rule.selector.substring(1)):tag.equals(rule.selector.toLowerCase(Locale.ROOT)))
             css(style,rule.declarations);
         css(style,element.attr("style"));
+        if(tag.equals("pre")){
+            var inner=element.selectFirst("code");
+            String language="";
+            if(inner!=null)for(String cls:inner.classNames())if(cls.startsWith("language-")){language=cls.substring(9);break;}
+            RichCodeBlock.append(pane,element.wholeText(),language,style);return;
+        }
         if(tag.equals("li")){
             if(element.parent()!=null&&element.parent().normalName().equals("ol"))add(pane,(element.elementSiblingIndex()+1)+". ",style);
             else add(pane,"• ",style);

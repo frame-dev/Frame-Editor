@@ -1,6 +1,7 @@
 package ch.framedev.assistant;
 
 import org.commonmark.node.*;
+import ch.framedev.ui.RichCodeBlock;
 import org.commonmark.parser.Parser;
 import javax.swing.*;
 import javax.swing.text.*;
@@ -23,7 +24,7 @@ public final class AssistantTranscript extends JTextPane {
     private final String assistant;
     private int dirty=0, total=0;
     public AssistantTranscript(String assistant){
-        this.assistant=assistant;setEditable(false);setName("assistantTranscript");
+        this.assistant=assistant;RichCodeBlock.install(this);setEditable(false);setName("assistantTranscript");
         getAccessibleContext().setAccessibleName(assistant+" conversation");
         setMargin(new Insets(10,12,10,12));refresh.setRepeats(false);
     }
@@ -59,6 +60,7 @@ public final class AssistantTranscript extends JTextPane {
             int offset=first<starts.size()?starts.get(first):doc.getLength();
             if(first==0)offset=0;
             doc.remove(offset,doc.getLength()-offset);
+            doc.setParagraphAttributes(doc.getLength(),0,new SimpleAttributeSet(),true);
             while(starts.size()>first)starts.removeLast();
             for(int i=first;i<messages.size();i++){
                 var message=messages.get(i);starts.add(doc.getLength());
@@ -120,16 +122,6 @@ public final class AssistantTranscript extends JTextPane {
         }
     }
     private void codeBlock(String literal,String language,AttributeSet attrs)throws BadLocationException{
-        var style=code(attrs);
-        if(language!=null&&!language.isBlank()){var label=new SimpleAttributeSet(style);StyleConstants.setBold(label,true);insert(language.strip()+"\n",label);}
-        boolean diff="diff".equalsIgnoreCase(language);
-        if(!diff){insert(literal,style);insert("\n",attrs);return;}
-        boolean dark=getBackground().getRed()+getBackground().getGreen()+getBackground().getBlue()<384;
-        for(String line:literal.split("\\n",-1)){
-            var row=new SimpleAttributeSet(style);
-            if(line.startsWith("+")&&!line.startsWith("+++"))StyleConstants.setForeground(row,dark?new Color(146,220,158):new Color(23,112,51));
-            else if(line.startsWith("-")&&!line.startsWith("---"))StyleConstants.setForeground(row,dark?new Color(255,155,155):new Color(165,38,38));
-            insert(line+"\n",row);
-        }
+        RichCodeBlock.append(this,literal,language,attrs);
     }
 }

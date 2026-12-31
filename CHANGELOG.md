@@ -20,6 +20,8 @@
 
 - Add shared plain-text, Markdown and safe HTML notification content for core and custom extensions. Render local text and constrained CSS styles in both toast and history without executing markup or loading external resources.
 
+- Render fenced code blocks as full-width, padded themed cards with reported language labels and colored diffs. Refresh open clean editor tabs immediately after accepted assistant changes, protecting dirty or independently modified buffers and synchronizing the language server.
+
 ### Language tooling and indentation
 - Improve completion rows with themed symbol-kind badges and language-server-provided signatures, parameter types, return/detail text and full tooltips. Preserve original completion insertion and keyboard navigation.
 - Fix JSON and YAML managed Node startup on Debian and schema completion matching for quoted values. Verify real separate LSPs, schema diagnostics and Ctrl+Space actions.

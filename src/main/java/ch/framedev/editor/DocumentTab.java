@@ -125,6 +125,40 @@ public class DocumentTab {
         dirty = false;
         recoveryOrigin = null;
     }
+    /** Refresh the existing clean tab from an exact approved file version; no disk writes. */
+    public boolean reloadAppliedText(String expected,TextFileIO.Version version){
+        if(dirty||readOnly()||path==null||expected==null||!version.exists()||!path.equals(version.target())
+                ||!HexFormat.of().formatHex(digest(expected)).equals(version.sha256())||expected.indexOf(0)>=0)return false;
+        var caret=area.getCaret();
+        int[] dot=lineColumn(caret.getDot()),mark=lineColumn(caret.getMark());
+        var scroll=pane.getViewport().getViewPosition();
+        completion.hideChildWindows();
+        if(area instanceof CodeArea code)code.clearCarets();
+        bom=expected.startsWith("\uFEFF");
+        newline=expected.contains("\r\n")?"\r\n":expected.contains("\r")?"\r":"\n";
+        String normalized=expected.substring(bom?1:0).replace("\r\n","\n").replace('\r','\n');
+        if(!area.getText().equals(normalized))area.setText(normalized);
+        area.discardAllEdits(); // Old undo entries must not silently resurrect the pre-apply disk contents.
+        savedDigest=digest(expected);stamp=version.modified().toMillis();dirty=false;recoveryOrigin=null;
+        caret.setDot(offset(mark));caret.moveDot(offset(dot));
+        var viewport=pane.getViewport();var view=viewport.getViewSize();var extent=viewport.getExtentSize();
+        viewport.setViewPosition(new java.awt.Point(Math.clamp(scroll.x,0,Math.max(0,view.width-extent.width)),
+                Math.clamp(scroll.y,0,Math.max(0,view.height-extent.height))));
+        return true;
+    }
+    private int[] lineColumn(int at){
+        try{int line=area.getLineOfOffset(at);return new int[]{line,at-area.getLineStartOffset(line)};}
+        catch(javax.swing.text.BadLocationException ex){return new int[]{0,0};}
+    }
+    private int offset(int[] position){
+        try{
+            int line=Math.clamp(position[0],0,Math.max(0,area.getLineCount()-1));
+            int start=area.getLineStartOffset(line),end=Math.min(area.getDocument().getLength(),area.getLineEndOffset(line));
+            if(end>start&&"\n".equals(area.getText(end-1,1)))end--;
+            return Math.clamp(start+position[1],start,end);
+        }catch(javax.swing.text.BadLocationException ex){return 0;}
+    }
+
     public void syntax(Map<String, Language> custom) {
         String name = path == null ? "" : path.getFileName().toString();
         String ext = Formats.extension(name);

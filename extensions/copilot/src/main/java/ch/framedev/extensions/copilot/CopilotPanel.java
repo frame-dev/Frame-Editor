@@ -136,9 +136,15 @@ final class CopilotPanel extends JPanel implements AutoCloseable {
             // Keep the EDT occupied for bounded atomic apply so no editor buffer
             // can become dirty between validation and the actual write.
             session.applySelected(reviewed,decision.selected(),Set.copyOf(context.dirtyDocumentPaths()));
+            var expected=new LinkedHashMap<Path,String>();
+            reviewed.changes().stream().filter(change->decision.selected().contains(change.relativePath())).forEach(change->expected.put(change.relativePath(),change.after()));
+            ExtensionContext.AppliedRefresh refresh;
+            try{refresh=context.refreshAppliedFiles(selectedRoot,expected);}
+            catch(RuntimeException failure){refresh=new ExtensionContext.AppliedRefresh(0,List.copyOf(expected.keySet()));}
             pending=null;review=null;
-            status.setText("Applied "+decision.selected().size()+" selected change(s)");
-            output.append("\nApplied "+decision.selected().size()+" selected change(s). Unselected files were left unchanged. Run tests from Frame when ready.\n");
+            String result="Applied "+decision.selected().size()+" selected change(s). "+refresh.refreshed()+" open tab(s) updated."
+                    +(refresh.skipped().isEmpty()?"":" "+refresh.skipped().size()+" refresh conflict(s); buffers preserved.");
+            status.setText(result);output.append("\n"+result+" Unselected files were left unchanged. Run tests from Frame when ready.\n");
             Thread.startVirtualThread(()->{try{session.close();}catch(Exception ignored){}});
             update();
         }catch(Exception ex){status.setText("Apply failed - "+CopilotBackend.redact(ex.getMessage()));}

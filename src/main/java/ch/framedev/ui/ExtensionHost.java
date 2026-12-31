@@ -353,6 +353,9 @@ final class ExtensionHost implements AutoCloseable {
                     public Optional<ExtensionContext.DocumentSnapshot> activeDocument(){requireUi();return Optional.ofNullable(editor.current()).map(this::snapshot);}
                     public List<ExtensionContext.DocumentSnapshot> openDocuments(){requireUi();return editor.documents.values().stream().map(this::snapshot).toList();}
                     public Set<Path> dirtyDocumentPaths(){requireUi();return editor.documents.values().stream().filter(tab->tab.dirty && !tab.readOnly() && tab.path!=null).map(tab->tab.path.toAbsolutePath().normalize()).collect(java.util.stream.Collectors.toUnmodifiableSet());}
+                    public AppliedRefresh refreshAppliedFiles(Path project,Map<Path,String> expectedContents){
+                        requireUi();return editor.refreshAppliedFiles(project,Map.copyOf(expectedContents));
+                    }
                     public boolean editDocument(String id,int revision,int start,int end,String replacement){
                         requireUi();Objects.requireNonNull(replacement);
                         var d=editor.documents.values().stream().filter(tab->Objects.equals(id,documentIds.get(tab))&&id!=null).findFirst().orElse(null);

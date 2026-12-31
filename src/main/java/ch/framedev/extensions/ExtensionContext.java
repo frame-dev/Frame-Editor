@@ -43,6 +43,16 @@ public interface ExtensionContext {
     default java.util.List<DocumentSnapshot> openDocuments() { throw new UnsupportedOperationException(); }
     /** EDT-only canonical paths of open writable files containing unsaved edits. */
     default java.util.Set<Path> dirtyDocumentPaths() { throw new UnsupportedOperationException(); }
+    /** Result of refreshing confirmed on-disk writes; skipped relative paths remain untouched. */
+    record AppliedRefresh(int refreshed,java.util.List<Path> skipped) {
+        public AppliedRefresh { skipped=java.util.List.copyOf(skipped); }
+    }
+    /** EDT-only, after a successful disk transaction. Keys are project-relative paths, values are exact accepted UTF-8 contents.
+     * The host verifies the original project and disk content, and never replaces a dirty document. */
+    default AppliedRefresh refreshAppliedFiles(Path project,java.util.Map<Path,String> expectedContents) {
+        return new AppliedRefresh(0,java.util.List.copyOf(expectedContents.keySet()));
+    }
+
     /** Replace a range only if the identified document is still open, writable and at the expected revision. */
     default boolean editDocument(String id, int revision, int start, int end, String replacement) { throw new UnsupportedOperationException(); }
     /** Dispatch a short UI callback; callbacks from disabled extensions are ignored. */
