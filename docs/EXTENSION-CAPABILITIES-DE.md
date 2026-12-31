@@ -405,3 +405,7 @@ context.registerFormatter("example", "Example block indentation", (source, tabWi
 ```
 
 Teste mit JUnit gültige Verschachtelung, leere Dateien, ungültig abgeschlossene Blöcke und mehrfaches Formatieren (Idempotenz). Wähle den Formatter anschließend im Editor. Echte Sprachen brauchen grammatikbewusste Formatierungsregeln, die Zeichenketten, Kommentare, signifikante Einrückungen und Daten-Semantik schützen. Wirf bei Fehlern eine Exception, statt zu raten oder nur teilweise formatierten Code zurückzugeben. Der Callback bleibt eine begrenzte reine Texttransformation im Hintergrund, ohne UI- oder Dateisystem-Seiteneffekte. Frame übernimmt die Anwendung des zurückgegebenen Ergebnisses im Editor-Puffer.
+
+## Ergänzung: Werkzeugfenster beim ausdrücklichen Aktivieren
+
+"context.onExplicitEnable(Runnable action)" registriert während der Aktivierung einen Callback. Er läuft auf dem EDT erst nach erfolgreichem ausdrücklichem Aktivieren durch den Benutzer. Damit lässt sich z. B. das eigene Chat-Panel automatisch rechts öffnen. Beim normalen Programmstart, Profilwechsel oder Update wird der Callback nicht ausgeführt. Vorhandene Docking-Einstellungen bleiben gültig; das Öffnen eines Panels darf keine automatische Anmeldung oder Übertragung von Projektdaten auslösen.

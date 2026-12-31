@@ -399,3 +399,7 @@ context.registerFormatter("example", "Example block indentation", (source, tabWi
 ```
 
 Use JUnit to test valid nesting, empty files, invalid balance and repeated formatting (idempotence), then select the formatter in Frame. For real languages, use grammar-aware rules and protect strings, comments, significant indentation and data semantics. On failure throw an exception rather than guessing or returning partially formatted code. Keep callbacks pure and bounded on the worker thread; apply no UI or filesystem side effects. Frame owns applying the returned result to the active buffer.
+
+## Addendum: reveal a panel when explicitly enabled
+
+"context.onExplicitEnable(Runnable action)" registers a callback during activation. It runs on the EDT only after the user explicitly enables the extension successfully. For example, reveal the owned chat panel in the right dock. It does not run on ordinary startup, profile switches or updates. Existing docking preferences still apply; showing a panel must not automatically authenticate or send project data.

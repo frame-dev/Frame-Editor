@@ -162,8 +162,29 @@ jobs:
           test "$(gh release view "$TAG" --repo "$GH_REPO" --json isDraft --jq .isDraft)" = true
           gh release upload "$TAG" target/desktop/* --repo "$GH_REPO" --clobber
       - name: Stage official extension assets
-        if: runner.os == 'Linux'
         run: python scripts/release_metadata.py stage-extensions --output target/release-extensions
+      - name: Verify assistant dock panels (Linux and macOS)
+        if: runner.os != 'Windows'
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          out=$(mktemp -d)
+          home=$(mktemp -d)
+          javac --release 25 -cp target/FrameEditor.jar -d "$out" scripts/AiDockSmoke.java
+          cmd=(java "-Duser.home=$home" -cp "$out:target/FrameEditor.jar" ch.framedev.ui.AiDockSmoke target/release-extensions/frame-codex.jar target/release-extensions/frame-copilot.jar)
+          if [[ "$RUNNER_OS" == "Linux" ]]; then xvfb-run -a -s '-screen 0 1440x1000x24' "${cmd[@]}"; else "${cmd[@]}"; fi
+      - name: Verify assistant dock panels (Windows)
+        if: runner.os == 'Windows'
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP ('frame-ai-dock-classes-' + [guid]::NewGuid())
+          $previewHome = Join-Path $env:RUNNER_TEMP ('frame-ai-dock-home-' + [guid]::NewGuid())
+          New-Item -ItemType Directory -Path $out,$previewHome | Out-Null
+          javac --release 25 -cp target/FrameEditor.jar -d $out scripts/AiDockSmoke.java
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          java "-Duser.home=$previewHome" -cp "$out;target/FrameEditor.jar" ch.framedev.ui.AiDockSmoke target/release-extensions/frame-codex.jar target/release-extensions/frame-copilot.jar
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Set up .NET for genuine project runner smoke
         if: runner.os == 'Linux'
         uses: actions/setup-dotnet@v4

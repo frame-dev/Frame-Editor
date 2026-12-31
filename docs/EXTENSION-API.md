@@ -530,3 +530,7 @@ PROJECT_CHANGED and ACTIVE_FILE_CHANGED behavior remains. All listeners run on
 the EDT and are removed by the host when their extension is disabled.
 The Hello sample demonstrates all three lifecycle events, grouped actions,
 a theme-friendly icon and a typed boolean controlling event output.
+
+## Frame 1.0.3: panel on explicit enable
+
+"onExplicitEnable(Runnable action)" registers a callback during activation. It is invoked on the EDT only after a successful explicit user Enable, after contribution registration is complete. Open an optional owned panel there; do not start authentication, send project data, or make model requests merely because a panel opens. It does not run on normal editor startup, profile switching or extension update. Usual user docking preferences and lifecycle ownership apply.

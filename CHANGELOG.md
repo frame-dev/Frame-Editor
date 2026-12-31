@@ -8,6 +8,8 @@
 - Provide bounded extension-owned text consoles with progress, input, explicit process launch and Stop; release owned resources on disable/profile switching.
 - Expose immutable workspace events including project/active tab changes and specific file open/save/close events, revision-checked document access, and typed string, boolean, integer and choice settings with validated persistent forms.
 
+- Reveal Codex and GitHub Copilot chat panels in the right dock after explicit enable; add quick-access actions without automatic sign-in or model requests.
+
 ### Language tooling and indentation
 - Fix JSON and YAML managed Node startup on Debian and schema completion matching for quoted values. Verify real separate LSPs, schema diagnostics and Ctrl+Space actions.
 - Add built-in, checksum-verified Eclipse LemMinX XML language server, including Maven POM schema completion and validation, with no global install required.
