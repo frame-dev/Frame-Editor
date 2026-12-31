@@ -192,8 +192,9 @@ public final class CodexExtension implements FrameExtension {
         if(closed||!busy)return;
         if(files.isEmpty()&&edit){failed("No supported project files found.");return;}
         var list=new JList<Path>(files.toArray(Path[]::new));list.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
-        context.activeFile().filter(p->p.startsWith(root)).ifPresent(path->{int i=files.indexOf(root.relativize(path));if(i>=0)list.setSelectedIndex(i);});
-        var content=new JPanel(new BorderLayout());content.add(new JLabel("<html>Select files to share with Codex. Only these staged files and your prompt<br>will be available to the agent, together with recent conversation. Never select secrets. Use Ctrl+A for all.</html>"),BorderLayout.NORTH);
+        list.setSelectedIndices(initialScope(files,root,context.activeFile().orElse(null),edit));
+        var content=new JPanel(new BorderLayout());
+        content.add(new JLabel(edit?"<html>All supported project files are selected for Edit by default.<br>Only checked/selected files are staged and shared with Codex. Excluded files and secrets are not staged.<br>Deselect files you do not want to share; the assistant cannot overwrite omitted existing files.</html>":"<html>Select files to share with Codex. Only these staged files and your prompt<br>will be available to the agent, together with recent conversation. Never select secrets. Use Ctrl+A for all.</html>"),BorderLayout.NORTH);
         var scroll=new JScrollPane(list);scroll.setPreferredSize(new Dimension(450,260));content.add(scroll,BorderLayout.CENTER);
         if(JOptionPane.showConfirmDialog(panel,content,edit?"Edit scope (isolated copy)":"Chat scope (read-only copy)",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION||(edit&&list.isSelectionEmpty())){
             busy=false;updateButtons();state.setText("Cancelled");return;
@@ -204,6 +205,15 @@ public final class CodexExtension implements FrameExtension {
         prompt.setText("");append("\nYou: "+message+"\n\nCodex: ");state.setText(edit?"Preparing isolated edit...":"Preparing read-only chat...");
         runningStage=true;cancelled=false;
         Thread.startVirtualThread(()->runTurn(root,chosen,message,edit));
+    }
+    static int[] initialScope(List<Path> files,Path root,Path active,boolean edit){
+        // Edit grants project scope by default, not just the active tab. The
+        // user can still deselect files before the explicit sharing confirmation.
+        if(edit)return java.util.stream.IntStream.range(0,files.size()).toArray();
+        if(active!=null&&active.startsWith(root)){
+            int i=files.indexOf(root.relativize(active));if(i>=0)return new int[]{i};
+        }
+        return new int[0];
     }
     static String chatContext(Map<Path,String> files) throws java.io.IOException {
         var content=new ArrayList<Map<String,String>>();long length=0;
@@ -343,8 +353,18 @@ public final class CodexExtension implements FrameExtension {
                 int accepted=decision.selected().size();pendingReview=null;discard(proposal.session());
                 state.setText("Applied "+accepted+" selected file change(s). Unselected changes discarded.");
                 append("\n[Applied "+accepted+" selected file change(s).]\n");
-            }catch(Exception failure){state.setText("Could not apply: project or proposal changed. Review again or discard.");}
+                        }catch(Exception failure){
+                String detail=reviewApplyFailure(failure);
+                state.setText(detail);append("\n["+detail+"]\n");
+            }
         }finally{reviewOpen=false;updateButtons();}
+    }
+    static String reviewApplyFailure(Exception failure){
+        String message=Objects.toString(failure.getMessage(),"");
+        if(message.startsWith("Assistant cannot overwrite unselected file:"))return message+". Discard, resend and include that existing file in the Edit scope.";
+        if(message.startsWith("Unsaved editor buffer would be overwritten:"))return message+". Save the file and try again.";
+        if(message.startsWith("Project file changed since review:"))return message+". Discard and request a fresh proposal.";
+        return "Could not apply: project or proposal changed. Review again or discard.";
     }
     private boolean sameProject(Path root){
         try{return context.projectFolder()!=null&&context.projectFolder().toRealPath().equals(root.toRealPath());}

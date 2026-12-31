@@ -8,6 +8,12 @@ import java.util.concurrent.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class CodexProtocolTest {
+    @Test void editDefaultsToEntireEligibleProjectScopeAndExplainsConflict(@TempDir Path root){
+        var files=List.of(Path.of("README.md"),Path.of("review-test.txt"));
+        assertArrayEquals(new int[]{0,1},CodexExtension.initialScope(files,root,root.resolve("README.md"),true));
+        assertArrayEquals(new int[]{0},CodexExtension.initialScope(files,root,root.resolve("README.md"),false));
+        assertTrue(CodexExtension.reviewApplyFailure(new java.io.IOException("Assistant cannot overwrite unselected file: review-test.txt")).contains("include that existing file"));
+    }
     @Test void catalogAndSandboxBoundaries(@TempDir Path staging) {
         assertEquals(6,CodexArtifacts.ALL.size());
         assertEquals(6,CodexArtifacts.ALL.stream().map(a->a.os()+a.arch()).distinct().count());
