@@ -155,3 +155,5 @@ Structure gains reproduce on Debian; mixed reused-profile typing results require
 
 - [x] Fix the reproduced Windows long-path Codex launch error: retain normal managed package names, compact deeply nested Windows paths; full pinned checksum marker still required. Five managed-tool tests (one conditional skip); actual short-path app-server version and user Connect confirmed.
 - [x] Add account-provided model selection and independent Ctrl+wheel / Ctrl+plus/minus / Ctrl+0 chat zoom; validate no changes to restricted thread parameters, dark/light narrow UI and preservation of rendered content. 16 Codex tests, no failures/errors/skips (native server included); authenticated model list/turn to be verified by user.
+
+- [x] Final clean Windows JDK-25 source build after model picker, chat zoom and compact runtime fix: 260 tests, 0 failures/errors, 21 conditional skips. Packaged self-test passed, all 20 extension packages built, Codex native 16/16 with no skips. User approved the preview and conditionally authorized release; publication remains gated on required platform checks.
