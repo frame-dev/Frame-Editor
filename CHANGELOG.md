@@ -11,6 +11,8 @@
 - Reveal Codex and GitHub Copilot chat panels in the right dock after explicit enable; add quick-access actions without automatic sign-in or model requests.
 - Fix Codex tool-free chat turn requests by retaining the already verified thread settings rather than applying incompatible per-turn overrides. Keep healthy connections after ordinary rejected requests, show safe error categories, and report empty model answers.
 
+- Use the official Codex MXC Windows sandbox for confined Edit sessions, verify the selected staged project root and permissions before every turn, and report readiness without requiring the legacy elevated sandbox setup.
+
 ### Language tooling and indentation
 - Fix JSON and YAML managed Node startup on Debian and schema completion matching for quoted values. Verify real separate LSPs, schema diagnostics and Ctrl+Space actions.
 - Add built-in, checksum-verified Eclipse LemMinX XML language server, including Maven POM schema completion and validation, with no global install required.
