@@ -33,6 +33,9 @@ Make Frame a broadly extensible editor platform, not just a host for language se
 - Codex and Copilot chat panels dock on the right; expose their actions through the left activity rail and Extension Actions menu, not duplicate top toolbar buttons.
 - Codex Edit uses the official Windows MXC backend to enforce a staged project workspace, with normal project-scoped commands permitted. Verify approval reviewer is the user; prompt for supported exact additional file reads/current-turn grants and managed-host network requests/one-time grants. Unsupported broader or unsandboxed access, outside writes, and blanket/persistent grants remain denied.
 - Both assistants offer a clear pending review, before/after comparison, file-selection checkboxes, explicit Apply selected and Discard. Closing the review leaves the proposal pending; unselected files remain unchanged after apply. Shared transaction checks protect dirty, changed or unsafe targets.
+- Polish the Codex transcript with themed Markdown/code/diff blocks and a compact header showing the reported model; group setup actions. Default Edit scope to all eligible project files with explicit confirmation; protect omitted existing files and explain application conflicts.
+- Improve completion popups with language-server-provided symbol kinds, signatures, parameter types and details, adapting to each language and preserving insertion semantics.
+
 ## Release sequence
 
 - Official Plugin Discovery and installable and uninstallable browser
