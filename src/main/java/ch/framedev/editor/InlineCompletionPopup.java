@@ -89,6 +89,7 @@ final class InlineCompletionPopup {
         };
         grip.addMouseListener(resize);
         grip.addMouseMotionListener(resize);
+        list.setName("completionChoices");
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         list.addListSelectionListener(event -> { if (!event.getValueIsAdjusting() && docsOpen) showDocumentation(); });
         list.setLayoutOrientation(JList.VERTICAL);
@@ -143,7 +144,7 @@ final class InlineCompletionPopup {
                 Component cell = list.getCellRenderer().getListCellRendererComponent(list, results.get(i), i, false, false);
                 preferred = Math.max(preferred, cell.getPreferredSize().width + 24);
             }
-            int width = Math.min(customSize == null ? Math.clamp(preferred, 180, 420) : customSize.width, root.getWidth());
+            int width = Math.min(customSize == null ? Math.clamp(preferred, 260, 620) : customSize.width, root.getWidth());
             int naturalHeight = Math.min(8, results.size()) * rowHeight + grip.getPreferredSize().height + 3;
             int height = Math.min(customSize == null ? naturalHeight : customSize.height, root.getHeight());
             int x = Math.clamp(point.x, 0, root.getWidth() - width);

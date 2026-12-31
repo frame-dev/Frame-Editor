@@ -19,6 +19,7 @@
 - Codex Edit initially selects all eligible project files, preserving explicit scope confirmation and secret exclusions. Explain omitted-file conflicts rather than overriding existing files. Render chat Markdown, code and diffs in a compact theme-aware transcript, show the model reported by the server and group setup into contextual controls.
 
 ### Language tooling and indentation
+- Improve completion rows with themed symbol-kind badges and language-server-provided signatures, parameter types, return/detail text and full tooltips. Preserve original completion insertion and keyboard navigation.
 - Fix JSON and YAML managed Node startup on Debian and schema completion matching for quoted values. Verify real separate LSPs, schema diagnostics and Ctrl+Space actions.
 - Add built-in, checksum-verified Eclipse LemMinX XML language server, including Maven POM schema completion and validation, with no global install required.
 - Show a clickable indentation selector in the editor status bar for one to four spaces; XML/YAML default to two, with persisted language preferences, matching tab updates and formatting.

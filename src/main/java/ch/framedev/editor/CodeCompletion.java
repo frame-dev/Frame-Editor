@@ -59,40 +59,59 @@ public final class CodeCompletion extends AutoCompletion {
         super(new Provider());
         setAutoActivationDelay(180);
         setAutoCompleteSingleChoices(false);
-        setChoicesWindowSize(330, 190);
-        setListCellRenderer(
-                new DefaultListCellRenderer() {
-                    @Override
-                    public Component getListCellRendererComponent(
-                            JList<?> list,
-                            Object value,
-                            int index,
-                            boolean selected,
-                            boolean focus) {
-                        if (!(value instanceof BasicCompletion c))
-                            return super.getListCellRendererComponent(
-                                    list, value, index, selected, focus);
-                        putClientProperty("html.disable", true);
-                        super.getListCellRendererComponent(
-                                list,
-                                rowLabel(c),
-                                index,
-                                selected,
-                                focus);
-                        setToolTipText(c.getShortDescription());
-                        setBorder(BorderFactory.createEmptyBorder(4, 10, 4, 10));
-                        return this;
-                    }
-                });
+        setChoicesWindowSize(520, 240);
+        setListCellRenderer(new CompletionCell());
     }
+
+    record Presentation(String label,String detail,String kind,String badge) {}
+    static Presentation presentation(BasicCompletion completion){
+        String label=rowLabel(completion),detail="",kind="Suggestion",badge="?";
+        if(completion instanceof ServerProposal proposal){
+            var item=proposal.item;
+            var actual=item.getKind();
+            if(actual!=null){
+                String name=actual.name().replaceAll("([a-z])([A-Z])","$1 $2");
+                kind=name;
+                badge=switch(actual){
+                    case Method -> "m";case Function -> "f";case Constructor -> "C";
+                    case Field -> "#";case Variable -> "v";case Class -> "C";case Interface -> "I";
+                    case Property -> "p";case Keyword -> "k";case Snippet -> "{}";
+                    case Module -> "M";case Enum -> "E";case EnumMember -> "e";
+                    case Constant -> "c";case TypeParameter -> "T";case Struct -> "S";
+                    default -> name.substring(0,1);
+                };
+            }
+            var parts=new LinkedHashSet<String>();
+            String reported=clean(item.getDetail());
+            if(label.contains("(")&&reported.contains(label))reported=reported.replace(label,"").strip();
+            if(!reported.isBlank()&&!reported.equals(label)&&!reported.equals(clean(item.getLabel())))parts.add(reported);
+            var labels=item.getLabelDetails();
+            if(labels!=null){
+                String suffix=clean(labels.getDetail()),description=clean(labels.getDescription());
+                if(!suffix.isBlank()&&!label.endsWith(suffix)&&!reported.contains(suffix))parts.add(suffix);
+                if(!description.isBlank()&&!description.equals(label)&&!reported.contains(description))parts.add(description);
+            }
+            detail=String.join("  |  ",parts);
+        }else if(completion instanceof LocalProposal local){
+            switch(local.kind){
+                case "keyword" -> {kind="Keyword";badge="k";}
+                case "snippet" -> {kind="Snippet";badge="{}";}
+                case "this file" -> {kind="Local word";badge="w";}
+                case "language" -> {kind="Suggestion";badge="~";}
+                default -> detail=clean(local.kind);
+            }
+        }
+        return new Presentation(label,detail,kind,badge);
+    }
+    private static String clean(String value){return value==null?"":value.replaceAll("[\\p{Cntrl}]+"," ").strip();}
 
     static String rowLabel(BasicCompletion completion) {
         String label = completion.getInputText();
         if (completion instanceof ServerProposal proposal && proposal.item.getLabelDetails() != null) {
-            String detail = proposal.item.getLabelDetails().getDetail();
-            if (detail != null && detail.startsWith("(") && !label.contains("(")) label += detail;
+            String detail = clean(proposal.item.getLabelDetails().getDetail());
+            if (detail.startsWith("(") && !label.contains("(")) label += detail;
         }
-        return label.replaceAll("[\\r\\n\\t]+", " ");
+        return clean(label);
     }
 
     @Override
@@ -352,7 +371,7 @@ public final class CodeCompletion extends AutoCompletion {
         }
     }
 
-    private static final class ServerProposal extends ShorthandCompletion {
+    static final class ServerProposal extends ShorthandCompletion {
         final CompletionItem item;
         final String snapshot;
         final int start, caret;
@@ -363,6 +382,10 @@ public final class CodeCompletion extends AutoCompletion {
         }
     }
 
+    private static final class LocalProposal extends ShorthandCompletion {
+        final String kind;
+        LocalProposal(CompletionProvider provider,String label,String text,String kind){super(provider,label,text,kind);this.kind=kind;}
+    }
     private static final class Provider extends DefaultCompletionProvider {
         private static final Pattern WORD = Pattern.compile("[\\p{L}_$][\\p{L}\\p{N}_$]*");
         private static final Pattern RECEIVER = Pattern.compile("([\\w$.]+)(?:\\.|::)$");
@@ -507,7 +530,7 @@ public final class CodeCompletion extends AutoCompletion {
             if (!name.regionMatches(true, 0, prefix, 0, prefix.length())
                     || text.equals(prefix)
                     || results.containsKey(name)) return;
-            var item = new ShorthandCompletion(this, name, text, kind);
+            var item = new LocalProposal(this, name, text, kind);
             int priority = name.startsWith(prefix) ? 1000 : 500;
             if (name.startsWith("__") && !prefix.startsWith("_")) priority -= 300;
             item.setRelevance(priority - results.size());
