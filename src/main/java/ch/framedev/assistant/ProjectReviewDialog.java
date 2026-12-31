@@ -90,7 +90,7 @@ public final class ProjectReviewDialog {
     // Mark the contiguous changed region using common prefix/suffix. The full
     // texts are always available, including multiple independent changes.
     private static void showChange(JTextArea before,JTextArea after,ProjectEditSession.Change change){
-        String a=change.before(),b=change.after();
+        String a=Objects.toString(change.before(),""),b=change.after();
         before.setText(a);after.setText(b);
         int prefix=0,suffix=0,limit=Math.min(a.length(),b.length());
         while(prefix<limit&&a.charAt(prefix)==b.charAt(prefix))prefix++;
