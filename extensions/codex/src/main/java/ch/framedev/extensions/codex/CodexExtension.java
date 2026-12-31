@@ -2,6 +2,7 @@ package ch.framedev.extensions.codex;
 
 import ch.framedev.extensions.*;
 import ch.framedev.assistant.ProjectEditSession;
+import ch.framedev.assistant.ProjectReviewDialog;
 import com.google.gson.*;
 import javax.swing.*;
 import java.awt.*;
@@ -17,7 +18,10 @@ public final class CodexExtension implements FrameExtension {
     private JLabel state;
     private JTextArea transcript,prompt;
     private JComboBox<String> mode;
-    private JButton connect,login,logout,send,cancel,setupSandbox;
+    private JButton connect,login,logout,send,cancel,setupSandbox,reviewButton,discardButton;
+    private record PendingReview(ProjectEditSession session,ProjectEditSession.Review review,Path root) {}
+    private PendingReview pendingReview;
+    private boolean reviewOpen;
     private volatile CodexProcess client;
     private volatile boolean closed,busy,authenticated,runningStage,cancelled;
     private volatile ProjectEditSession session;
@@ -64,7 +68,11 @@ public final class CodexExtension implements FrameExtension {
         send.addActionListener(e->send());cancel.addActionListener(e->cancel());
         var buttons=new JPanel(new FlowLayout(FlowLayout.LEADING));buttons.add(send);buttons.add(cancel);
         var clear=new JButton("New chat");clear.addActionListener(e->{if(!busy){synchronized(history){history.setLength(0);}transcript.setText("");}});buttons.add(clear);
-        bottom.add(buttons,BorderLayout.SOUTH);panel.add(bottom,BorderLayout.SOUTH);
+        reviewButton=new JButton("Review changes (0)"); discardButton=new JButton("Discard proposal");
+        reviewButton.addActionListener(e->showPendingReview());discardButton.addActionListener(e->discardPendingReview());
+        var reviewControls=new JPanel(new FlowLayout(FlowLayout.LEADING));reviewControls.add(reviewButton);reviewControls.add(discardButton);
+        var footer=new JPanel();footer.setLayout(new BoxLayout(footer,BoxLayout.Y_AXIS));footer.add(buttons);footer.add(reviewControls);
+        bottom.add(footer,BorderLayout.SOUTH);panel.add(bottom,BorderLayout.SOUTH);
         updateButtons();
     }
     private void configure(){
@@ -164,7 +172,7 @@ public final class CodexExtension implements FrameExtension {
         final String status;SandboxNotReady(String status){this.status=status;}
     }
     private void send(){
-        if(!authenticated||busy||client==null)return;
+        if(!authenticated||busy||pendingReview!=null||reviewOpen||client==null)return;
         String message=prompt.getText().strip();if(message.isEmpty())return;
         Path root=context.projectFolder();boolean edit=mode.getSelectedIndex()==1;
         if(root==null){
@@ -250,7 +258,7 @@ public final class CodexExtension implements FrameExtension {
             if(!edit && !review.changes().isEmpty())throw new java.io.IOException("Unexpected changes in chat workspace");
             synchronized(history){synchronized(answerText){history.append("\nUser: ").append(message).append("\nCodex: ").append(answerText);if(history.length()>24000)history.delete(0,history.length()-24000);}}
             if(edit&&!review.changes().isEmpty()){
-                ProjectEditSession retained=stage;stage=null;runningStage=false;if(closed||cancelled)discard(retained);else ui(()->review(retained,review));return;
+                ProjectEditSession retained=stage;stage=null;runningStage=false;if(closed||cancelled)discard(retained);else ui(()->review(retained,review,root));return;
             }
             ui(()->{state.setText("Completed");busy=false;updateButtons();});
         }catch(Exception failure){
@@ -312,24 +320,41 @@ public final class CodexExtension implements FrameExtension {
         if(phase.equals("Checking restricted Windows sandbox"))return "Restricted Windows sandbox setup is required for Edit mode";
         return phase+" failed";
     }
-    private void review(ProjectEditSession retained,ProjectEditSession.Review review){
-        if(closed||cancelled||!busy){discard(retained);return;}
-        var entries=new JList<ProjectEditSession.Change>(review.changes().toArray(ProjectEditSession.Change[]::new));
-        entries.setCellRenderer((list,value,index,selected,focus)->new DefaultListCellRenderer().getListCellRendererComponent(list,value.kind()+" "+value.relativePath(),index,selected,focus));
-        var before=new JTextArea();var after=new JTextArea();before.setEditable(false);after.setEditable(false);
-        entries.addListSelectionListener(e->{var item=entries.getSelectedValue();if(item!=null){before.setText(Objects.toString(item.before(),""));after.setText(item.after());before.setCaretPosition(0);after.setCaretPosition(0);}});
-        var comparison=new JSplitPane(JSplitPane.HORIZONTAL_SPLIT,new JScrollPane(before),new JScrollPane(after));comparison.setResizeWeight(.5);
-        var content=new JPanel(new BorderLayout());content.add(new JScrollPane(entries),BorderLayout.WEST);content.add(comparison,BorderLayout.CENTER);
-        content.add(new JLabel("Before (left) / proposed (right). Review each file. Apply all only if accepted."),BorderLayout.NORTH);
-        content.setPreferredSize(new Dimension(850,420));entries.setSelectedIndex(0);
-        int answer=JOptionPane.showConfirmDialog(panel,content,"Review Codex changes",JOptionPane.OK_CANCEL_OPTION);
-        if(answer==JOptionPane.OK_OPTION&&!closed&&!cancelled){
-            try{retained.apply(review,context.dirtyDocumentPaths());state.setText("Accepted changes applied.");}
-            catch(Exception failure){state.setText("Could not apply: project or proposal changed. Retry.");}
-        }else state.setText("Proposal discarded.");
-        discard(retained);busy=false;updateButtons();
+    private void review(ProjectEditSession retained,ProjectEditSession.Review review,Path root){
+        if(closed||cancelled||session!=retained){discard(retained);return;}
+        pendingReview=new PendingReview(retained,review,root);
+        busy=false;state.setText(review.changes().size()+" file changes ready for review.");
+        append("\n["+review.changes().size()+" file changes ready. Choose Review changes to accept selected files or discard the proposal.]\n");
+        updateButtons();showPendingReview();
     }
-    private void discard(ProjectEditSession retained){try{retained.close();}catch(Exception ignored){}session=null;}
+    private void showPendingReview(){
+        if(closed||busy||reviewOpen||pendingReview==null)return;
+        PendingReview proposal=pendingReview;
+        if(!sameProject(proposal.root())){state.setText("Open the original project to review this proposal, or discard it.");return;}
+        reviewOpen=true;updateButtons();
+        try{
+            var decision=ProjectReviewDialog.show(panel,"Codex: Review proposed changes",proposal.review());
+            if(closed||pendingReview!=proposal)return;
+            if(decision.action()==ProjectReviewDialog.Action.DISCARD){discardPendingReview();return;}
+            if(decision.action()==ProjectReviewDialog.Action.CLOSE){state.setText("Review pending. Reopen Review changes when ready.");return;}
+            if(!sameProject(proposal.root())){state.setText("Project changed; reopen the original project before applying.");return;}
+            try{
+                proposal.session().applySelected(proposal.review(),decision.selected(),context.dirtyDocumentPaths());
+                int accepted=decision.selected().size();pendingReview=null;discard(proposal.session());
+                state.setText("Applied "+accepted+" selected file change(s). Unselected changes discarded.");
+                append("\n[Applied "+accepted+" selected file change(s).]\n");
+            }catch(Exception failure){state.setText("Could not apply: project or proposal changed. Review again or discard.");}
+        }finally{reviewOpen=false;updateButtons();}
+    }
+    private boolean sameProject(Path root){
+        try{return context.projectFolder()!=null&&context.projectFolder().toRealPath().equals(root.toRealPath());}
+        catch(Exception failure){return false;}
+    }
+    private void discardPendingReview(){
+        PendingReview old=pendingReview;if(old==null)return;pendingReview=null;discard(old.session());
+        state.setText("Proposal discarded. No files changed.");updateButtons();
+    }
+    private void discard(ProjectEditSession retained){try{retained.close();}catch(Exception ignored){}if(session==retained)session=null;}
     private void event(JsonObject event){
         String method=string(event,"method");var p=event.has("params")&&event.get("params").isJsonObject()?event.getAsJsonObject("params"):new JsonObject();
         switch(method){
@@ -353,10 +378,16 @@ public final class CodexExtension implements FrameExtension {
         if(!runningStage)busy=false;state.setText("Cancelling...");updateButtons();
     }
     private void disconnect(){CodexProcess old=client;client=null;authenticated=false;if(old!=null)old.close();}
-    private void updateButtons(){if(panel==null)return;connect.setEnabled(!busy&&client==null);login.setEnabled(!busy&&client!=null&&!authenticated);logout.setEnabled(!busy&&authenticated);send.setEnabled(!busy&&authenticated);cancel.setEnabled(busy);if(setupSandbox!=null)setupSandbox.setEnabled(client!=null&&!busy);}
+    private void updateButtons(){
+        if(panel==null)return;boolean available=!busy&&!reviewOpen;
+        connect.setEnabled(available&&client==null);login.setEnabled(available&&client!=null&&!authenticated);
+        logout.setEnabled(available&&authenticated);send.setEnabled(available&&authenticated&&pendingReview==null);cancel.setEnabled(busy);
+        if(setupSandbox!=null)setupSandbox.setEnabled(client!=null&&available);
+        if(reviewButton!=null){int count=pendingReview==null?0:pendingReview.review().changes().size();reviewButton.setText("Review changes ("+count+")");reviewButton.setEnabled(available&&pendingReview!=null);discardButton.setEnabled(available&&pendingReview!=null);}
+    }
     private void ui(Runnable action){if(!closed)context.runOnUiThread(()->{if(!closed)action.run();});}
     private void failed(String message){ui(()->{state.setText(message);busy=false;updateButtons();});}
     private void append(String text){if(transcript.getDocument().getLength()>250000)transcript.replaceRange("",0,100000);transcript.append(text);transcript.setCaretPosition(transcript.getDocument().getLength());}
     private static String string(JsonObject object,String key){return object!=null&&object.has(key)&&object.get(key).isJsonPrimitive()?object.get(key).getAsString():"";}
-    public void close(){closed=true;cancelled=true;disconnect();var current=turn;if(current!=null)current.complete(new TurnResult("interrupted","cancelled"));if(!runningStage&&session!=null)discard(session);}
+    public void close(){closed=true;cancelled=true;disconnect();var current=turn;if(current!=null)current.complete(new TurnResult("interrupted","cancelled"));pendingReview=null;if(!runningStage&&session!=null)discard(session);}
 }
