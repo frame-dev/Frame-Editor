@@ -91,6 +91,43 @@ class CodexProtocolTest {
         }
     }
     }
+    @Test void toolFreeTurnUsesVerifiedThreadAndRetainsConnectionAfterRejection(@TempDir Path home)throws Exception{
+        var params=CodexProcess.turnParams("test-thread","fixture prompt");
+        assertEquals(Set.of("threadId","input"),params.keySet());
+        assertFalse(params.containsKey("cwd"));assertFalse(params.containsKey("approvalPolicy"));
+        String java=Path.of(System.getProperty("java.home"),"bin",System.getProperty("os.name").startsWith("Windows")?"java.exe":"java").toString();
+        var events=new LinkedBlockingQueue<JsonObject>();
+        try(var client=new CodexProcess(List.of(java,"-cp",System.getProperty("java.class.path"),TurnFixture.class.getName()),home,events::add)){
+            client.initialize();
+            var rejected=assertThrows(ExecutionException.class,()->client.request("turn/start",CodexProcess.turnParams("test-thread","reject")).get(10,TimeUnit.SECONDS));
+            assertInstanceOf(CodexProcess.RequestFailure.class,rejected.getCause());
+            assertTrue(CodexExtension.turnFailure("Starting Codex turn",rejected).contains("restricted environment"));
+            assertTrue(client.connected(),"Request rejection must not disconnect transport");
+            var result=client.request("turn/start",params).get(10,TimeUnit.SECONDS);
+            assertEquals("turn-1",result.getAsJsonObject("turn").get("id").getAsString());
+            var delta=events.poll(10,TimeUnit.SECONDS);assertNotNull(delta);assertEquals("item/agentMessage/delta",delta.get("method").getAsString());
+            assertEquals("fixture reply",delta.getAsJsonObject("params").get("delta").getAsString());
+            var completed=events.poll(10,TimeUnit.SECONDS);assertNotNull(completed);assertEquals("turn/completed",completed.get("method").getAsString());
+            assertTrue(client.connected());
+        }
+    }
+    public static final class TurnFixture {
+        public static void main(String[] args){
+            var scanner=new Scanner(System.in,java.nio.charset.StandardCharsets.UTF_8);var gson=new Gson();
+            while(scanner.hasNextLine()){
+                var msg=JsonParser.parseString(scanner.nextLine()).getAsJsonObject();if(!msg.has("id"))continue;
+                long id=msg.get("id").getAsLong();String method=msg.get("method").getAsString();
+                if(!method.equals("turn/start")){System.out.println(gson.toJson(Map.of("id",id,"result",Map.of())));System.out.flush();continue;}
+                var p=msg.getAsJsonObject("params");
+                if(!p.keySet().equals(Set.of("threadId","input")))throw new AssertionError("Unexpected override");
+                String input=p.getAsJsonArray("input").get(0).getAsJsonObject().get("text").getAsString();
+                if(input.equals("reject")){System.out.println(gson.toJson(Map.of("id",id,"error",Map.of("code",-32600,"message","invalid environment override"))));System.out.flush();continue;}
+                System.out.println(gson.toJson(Map.of("id",id,"result",Map.of("turn",Map.of("id","turn-1","status","inProgress")))));
+                System.out.println(gson.toJson(Map.of("method","item/agentMessage/delta","params",Map.of("threadId","test-thread","delta","fixture reply"))));
+                System.out.println(gson.toJson(Map.of("method","turn/completed","params",Map.of("threadId","test-thread","turn",Map.of("id","turn-1","status","completed")))));System.out.flush();
+            }
+        }
+    }
     public static final class Fixture {
         public static void main(String[] args) throws Exception {
             var scanner=new Scanner(System.in,java.nio.charset.StandardCharsets.UTF_8);

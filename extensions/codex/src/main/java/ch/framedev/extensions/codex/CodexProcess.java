@@ -16,6 +16,28 @@ final class CodexProcess implements AutoCloseable {
     private final Map<Long,CompletableFuture<JsonObject>> pending=new ConcurrentHashMap<>();
     private final java.util.concurrent.atomic.AtomicLong ids=new java.util.concurrent.atomic.AtomicLong();
     private final Consumer<JsonObject> events;
+    private volatile boolean closing,readerEnded;
+    boolean connected(){return !closing&&!readerEnded&&process.isAlive();}
+    static final class RequestFailure extends IOException {
+        final int code;final String category;
+        RequestFailure(String method,JsonObject error){
+            super("Codex rejected "+method+" ("+safeCode(error)+", "+category(error)+").");
+            code=safeCode(error);category=category(error);
+        }
+    }
+    private static int safeCode(JsonObject error){try{return error.get("code").getAsInt();}catch(RuntimeException ignored){return 0;}}
+    static String category(JsonObject error){
+        if(error==null)return "unknown error";
+        String message=error.has("message")&&error.get("message").isJsonPrimitive()?error.get("message").getAsString().toLowerCase(Locale.ROOT):"";
+        if(message.contains("sandbox")||message.contains("environment")||message.contains("permission"))return "restricted environment";
+        if(message.contains("auth")||message.contains("sign in")||message.contains("login"))return "authentication";
+        if(message.contains("rate limit")||message.contains("quota")||message.contains("usage limit"))return "service limit";
+        if(message.contains("network")||message.contains("connection")||message.contains("connect")||message.contains("timeout"))return "connection";
+        if(message.contains("invalid"))return "invalid request";
+        return "server error";
+    }
+    static Map<String,?> turnParams(String thread,String text){return Map.of("threadId",thread,"input",List.of(Map.of("type","text","text",text)));}
+
     CodexProcess(List<String> command, Path home, Consumer<JsonObject> events) throws IOException {
         this.events=events;
         Files.createDirectories(home);
@@ -39,15 +61,16 @@ final class CodexProcess implements AutoCloseable {
                 if(message.has("id")) {
                     var future=pending.remove(message.get("id").getAsLong());
                     if(future!=null) {
-                        if(message.has("error")) future.completeExceptionally(new IOException("Codex rejected the request."));
+                        if(message.has("error")) future.completeExceptionally(new RequestFailure("request",message.get("error").isJsonObject()?message.getAsJsonObject("error"):new JsonObject()));
                         else future.complete(message.has("result")&&message.get("result").isJsonObject()?message.getAsJsonObject("result"):new JsonObject());
                     }
                 } else if(message.has("method")) events.accept(message);
             }
         }catch(Exception ignored){} finally {
+            readerEnded=true;
             pending.values().forEach(f->f.completeExceptionally(new IOException("Codex connection ended.")));
             pending.clear();
-            var event=new JsonObject();event.addProperty("method","frame/disconnected");events.accept(event);
+            if(!closing){close();var event=new JsonObject();event.addProperty("method","frame/disconnected");events.accept(event);}
         }
     }
     synchronized void send(JsonObject message)throws IOException {
@@ -131,6 +154,7 @@ final class CodexProcess implements AutoCloseable {
         return List.copyOf(command);
     }
     @Override public void close() {
+        closing=true;
         try{writer.close();}catch(IOException ignored){}
         var children=process.descendants().toList();
         children.forEach(ProcessHandle::destroyForcibly);process.destroyForcibly();
