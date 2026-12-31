@@ -24,7 +24,8 @@ final class Navigation {
 
     private DocumentTab last;
     private boolean moving;
-    private long shift;
+    private final DoubleShiftGesture shift = new DoubleShiftGesture();
+    private final WindowFocusListener shiftFocus = new WindowAdapter(){ @Override public void windowLostFocus(WindowEvent event){shift.reset();} };
     private final KeyEventDispatcher keys = this::key;
 
     Navigation(Editor e) {
@@ -125,28 +126,23 @@ final class Navigation {
         a.register("duplicate", "Duplicate line or selection", this::duplicate);
         a.register("everywhere", "Search everywhere", () -> e.project.picker(true));
         KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(keys);
+        e.addWindowFocusListener(shiftFocus);
     }
 
     void dispose() {
         KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(keys);
+        e.removeWindowFocusListener(shiftFocus);shift.reset();
         timer.stop();
     }
 
     boolean key(KeyEvent k) {
-        if (!e.isActive() || k.getID() != KeyEvent.KEY_PRESSED) return false;
-        if (k.getKeyCode() != KeyEvent.VK_SHIFT) {
-            shift = 0;
-            return false;
-        }
-        if (k.getWhen() - shift < 350) {
-            shift = 0;
+        if (!e.isActive()) { shift.reset(); return false; }
+        if (shift.accept(k)) {
             SwingUtilities.invokeLater(() -> e.project.picker(true));
             return true;
         }
-        shift = k.getWhen();
         return false;
     }
-
     void mark() {
         if (e.current() == null || moving) return;
         back.push(new Place(e.current(), e.current().area.getCaretPosition()));
