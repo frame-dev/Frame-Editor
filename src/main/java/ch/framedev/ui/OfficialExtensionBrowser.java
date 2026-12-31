@@ -13,6 +13,7 @@ final class OfficialExtensionBrowser {
     static void show(Editor editor,ExtensionHost host,Path directory,Runnable changed){
         show(editor,host,directory,changed,()->OfficialExtensionUpdates.catalog(directory));
     }
+    static String rowText(String id,String available,String installed,String state){return id+"  "+(installed==null||installed.equals(available)?available:installed+" -> "+available)+"  |  "+state;}
     @FunctionalInterface interface Catalog { List<OfficialExtensionUpdates.Indexed> load()throws Exception; }
     static void show(Editor editor,ExtensionHost host,Path directory,Runnable changed,Catalog catalog){
         var dialog=new JDialog(editor,"Official Extension Browser",true);
@@ -20,7 +21,7 @@ final class OfficialExtensionBrowser {
         var list=new JList<>(model);list.setName("officialExtensionList");list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         var search=new JTextField(24);search.setName("officialExtensionSearch");
         var filter=new JComboBox<>(new String[]{"All extensions","Installed","Available","Compatible"});filter.setName("officialExtensionFilter");
-        var status=new JLabel("Loading verified release index...");
+        var status=new JLabel("Loading verified release index...");status.setName("officialExtensionStatus");
         var detail=new JTextArea(4,40);detail.setEditable(false);detail.setLineWrap(true);detail.setWrapStyleWord(true);
         var values=new ArrayList<OfficialExtensionUpdates.Indexed>();var installed=new HashMap<String,List<String>>();
         var busy=new boolean[]{false};
@@ -57,8 +58,8 @@ final class OfficialExtensionBrowser {
             @Override public Component getListCellRendererComponent(JList<?> owner,Object value,int index,boolean selected,boolean focus){
                 var entry=(OfficialExtensionUpdates.Indexed)value;var m=entry.metadata();var names=installed.getOrDefault(m.id(),List.<String>of());
                 String state=names.isEmpty()?"Available":names.size()>1?"Multiple installed":host.extensionStatus(names.getFirst());
-                if(!m.compatible(ExtensionMetadata.frameVersion(),ExtensionMetadata.API))state+=" ÔÇó Incompatible";
-                return super.getListCellRendererComponent(owner,m.id()+"  "+(names.isEmpty()?"":host.installedExtensionVersion(names.getFirst())+" ÔåÆ ") +m.version()+"  |  "+state,index,selected,focus);
+                if(!m.compatible(ExtensionMetadata.frameVersion(),ExtensionMetadata.API))state+=" | Incompatible";
+                return super.getListCellRendererComponent(owner,rowText(m.id(),m.version(),names.isEmpty()?null:host.installedExtensionVersion(names.getFirst()),state),index,selected,focus);
             }
         });
         list.addListSelectionListener(e->select.run());
@@ -74,7 +75,7 @@ final class OfficialExtensionBrowser {
                     if(!dialog.isDisplayable())return;
                     busy[0]=false;
                     if(problem!=null){status.setText("Catalog unavailable: "+problem.getMessage());select.run();return;}
-                    values.clear();values.addAll(entries);status.setText(values.size()+" official extensions ÔÇó Profile: "+host.activeProfile());refreshInstalled.run();
+                    values.clear();values.addAll(entries);status.setText(values.size()+" official extensions | Profile: "+host.activeProfile());refreshInstalled.run();
                 });
             });
         });

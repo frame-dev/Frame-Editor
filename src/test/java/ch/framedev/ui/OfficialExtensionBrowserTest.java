@@ -17,6 +17,11 @@ class OfficialExtensionBrowserTest {
    Path settings=Yaml.HOME.resolve("settings.yml");var yaml=Yaml.read(settings);
    yaml.data().put("autoUpdateExtensions",false);yaml.data().put("autoUpdateLanguageServers",false);Files.writeString(settings,yaml.dump());
  }
+ @Test void readableVersionSeparators(){
+   assertEquals("frame-python-lsp  1.1.0  |  Available",OfficialExtensionBrowser.rowText("frame-python-lsp","1.1.0",null,"Available"));
+   assertEquals("frame-python-lsp  1.1.0  |  Enabled",OfficialExtensionBrowser.rowText("frame-python-lsp","1.1.0","1.1.0","Enabled"));
+   assertEquals("frame-python-lsp  1.1.0 -> 1.2.0  |  Enabled",OfficialExtensionBrowser.rowText("frame-python-lsp","1.2.0","1.1.0","Enabled"));
+ }
  @Test void actualBrowserSearchAndFilter(@TempDir Path dir)throws Exception{
    Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
    var a=entry("frame-python-lsp");var b=entry("frame-csharp-lsp");
@@ -30,6 +35,7 @@ class OfficialExtensionBrowserTest {
          try{
            JList<?> list=find(dialog,JList.class,"officialExtensionList");
            if(list==null||list.getModel().getSize()!=2)return;
+           assertNotNull(find(dialog,JLabel.class,"officialExtensionStatus"));assertEquals("2 official extensions | Profile: Default",find(dialog,JLabel.class,"officialExtensionStatus").getText());
            JTextField search=find(dialog,JTextField.class,"officialExtensionSearch");
            JComboBox<?> filter=find(dialog,JComboBox.class,"officialExtensionFilter");
            search.setText("python");assertEquals(1,list.getModel().getSize());assertEquals(a,list.getModel().getElementAt(0));
