@@ -407,3 +407,15 @@ Use JUnit to test valid nesting, empty files, invalid balance and repeated forma
 ## Addendum: reviewing multiple AI file changes
 
 Frame Editor 1.0.3 provides a shared safe transaction for Codex and Copilot: proposals are generated in an isolated project workspace and applied only to explicitly selected files using Apply selected. Per-file before/after comparisons, Select all, Clear selection, Discard proposal and the ability to reopen a pending review keep changes manageable. Invalid, stale or dirty targets are not overwritten. Chat panels default to the right dock, accessed from the activity rail and Extension Actions. User-approved additional Codex permissions remain scoped to a verified one-time request or current turn; there is no unrestricted fallback.
+
+## Rich notifications (1.0.3)
+
+Extensions can use `context.notifyRich(...)` to publish custom titles, error and status messages, Markdown, or locally styled HTML. Toasts and notification history share the native renderer. Example:
+
+```java
+context.notifyRich("Build failed",
+    NotificationContent.markdown("**Error:** Check the build output."),
+    true, "Open output", () -> openOutput());
+```
+
+`NotificationContent.html(...)` supports a constrained local HTML/CSS text-styling subset (e.g. color, font weight, background color). Scripts, external resources, and automatically activated links are excluded. The existing plain-text API remains compatible.
