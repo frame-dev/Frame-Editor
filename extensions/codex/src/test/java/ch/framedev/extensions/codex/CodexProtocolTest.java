@@ -241,10 +241,13 @@ class CodexProtocolTest {
         assertTrue(executable.startsWith(tools));
         Path home=Files.createDirectory(fixture.resolve("empty-account"));
         Path staging=Files.createDirectory(fixture.resolve("staging"));
+        var nativeMxcUnavailable=new java.util.concurrent.atomic.AtomicBoolean();
         try(var process=new CodexProcess(CodexProcess.command(executable),home,ignored->{},error->{
             // This process has an empty account home and never sends a model turn.
             // Keep diagnostic output bounded and redact obvious sensitive value patterns.
-            String message=CodexApprovals.string(error,"message").replaceAll("[\\r\\n\\p{Cntrl}]"," ")
+            String raw=CodexApprovals.string(error,"message");
+            if(raw.toLowerCase(Locale.ROOT).contains("native mxc is unavailable on this executor"))nativeMxcUnavailable.set(true);
+            String message=raw.replaceAll("[\\r\\n\\p{Cntrl}]"," ")
                     .replaceAll("(?i)(bearer\\s+|(?:token|secret|password|api[_-]?key)\\s*[:=]\\s*)[^\\s,;]+","$1[redacted]");
             System.out.println("Isolated native error: "+message.substring(0,Math.min(1000,message.length())));
         })){
@@ -258,8 +261,23 @@ class CodexProtocolTest {
                 var status=process.request("windowsSandbox/readiness",Map.of()).get(35,TimeUnit.SECONDS);
                 assertEquals("ready",status.get("status").getAsString(),"Official Windows MXC readiness");
             }
-            var edit=process.request("thread/start",CodexProcess.threadParams(staging,true)).get(35,TimeUnit.SECONDS);
-            CodexProcess.verifyThread(edit,staging,true);
+            try {
+                var edit=process.request("thread/start",CodexProcess.threadParams(staging,true)).get(35,TimeUnit.SECONDS);
+                CodexProcess.verifyThread(edit,staging,true);
+            } catch (ExecutionException rejected) {
+                // Hosted Windows VMs can lack native MXC even after readiness reports ready.
+                // Only the explicit hosted CI capability exercise may accept this exact
+                // upstream refusal; real Windows machines must pass strict negotiation.
+                boolean hostedCapabilityCheck=artifact.os().equals("windows")
+                    && "true".equalsIgnoreCase(System.getenv("GITHUB_ACTIONS"))
+                    && "true".equalsIgnoreCase(System.getenv("FRAME_TEST_CODEX_HOSTED_MXC_UNAVAILABLE"));
+                if(!hostedCapabilityCheck || !nativeMxcUnavailable.get()
+                    || !(rejected.getCause() instanceof CodexProcess.RequestFailure failure)
+                    || failure.code!=-32603 || !"native Windows MXC unavailable on this executor".equals(failure.category))throw rejected;
+                assertTrue(process.connected(),"An unavailable sandbox must reject edit without silently selecting a fallback");
+                System.out.println("Hosted Windows has no native MXC: actual edit negotiation rejected safely; no unsupported sandbox fallback; no turn/start sent.");
+                return;
+            }
             System.out.println("Official Codex "+artifact.os()+" "+artifact.arch()+" no-account permission negotiation verified; no turn/start sent.");
         }
     }

@@ -9,6 +9,7 @@ jobs:
     timeout-minutes: 15
     env:
       FRAME_TEST_CODEX_NATIVE: 'true'
+      FRAME_TEST_CODEX_HOSTED_MXC_UNAVAILABLE: ${{ runner.environment == 'github-hosted' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4

@@ -148,6 +148,7 @@ jobs:
         if: runner.os != 'Linux'
         env:
           FRAME_TEST_CODEX_NATIVE: 'true'
+          FRAME_TEST_CODEX_HOSTED_MXC_UNAVAILABLE: ${{ runner.os == 'Windows' && runner.environment == 'github-hosted' }}
         run: mvn -B -f extensions/pom.xml package
 
       - name: Build and test standalone custom extension examples

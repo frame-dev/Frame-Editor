@@ -34,6 +34,7 @@ final class CodexProcess implements AutoCloseable {
     static String category(JsonObject error){
         if(error==null)return "unknown error";
         String message=error.has("message")&&error.get("message").isJsonPrimitive()?error.get("message").getAsString().toLowerCase(Locale.ROOT):"";
+        if(message.contains("native mxc is unavailable on this executor"))return "native Windows MXC unavailable on this executor";
         if(message.contains("provisioning service"))return "official Windows provisioning service unavailable";
         if(message.contains(":root")||message.contains("cannot enforce")||message.contains("managed permission"))return "restricted profile unsupported by runtime";
         if(message.contains("sandbox")||message.contains("environment")||message.contains("permission"))return "restricted environment";
