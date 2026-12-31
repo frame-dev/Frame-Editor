@@ -14,6 +14,17 @@ java -jar target/FrameEditor.jar README.md pom.xml
 
 In IntelliJ, run `ch.framedev.Main`. The Swing integration test runs when a graphical display is available.
 
+## What's new in 1.0.3
+
+- Browse, install, enable and uninstall verified official extensions from the integrated Extension Browser. Manage custom JARs and extension profiles separately.
+- Use language-server completion with symbol kinds, signatures and parameter/return types when available. JSON, YAML and XML have managed language-server support, including schema diagnostics and Maven POM completion.
+- Format JSON, YAML and XML directly in the editor. Click the Spaces indicator in the status bar to choose 1–4 spaces; YAML and XML default to two.
+- Open Codex or GitHub Copilot from Extension Actions. Review proposed changes across multiple files, apply only selected files and refresh clean open tabs automatically. Codex Edit uses an isolated workspace; supported additional access requires explicit, one-time approval.
+- View plain-text, Markdown and safe HTML notifications as individual cards in the right-hand Notification Center. New notifications appear at the bottom right when the center is not visible. Use Settings to scale the entire interface from 50% to 200% (restart required).
+- Develop custom extensions with dockable panels, consoles, workbench actions, workspace events, typed settings, formatters, project runners and rich notifications. See the complete [English handbook](docs/EXTENSION-CAPABILITIES-EN.md) or [German handbook](docs/EXTENSION-CAPABILITIES-DE.md).
+
+See the [changelog](CHANGELOG.md) for the complete version history.
+
 ## Updates and extension versions
 
 Frame checks the latest stable GitHub release on startup. Use **Help > Check for Updates** (also in the Command Palette or Settings > Updates) to download the native package manually, or enable installation on restart for supported writable portable installations. Downloads are SHA-256 verified before automatic installation; one previous working image is retained for rollback. Source checkouts and protected system installations are not overwritten. **Help > What's New** reopens the changelog shown once after installing a new build.
@@ -122,7 +133,7 @@ Edit `runners.yml` to set a command per extension, such as `py: [python3, -u]` o
 
 Use the Run button and its dropdown for Run Project, saved Run Configurations, Debug and Stop. Drag a tool tab toward the left, right or bottom drop zone, or use its Dock menu. One tab group per side holds Explorer and tools; collapse a group without discarding its contents. Frame remembers dock positions and resized dimensions. It also stores normal window size/position, maximized state and independent editor/explorer zoom, and clamps restored bounds to an available monitor.
 
-Notifications appear inside the editor without interrupting typing. Open the status bar Notifications button to review or clear history. Missing language-server support offers an action to install or enable the appropriate trusted extension/server; unexpected process exits fail pending requests and automatically retry up to three times. An intentionally stopped server is not restarted.
+Notifications appear at the bottom right without interrupting typing unless the Notification Center is visible. Open the status bar Notifications button to review the right-docked card history, dismiss individual notifications or clear all. Missing language-server support offers an action to install or enable the appropriate trusted extension/server; unexpected process exits fail pending requests and automatically retry up to three times. An intentionally stopped server is not restarted.
 ### Test Explorer and commands
 
 Open **Project → Test Explorer** or the flask icon in the activity bar. Discover tests in a trusted Maven/Gradle or Python project, select a class or test method, run selections or all discovered tests, and inspect output and per-test status. Python uses pytest in the project virtual environment when present, or the configured system Python; install pytest in that environment first. Reports are matched to the current run; missing reports are not reported as passing.
@@ -141,7 +152,7 @@ Right-click a file, folder or empty space in the explorer. **Shift+F10** opens t
 
 ## Zoom and settings
 
-Use **Ctrl + mouse wheel** over the file explorer to resize filenames, icons and rows together. The explorer, editor and individual terminal tabs zoom independently. All editor tabs share one zoom level. **Ctrl+0** resets the focused area. Zoom lasts for the session.
+Use **Ctrl + mouse wheel** over the file explorer to resize filenames, icons and rows together. The explorer, editor and individual terminal tabs zoom independently. All editor tabs share one zoom level. **Ctrl+0** resets the focused area. These individual zoom levels last for the session. For the entire interface, select an interface scale in Settings (50%–200%, default 100%) and restart Frame.
 
 Open **File → Settings** with **Ctrl+,** or the gear icon. Search settings and switch between categorized panels. Customize editor preferences, appearance, terminal, language-server commands, runners, executable paths, snippets, syntax, themes, file icons, and built-in command shortcuts. The Workbench page supports creating/reordering menu groups and adding/removing/reordering toolbar and activity-bar actions. Select a shortcut field and press a new combination, or Backspace to clear it. **Save changes** validates the draft before applying it; advanced YAML edits retain their text and comments. Extension commands remain available in the Command Palette; their global shortcut/menu assignments are not persisted in this version. Use **Extensions & Profiles** to manage extension enablement.
 
@@ -207,7 +218,7 @@ Use **Project → Build & Run Project** (Ctrl+Shift+F5). Maven runs `package exe
 
 Install and enable the optional Python language extension. In **Language Extensions**, select Python and choose a project interpreter, **Install Python** (a verified portable runtime in Frame tools), or **Create Virtual Environment** (a new project-local environment with pip). Existing environments are never overwritten. Pyright and Python Run use the selected interpreter; confirm installation of existing project requirements after creating the environment. Quick Fix on a missing import can install a matching pinned requirement or all requirements, or let you explicitly choose the package and record it in requirements.txt. **Check updates** in Extensions updates installed official extensions without reinstalling optional extensions or replacing custom JARs.
 
-## Extensions (API v1)
+## Extensions
 
 ### Extension profiles
 
@@ -224,9 +235,9 @@ File > Close Project returns to the welcome screen after checking dirty buffers 
 
 ## Project-aware completions
 
-Ctrl+Space requests real LSP completions. Eclipse JDT LS is bundled for Java; YAML and JSON are core language integrations. Optional language servers such as Python, JavaScript, HTML/CSS and PHP are activated only through trusted extension JARs. Server packages are installed locally after confirmation. See [Language extension developer guide](extensions/README.md) for architecture, setup, API examples, tests, and distribution.
+Ctrl+Space requests real LSP completions. Eclipse JDT LS is bundled for Java; YAML, JSON and XML are core language integrations, with managed language-server setup. Optional language servers such as Python, JavaScript, HTML/CSS and PHP are activated only through trusted extension JARs. Server packages are installed locally after confirmation. See [Language extension developer guide](extensions/README.md) for architecture, setup, API examples, tests, and distribution.
 
-## Building the native desktop executable
+## Building from source and creating native desktop packages
 
 A normal Maven package **only creates the Java JAR**. Native executables and bundled Java runtimes are built by the optional `desktop` profile in Maven's **verify** phase.
 
@@ -306,6 +317,9 @@ For the complete public API, theme schema, lifecycle, command examples and LSP c
 
 - [Beginner-friendly step-by-step guide (Deutsch)](docs/EXTENSION-QUICKSTART.md)
 - [Full API reference](docs/EXTENSION-API.md)
+- [Complete extension capabilities (English)](docs/EXTENSION-CAPABILITIES-EN.md)
+- [Complete extension capabilities (Deutsch)](docs/EXTENSION-CAPABILITIES-DE.md)
+- [Runner API](docs/RUNNER-API.md)
 - [Ready-to-copy extension recipes](docs/EXTENSION-RECIPES.md)
 - [Complete theme palette and verification guide](docs/THEME-REFERENCE.md)
 - [Language extension developer guide](extensions/README.md)
