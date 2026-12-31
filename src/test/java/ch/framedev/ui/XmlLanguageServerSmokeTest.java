@@ -52,11 +52,17 @@ class XmlLanguageServerSmokeTest {
       }
       assertTrue(found,"LemMinX did not return schema-defined uniqueXmlSetting");
       var diagnostic=new CompletableFuture<List<Diagnostic>>();
-      server.listen(items->{if(items.stream().anyMatch(d->d.getSeverity()==DiagnosticSeverity.Error&&d.getMessage().contains("wrongXmlSetting")))diagnostic.complete(items);});
+      var observed=new java.util.concurrent.atomic.AtomicReference<List<Diagnostic>>(List.of());
+      server.listen(items->{observed.set(items);if(items.stream().anyMatch(d->d.getSeverity()==DiagnosticSeverity.Error&&d.getMessage().contains("wrongXmlSetting")))diagnostic.complete(items);});
       String invalid=base.replace("  <\n","  <wrongXmlSetting/>\n");
+      // Use the actual editor buffer; an asynchronous document sync must not restore the old text.
+      DocumentTab tab=doc;
+      SwingUtilities.invokeAndWait(()->tab.area.setText(invalid));
       server.query(invalid,(service,id)->service.completion(new CompletionParams(id,new Position(1,3)))).get(20,TimeUnit.SECONDS);
-      assertTrue(diagnostic.get(30,TimeUnit.SECONDS).stream().anyMatch(d->d.getMessage().contains("wrongXmlSetting")));
+      try { assertTrue(diagnostic.get(30,TimeUnit.SECONDS).stream().anyMatch(d->d.getMessage().contains("wrongXmlSetting"))); }
+      catch (TimeoutException ex) { throw new AssertionError("Expected live XML diagnostic; observed: "+observed.get(),ex); }
       String pom="<project xmlns=\"http://maven.apache.org/POM/4.0.0\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:schemaLocation=\"http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd\">\n  <\n</project>";
+      SwingUtilities.invokeAndWait(()->tab.area.setText(pom));
       boolean maven=false;long mavenDeadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(60);
       while(System.nanoTime()<mavenDeadline&&!maven){
           try{
