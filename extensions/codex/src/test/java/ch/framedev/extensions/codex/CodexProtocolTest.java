@@ -35,6 +35,22 @@ class CodexProtocolTest {
         assertEquals("app-server",CodexProcess.command(Path.of("codex")).get(1));
         assertEquals("--listen",CodexProcess.command(Path.of("codex-app-server")).get(1));
     }
+    @Test void sandboxFailureExplainsEditOnlyAndRedactsProviderText(){
+        for(String error:List.of("app runtime provisioning service is unavailable; private path",
+                "elevated Windows sandbox requires effective :root read access; private path",
+                "UAC cancelled; private path","Access is denied; private path","unknown private path")){
+            String text=CodexExtension.sandboxSetupMessage(false,error);
+            assertTrue(text.contains("Edit remains blocked"));
+            assertTrue(text.contains("Chat (read-only) is still available"));
+            assertTrue(text.contains("No unrestricted fallback"));
+            assertFalse(text.contains("private path"));
+        }
+        assertTrue(CodexExtension.sandboxSetupMessage(true,null).contains("Reconnect"));
+        assertTrue(CodexExtension.sandboxReadinessMessage("updateRequired").contains("update is required"));
+        assertTrue(CodexExtension.sandboxReadinessMessage("notConfigured").contains("not been configured"));
+        assertTrue(CodexExtension.sandboxReadinessMessage("arbitrary private value").contains("unknown"));
+        assertFalse(CodexExtension.sandboxReadinessMessage("arbitrary private value").contains("private"));
+    }
     @Test void protocolDeniesUnsolicitedApprovalAndReadsAccount(@TempDir Path home)throws Exception{
         String java=Path.of(System.getProperty("java.home"),"bin",System.getProperty("os.name").startsWith("Windows")?"java.exe":"java").toString();
         var notifications=new LinkedBlockingQueue<JsonObject>();
