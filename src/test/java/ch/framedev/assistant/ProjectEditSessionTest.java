@@ -129,4 +129,41 @@ class ProjectEditSessionTest {
    }
  }
 
-}
+ @Test void selectedChangesOnlyAndFullReviewGuard(@TempDir Path root)throws Exception {
+   Path a=Files.writeString(root.resolve("A.java"),"old a"), b=Files.writeString(root.resolve("B.java"),"old b");
+   Path ra=Path.of("A.java"),rb=Path.of("B.java"),newFile=Path.of("src/C.java");
+   try(var s=ProjectEditSession.create(root,List.of(a,b))){
+     s.stageText(ra,"new a");s.stageText(rb,"new b");s.stageText(newFile,"new class");
+     var review=s.review();
+     for(var invalid:List.of(List.<Path>of(),List.of(ra,ra),List.of(Path.of("../outside")),List.of(a),List.of(Path.of("absent")),List.of(Path.of("src/../A.java")))){
+       assertThrows(IOException.class,()->s.applySelected(review,invalid,List.of()));
+     }
+     assertThrows(IOException.class,()->s.applySelected(review,List.of(ra,newFile),List.of(a)));
+     assertThrows(IOException.class,()->s.applySelected(new ProjectEditSession.Review(review.changes()),List.of(ra),List.of()));
+     assertEquals("old a",Files.readString(a));assertFalse(Files.exists(root.resolve("src")));
+     Files.writeString(s.stagingRoot().resolve(rb),"new b after review");
+     assertThrows(IOException.class,()->s.applySelected(review,List.of(ra),List.of()));
+     var updated=s.review();
+     Files.writeString(b,"unsaved independently changed b");
+     // Unselected and dirty B must be left alone; it does not block A and C.
+     s.applySelected(updated,List.of(ra,newFile),List.of(b));
+     assertEquals("new a",Files.readString(a));assertEquals("unsaved independently changed b",Files.readString(b));
+     assertEquals("new class",Files.readString(root.resolve(newFile)));
+     assertThrows(IOException.class,()->s.applySelected(updated,List.of(rb),List.of()));
+   }
+ }
+ @Test void selectedWriteRollbackAndStaleSelectedFile(@TempDir Path root)throws Exception {
+   Path a=Files.writeString(root.resolve("A.java"),"a"),b=Files.writeString(root.resolve("B.java"),"b"),c=Files.writeString(root.resolve("C.java"),"c");
+   Path ra=Path.of("A.java"),rb=Path.of("B.java"),rc=Path.of("C.java");
+   try(var s=ProjectEditSession.create(root,List.of(a,b,c))){
+      s.stageText(ra,"new-a");s.stageText(rb,"new-b");s.stageText(rc,"new-c");var review=s.review();
+      assertThrows(IOException.class,()->s.applySelected(review,List.of(ra,rc),List.of(),(target,text,version)->{
+          if(target.equals(c.toRealPath()))throw new IOException("simulated selected write failure");
+          TextFileIO.write(target,text,version);
+      }));
+      assertEquals("a",Files.readString(a));assertEquals("b",Files.readString(b));assertEquals("c",Files.readString(c));
+      var next=s.review();Files.writeString(c,"external");
+      assertThrows(IOException.class,()->s.applySelected(next,List.of(ra,rc),List.of()));
+      assertEquals("a",Files.readString(a));assertEquals("external",Files.readString(c));
+   }
+ }}

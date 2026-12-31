@@ -175,21 +175,43 @@ public final class ProjectEditSession implements AutoCloseable {
     }
 
     synchronized void apply(Review reviewed, Collection<Path> dirtyFiles, FileWriter writer) throws IOException {
+        applySelected(reviewed,reviewed==null?List.of():reviewed.changes().stream().map(Change::relativePath).toList(),dirtyFiles,writer);
+    }
+
+    /**
+     * Accept only explicitly chosen relative paths from the exact latest full
+     * review. All staged changes must still match that review, including omitted
+     * files. The transaction is consumed; unselected changes are never written.
+     */
+    public synchronized void applySelected(Review reviewed,Collection<Path> selected,Collection<Path> dirtyFiles) throws IOException {
+        applySelected(reviewed,selected,dirtyFiles,TextFileIO::write);
+    }
+
+    synchronized void applySelected(Review reviewed,Collection<Path> selected,Collection<Path> dirtyFiles,FileWriter writer) throws IOException {
         ensureActive();
         Objects.requireNonNull(dirtyFiles,"Caller must supply current dirty editor paths");
         if (reviewed == null || reviewed != latestReview || !reviewed.changes().equals(scan()))
             throw new IOException("Staging changed since review; review again");
+        if(selected==null||selected.isEmpty())throw new IOException("Select at least one reviewed change");
+        var reviewedPaths=new HashSet<Path>();
+        reviewed.changes().forEach(change->reviewedPaths.add(change.relativePath()));
+        var chosen=new HashSet<Path>();
+        for(Path path:selected){
+            if(path==null||!allowed(path)||!path.equals(path.normalize())||!reviewedPaths.contains(path)||!chosen.add(path))
+                throw new IOException("Invalid or duplicate reviewed path: "+path);
+        }
+        var changes=reviewed.changes().stream().filter(change->chosen.contains(change.relativePath())).toList();
         var dirty=new HashSet<Path>();
         for (Path path:dirtyFiles) {
             Path full=(path.isAbsolute()?path:root.resolve(path)).toAbsolutePath().normalize();
             if (Files.exists(full,LinkOption.NOFOLLOW_LINKS)) full=full.toRealPath();
             dirty.add(full);
         }
-        for (Change change:reviewed.changes()) preflight(change,dirty);
+        for (Change change:changes) preflight(change,dirty);
         var written=new ArrayList<Written>();
         var createdDirs=new ArrayList<Path>();
         try {
-            for (Change change:reviewed.changes()) {
+            for (Change change:changes) {
                 Path target=preflight(change,dirty);
                 createParents(change.relativePath(),createdDirs);
                 target=preflight(change,dirty);
