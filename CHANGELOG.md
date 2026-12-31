@@ -22,6 +22,8 @@
 - Fix deeply nested Windows managed-runtime launch paths while retaining full checksum verification.
 - Select available Codex models from the connected app-server; zoom chat text independently with Ctrl+wheel, Ctrl+plus/minus and Ctrl+0.
 
+- Use the official Eclipse LemMinX 0.31.2 release download after the former repository began returning HTTP 403; identical pinned SHA-256 verification remains mandatory.
+
 ## Frame Editor 1.0.3 (Build 25)
 
 ### Extension discovery and workbench
