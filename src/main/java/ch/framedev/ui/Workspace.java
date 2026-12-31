@@ -1,5 +1,7 @@
 package ch.framedev.ui;
 
+import static ch.framedev.config.InterfaceScale.px;
+
 import ch.framedev.actions.Actions;
 import ch.framedev.config.Yaml;
 
@@ -13,7 +15,7 @@ final class Workspace {
     static final String EXTENSION_MENU="frame.extension.menu", EXTENSION_TOOLBAR="frame.extension.toolbar", EXTENSION_ACTIVITY="frame.extension.activity", EXTENSION_CONTEXT="frame.extension.context", EXTENSION_SHORTCUT="frame.extension.shortcut", EXTENSION_GROUP_KEY="frame.extension.group.key", EXTENSION_GROUP_TITLE="frame.extension.group.title";
     static JLabel label(String text, int size, int weight) {
         var label = new JLabel(text);
-        label.setFont(new Font(Font.SANS_SERIF, weight, size));
+        label.setFont(new Font(Font.SANS_SERIF, weight, px(size)));
         return label;
     }
 
@@ -48,7 +50,7 @@ final class Workspace {
         b.setToolTipText(action.getValue(Action.NAME) + "  " + shortcut(action));
         b.putClientProperty("JButton.buttonType", "toolBarButton");
         b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        b.setMargin(new Insets(6, 9, 6, 9));
+        b.setMargin(new Insets(px(6), px(9), px(6), px(9)));
         b.setFocusable(false);
         return b;
     }
@@ -103,11 +105,11 @@ final class Workspace {
                 BorderFactory.createCompoundBorder(
                         BorderFactory.createMatteBorder(
                                 0, 0, 1, 0, UIManager.getColor("Component.borderColor")),
-                        BorderFactory.createEmptyBorder(7, 14, 7, 14)));
+                        BorderFactory.createEmptyBorder(px(7), px(14), px(7), px(14))));
         var brand = label("Frame", 16, Font.BOLD);
         brand.setIcon(new Glyph("brand", 26));
-        brand.setIconTextGap(8);
-        brand.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 20));
+        brand.setIconTextGap(px(8));
+        brand.setBorder(BorderFactory.createEmptyBorder(px(0), px(0), px(0), px(20)));
         bar.add(brand);
         var menus = layout.group("menus");
         for (String title : menus.data().keySet()) {
@@ -137,7 +139,7 @@ final class Workspace {
         boolean grouped = ids.contains("run");
         for (String id : ids) {
             if (id.equals("undo") || id.equals("find") || id.equals("run"))
-                tools.add(Box.createHorizontalStrut(12));
+                tools.add(Box.createHorizontalStrut(px(12)));
             compact.add(actions.get(id));
             if (grouped && runActions.contains(id)) {
                 if (id.equals("run")) tools.add(runGroup(actions, ids, editor));
@@ -172,9 +174,9 @@ final class Workspace {
         dropdown.getAccessibleContext().setAccessibleName("Run options");
         dropdown.setToolTipText("Run project, configurations, debug and stop");
         dropdown.putClientProperty("JButton.buttonType", "toolBarButton");
-        dropdown.setMargin(new Insets(5, 9, 5, 9));
-        dropdown.setFont(dropdown.getFont().deriveFont(Font.BOLD, 18f));
-        dropdown.setPreferredSize(new Dimension(34, Math.max(30, dropdown.getPreferredSize().height)));
+        dropdown.setMargin(new Insets(px(5), px(9), px(5), px(9)));
+        dropdown.setFont(dropdown.getFont().deriveFont(Font.BOLD, px(18f)));
+        dropdown.setPreferredSize(new Dimension(px(34), Math.max(px(30), dropdown.getPreferredSize().height)));
         dropdown.setFocusable(false);
         dropdown.addActionListener(event -> {
             var popup = new JPopupMenu("Run options");
@@ -200,7 +202,7 @@ final class Workspace {
                 BorderFactory.createCompoundBorder(
                         BorderFactory.createMatteBorder(
                                 0, 0, 1, 0, UIManager.getColor("Component.borderColor")),
-                        BorderFactory.createEmptyBorder(7, 16, 7, 7)));
+                        BorderFactory.createEmptyBorder(px(7), px(16), px(7), px(7))));
         var names = new JPanel();
         names.setLayout(new BoxLayout(names, BoxLayout.Y_AXIS));
         var heading = label("EXPLORER", 11, Font.BOLD);
@@ -209,7 +211,7 @@ final class Workspace {
         var projectName = label(path == null ? "Project" : path.getFileName() == null ? path.toString() : path.getFileName().toString(), 14, Font.BOLD);
         projectName.setToolTipText(path == null ? "" : path.toString());
         names.add(heading);
-        names.add(Box.createVerticalStrut(4));
+        names.add(Box.createVerticalStrut(px(4)));
         names.add(projectName);
         header.add(names, BorderLayout.CENTER);
         var buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 2, 0));
@@ -223,12 +225,12 @@ final class Workspace {
             back.setText("Back to Project");
             back.setToolTipText("Return to the previous project folder");
             var returnPanel=new JPanel(new BorderLayout());
-            returnPanel.setBorder(BorderFactory.createEmptyBorder(2,12,4,12));
+            returnPanel.setBorder(BorderFactory.createEmptyBorder(px(2), px(12), px(4), px(12)));
             returnPanel.add(back);
             top.add(returnPanel,BorderLayout.CENTER);
         }
         var controls = new JPanel(new GridLayout(1, 3, 5, 0));
-        controls.setBorder(BorderFactory.createEmptyBorder(3, 12, 10, 12));
+        controls.setBorder(BorderFactory.createEmptyBorder(px(3), px(12), px(10), px(12)));
         var search = new JButton("Find");
         search.setToolTipText("Search files and actions (Ctrl+P)");
         search.addActionListener(event -> actions.get("quickOpen").actionPerformed(null));
@@ -238,7 +240,7 @@ final class Workspace {
         var collapse = new JButton("Fold");
         collapse.setToolTipText("Collapse all project folders");
         collapse.addActionListener(event -> explorer.collapseAll());
-        for (JButton button : List.of(search, refresh, collapse)) button.setMargin(new Insets(4, 3, 4, 3));
+        for (JButton button : List.of(search, refresh, collapse)) button.setMargin(new Insets(px(4), px(3), px(4), px(3)));
         controls.add(search);
         controls.add(refresh);
         controls.add(collapse);
@@ -251,7 +253,7 @@ final class Workspace {
     static JPanel welcome(Actions actions, Sessions sessions) {
         var title = label("Frame", 40, Font.BOLD);
         title.setIcon(new Glyph("brand", 54));
-        title.setIconTextGap(14);
+        title.setIconTextGap(px(14));
         var recent = sessions.buttons();
         var cards = new GridLayout(0, 2, 12, 12);
         var grid = new JPanel(cards);
@@ -271,7 +273,7 @@ final class Workspace {
                         for(var component:grid.getComponents()) if(component instanceof JButton card) {
                             if(!java.util.Objects.equals(card.getClientProperty("Frame.compactCard"),compact)){
                                 card.putClientProperty("Frame.compactCard",compact);
-                                card.setBorder(BorderFactory.createEmptyBorder(4,compact?8:18,4,compact?8:18));
+                                card.setBorder(BorderFactory.createEmptyBorder(px(4),px(compact?8:18),px(4),px(compact?8:18)));
                                 if(card.getLayout() instanceof BorderLayout layout) layout.setHgap(compact?6:12);
                             }
                         }
@@ -357,11 +359,11 @@ final class Workspace {
                     };
             button.setText(null);
             button.setLayout(new BorderLayout(12, 0));
-            button.setPreferredSize(new Dimension(242, 86));
-            button.setMargin(new Insets(12, 16, 12, 16));
+            button.setPreferredSize(new Dimension(px(242), px(86)));
+            button.setMargin(new Insets(px(12), px(16), px(12), px(16)));
             button.setOpaque(false);
             button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-            button.setBorder(BorderFactory.createEmptyBorder(4, 18, 4, 18));
+            button.setBorder(BorderFactory.createEmptyBorder(px(4), px(18), px(4), px(18)));
             var icon = new JLabel(new Glyph(id, 23));
             button.add(icon, BorderLayout.WEST);
             var copy = new JPanel(new GridLayout(2, 1, 0, 2));
@@ -383,7 +385,7 @@ final class Workspace {
                             return UIManager.getColor("Frame.muted");
                         }
                     };
-            binding.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 12));
+            binding.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, px(12)));
             copy.add(name);
             copy.add(binding);
             button.add(copy);

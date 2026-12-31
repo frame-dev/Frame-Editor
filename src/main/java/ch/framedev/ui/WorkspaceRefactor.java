@@ -1,5 +1,7 @@
 package ch.framedev.ui;
 
+import static ch.framedev.config.InterfaceScale.px;
+
 import ch.framedev.editor.DocumentTab;
 import org.eclipse.lsp4j.*;
 
@@ -273,7 +275,7 @@ final class WorkspaceRefactor {
         var split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, new JScrollPane(files), compare);
         split.setResizeWeight(0.25);
         panel.add(split, BorderLayout.CENTER);
-        panel.setPreferredSize(new Dimension(850, 420));
+        panel.setPreferredSize(new Dimension(px(850), px(420)));
         files.addListSelectionListener(event -> {
             int selected = files.getSelectedIndex();
             if (selected < 0) return;
@@ -295,7 +297,7 @@ final class WorkspaceRefactor {
         var area = new JTextArea();
         area.setName(name);
         area.setEditable(false);
-        area.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 13));
+        area.setFont(new Font(Font.MONOSPACED, Font.PLAIN, px(13)));
         return area;
     }
 

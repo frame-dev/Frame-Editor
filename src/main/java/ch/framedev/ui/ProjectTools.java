@@ -1,5 +1,7 @@
 package ch.framedev.ui;
 
+import static ch.framedev.config.InterfaceScale.px;
+
 import ch.framedev.config.Yaml;
 import ch.framedev.config.Platform;
 
@@ -75,7 +77,7 @@ final class ProjectTools {
 
     static JList<Item> list() {
         var list = new JList<Item>();
-        list.setFixedCellHeight(28);
+        list.setFixedCellHeight(px(28));
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         list.setCellRenderer(
                 new DefaultListCellRenderer() {
@@ -83,7 +85,7 @@ final class ProjectTools {
                             JList<?> list, Object v, int i, boolean selected, boolean focus) {
                         putClientProperty("html.disable", true);
                         super.getListCellRendererComponent(list, v, i, selected, focus);
-                        setBorder(BorderFactory.createEmptyBorder(2, 10, 2, 10));
+                        setBorder(BorderFactory.createEmptyBorder(px(2), px(10), px(2), px(10)));
                         return this;
                     }
                 });
@@ -124,7 +126,7 @@ final class ProjectTools {
         var dialog = new JDialog(e, files ? "Search everywhere" : "Command palette", true);
         dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
         var panel = new JPanel(new BorderLayout(0, 8));
-        panel.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
+        panel.setBorder(BorderFactory.createEmptyBorder(px(12), px(12), px(12), px(12)));
         var field = new JTextField();
         field.setName("quick-open-query");
         field.putClientProperty("JTextField.placeholderText",

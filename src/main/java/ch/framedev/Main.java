@@ -17,6 +17,7 @@ public class Main {
                 return;
             }
         }
+        ch.framedev.config.InterfaceScale.initialize();
         System.setProperty("apple.awt.application.name", "Frame Editor");
         System.setProperty("apple.awt.application.appearance", "system");
         SwingUtilities.invokeLater(

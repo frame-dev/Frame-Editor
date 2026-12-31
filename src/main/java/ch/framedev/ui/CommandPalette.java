@@ -1,5 +1,7 @@
 package ch.framedev.ui;
 
+import static ch.framedev.config.InterfaceScale.px;
+
 import javax.swing.*;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
@@ -59,16 +61,16 @@ final class CommandPalette {
     void show() {
         var dialog = new JDialog(editor, "Command Palette", true);
         var panel = new JPanel(new BorderLayout(0, 8));
-        panel.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
+        panel.setBorder(BorderFactory.createEmptyBorder(px(12), px(12), px(12), px(12)));
         var field = new JTextField();
         field.putClientProperty("JTextField.placeholderText", "Search commands, categories or shortcuts");
         field.getAccessibleContext().setAccessibleName("Search commands");
         var list = new JList<Command>();
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        list.setFixedCellHeight(32);
+        list.setFixedCellHeight(px(32));
         list.getAccessibleContext().setAccessibleName("Available commands");
         var row = new DockStyle.Row();
-        row.setBorder(BorderFactory.createEmptyBorder(3, 10, 3, 10));
+        row.setBorder(BorderFactory.createEmptyBorder(px(3), px(10), px(3), px(10)));
         list.setCellRenderer((source, command, index, selected, focus) -> {
             row.setBackground(selected ? source.getSelectionBackground() : source.getBackground());
             row.name.setText(command.category + "  >  " + command.name);

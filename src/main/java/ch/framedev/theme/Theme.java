@@ -164,7 +164,7 @@ public record Theme(Yaml yaml) {
         UIManager.put("ScrollBar.thumbArc", 10);
         UIManager.put(
                 "defaultFont",
-                new javax.swing.plaf.FontUIResource(Font.SANS_SERIF, Font.PLAIN, 13));
+                new javax.swing.plaf.FontUIResource(Font.SANS_SERIF, Font.PLAIN, ch.framedev.config.InterfaceScale.px(13)));
         FlatLaf.updateUI();
         scrollbarGeneration++;
         for (Window window : Window.getWindows()) if (window.isDisplayable()) refreshScrollbars(window);
@@ -229,7 +229,7 @@ public record Theme(Yaml yaml) {
         tab.pane.setBorder(BorderFactory.createEmptyBorder());
         var a = tab.area;
         var font = yaml.group("font");
-        a.setFont(new Font(font.str("family"), Font.PLAIN, size));
+        a.setFont(new Font(font.str("family"), Font.PLAIN, ch.framedev.config.InterfaceScale.px(size)));
         a.setBackground(color("background"));
         // RSyntaxTextArea highlights embedded languages (PHP, JSP, JavaScript/CSS in HTML)
         // with pastel backgrounds unless explicitly overridden. These clash with dark syntax colors.
@@ -245,7 +245,7 @@ public record Theme(Yaml yaml) {
         int p = padding();
         a.setMargin(new Insets(p, p, p, p));
         var gutter = tab.pane.getGutter();
-        gutter.setLineNumberFont(a.getFont().deriveFont((float) Math.max(8, size - 2)));
+        gutter.setLineNumberFont(a.getFont().deriveFont(ch.framedev.config.InterfaceScale.px((float)Math.max(8, size - 2))));
         gutter.setBackground(color("background"));
         gutter.setLineNumberColor(color("comment"));
         gutter.setBorderColor(color("sidebar"));

@@ -1,5 +1,7 @@
 package ch.framedev.ui;
 
+import static ch.framedev.config.InterfaceScale.px;
+
 import ch.framedev.config.Platform;
 import ch.framedev.config.Runners;
 import ch.framedev.config.Yaml;
@@ -120,7 +122,7 @@ final class RunConfigurations {
         var list=new JList<>(model); list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         var name=new JTextField(); var command=new JTextField(); var directory=new JTextField(".");
         var arguments=new JTextArea(6,30); var env=new JTextArea(5,30);
-        var monospace=new Font(Font.MONOSPACED,Font.PLAIN,13);
+        var monospace=new Font(Font.MONOSPACED,Font.PLAIN,px(13));
         arguments.setFont(monospace);env.setFont(monospace);
         var preview=new JTextArea(3,30);preview.setFont(monospace);preview.setEditable(false);preview.setLineWrap(true);preview.setWrapStyleWord(true);
         var status=new JLabel("Choose a profile or create a new one.");
@@ -173,20 +175,20 @@ final class RunConfigurations {
             String main=active==null?"":ProjectTools.suggestedMain(active.path,active.area.getText());
             selected[0]=null;refresh.run();load.accept(template(Objects.toString(template.getSelectedItem()),root,main));status.setText("Review the template before saving or running.");
         });
-        var left=new JPanel(new BorderLayout(6,6));left.setPreferredSize(new Dimension(230,380));
+        var left=new JPanel(new BorderLayout(6,6));left.setPreferredSize(new Dimension(px(230), px(380)));
         var heading=new JLabel("SAVED PROFILES");heading.setFont(heading.getFont().deriveFont(Font.BOLD));left.add(heading,BorderLayout.NORTH);left.add(new JScrollPane(list),BorderLayout.CENTER);
         var listButtons=new JPanel(new GridLayout(1,3,4,0));listButtons.add(add);listButtons.add(duplicate);listButtons.add(delete);left.add(listButtons,BorderLayout.SOUTH);
-        var form=new JPanel(new GridBagLayout());var g=new GridBagConstraints();g.gridx=0;g.gridy=0;g.weightx=1;g.fill=GridBagConstraints.HORIZONTAL;g.insets=new Insets(3,6,5,6);
+        var form=new JPanel(new GridBagLayout());var g=new GridBagConstraints();g.gridx=0;g.gridy=0;g.weightx=1;g.fill=GridBagConstraints.HORIZONTAL;g.insets=new Insets(px(3), px(6), px(5), px(6));
         java.util.function.BiConsumer<String,Component> row=(label,field)->{g.weighty=0;g.fill=GridBagConstraints.HORIZONTAL;form.add(new JLabel(label),g);g.gridy++;form.add(field,g);g.gridy++;};
         var templates=new JPanel(new BorderLayout(6,0));templates.add(template);templates.add(apply,BorderLayout.EAST);row.accept("Quick template",templates);row.accept("Configuration name",name);
         var pickCommand=new JButton("Browse…");pickCommand.addActionListener(e->NativeFolders.chooseFile(editor,root,path->command.setText(path.toString()),()->{var picker=new JFileChooser(root.toFile());if(picker.showOpenDialog(dialog)==JFileChooser.APPROVE_OPTION)command.setText(picker.getSelectedFile().toString());}));
         var commandField=new JPanel(new BorderLayout(6,0));commandField.add(command);commandField.add(pickCommand,BorderLayout.EAST);row.accept("Executable / command",commandField);
         var pickDir=new JButton("Browse…");pickDir.addActionListener(e->NativeFolders.choose(editor,root,path->directory.setText(path.toString()),()->{var picker=new JFileChooser(root.toFile());picker.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);if(picker.showOpenDialog(dialog)==JFileChooser.APPROVE_OPTION)directory.setText(picker.getSelectedFile().toString());}));
         var dirField=new JPanel(new BorderLayout(6,0));dirField.add(directory);dirField.add(pickDir,BorderLayout.EAST);row.accept("Working directory  (relative to project or absolute)",dirField);
-        var tabs=new JTabbedPane();tabs.addTab("Arguments",new JScrollPane(arguments));var envPanel=new JPanel(new BorderLayout(4,4));envPanel.add(new JLabel("Local profile values are stored as text. Avoid saving secret tokens."),BorderLayout.NORTH);envPanel.add(new JScrollPane(env));tabs.addTab("Environment",envPanel);tabs.addTab("Command preview",new JScrollPane(preview));tabs.setPreferredSize(new Dimension(440,150));row.accept("One argument per line • {file} / {project} • Environment NAME=value",tabs);
+        var tabs=new JTabbedPane();tabs.addTab("Arguments",new JScrollPane(arguments));var envPanel=new JPanel(new BorderLayout(4,4));envPanel.add(new JLabel("Local profile values are stored as text. Avoid saving secret tokens."),BorderLayout.NORTH);envPanel.add(new JScrollPane(env));tabs.addTab("Environment",envPanel);tabs.addTab("Command preview",new JScrollPane(preview));tabs.setPreferredSize(new Dimension(px(440), px(150)));row.accept("One argument per line • {file} / {project} • Environment NAME=value",tabs);
         g.weighty=1;g.fill=GridBagConstraints.BOTH;form.add(Box.createGlue(),g);
         var split=new JSplitPane(JSplitPane.HORIZONTAL_SPLIT,left,new JScrollPane(form));split.setResizeWeight(0.25);split.setDividerLocation(225);
-        var header=new JPanel(new BorderLayout());var title=new JLabel("Run configurations");title.setFont(title.getFont().deriveFont(Font.BOLD,23f));header.add(title,BorderLayout.NORTH);header.add(new JLabel("Project: "+root),BorderLayout.SOUTH);
+        var header=new JPanel(new BorderLayout());var title=new JLabel("Run configurations");title.setFont(title.getFont().deriveFont(Font.BOLD,px(23f)));header.add(title,BorderLayout.NORTH);header.add(new JLabel("Project: "+root),BorderLayout.SOUTH);
         var save=new JButton("Save");var run=new JButton("Save & Run");run.putClientProperty("JButton.buttonType","roundRect");run.setBackground(Glyph.accent());run.setForeground(new Color(0x201835));var check=new JButton("Check executable");var close=new JButton("Close");
         java.util.function.Consumer<Boolean> commit=execute->{
             try{
@@ -204,7 +206,7 @@ final class RunConfigurations {
         close.addActionListener(e->{if(discard.getAsBoolean())dialog.dispose();});
         dialog.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);dialog.addWindowListener(new java.awt.event.WindowAdapter(){public void windowClosing(java.awt.event.WindowEvent e){close.doClick();}});
         var buttons=new JPanel(new FlowLayout(FlowLayout.RIGHT));buttons.add(check);buttons.add(save);buttons.add(run);buttons.add(close);var footer=new JPanel(new BorderLayout());footer.add(status,BorderLayout.CENTER);footer.add(buttons,BorderLayout.SOUTH);
-        var content=new JPanel(new BorderLayout(10,10));content.setBorder(BorderFactory.createEmptyBorder(14,14,14,14));content.add(header,BorderLayout.NORTH);content.add(split,BorderLayout.CENTER);content.add(footer,BorderLayout.SOUTH);
+        var content=new JPanel(new BorderLayout(10,10));content.setBorder(BorderFactory.createEmptyBorder(px(14), px(14), px(14), px(14)));content.add(header,BorderLayout.NORTH);content.add(split,BorderLayout.CENTER);content.add(footer,BorderLayout.SOUTH);
         if(!profiles.isEmpty())selected[0]=profiles.keySet().iterator().next();refresh.run();load.accept(profiles.get(selected[0]));
         dialog.setContentPane(content);dialog.setMinimumSize(new Dimension(620,440));dialog.setSize(860,640);dialog.setLocationRelativeTo(editor);dialog.setVisible(true);
     }

@@ -1,5 +1,7 @@
 package ch.framedev.ui;
 
+import static ch.framedev.config.InterfaceScale.px;
+
 import ch.framedev.config.Platform;
 
 import java.awt.Font;
@@ -96,7 +98,7 @@ class Explorer extends JScrollPane {
         ToolTipManager.sharedInstance().registerComponent(tree);
         baseFont = tree.getFont();
         baseRowHeight = tree.getRowHeight();
-        tree.setBorder(BorderFactory.createEmptyBorder(2, 6, 8, 6));
+        tree.setBorder(BorderFactory.createEmptyBorder(px(2), px(6), px(8), px(6)));
         setBorder(BorderFactory.createEmptyBorder());
         tree.setCellRenderer(
                 new DefaultTreeCellRenderer() {

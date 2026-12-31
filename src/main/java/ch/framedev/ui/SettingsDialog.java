@@ -1,6 +1,9 @@
 package ch.framedev.ui;
 
+import static ch.framedev.config.InterfaceScale.px;
+
 import ch.framedev.config.Config;
+import ch.framedev.config.InterfaceScale;
 import ch.framedev.config.Platform;
 import ch.framedev.config.Yaml;
 
@@ -66,6 +69,13 @@ final class SettingsDialog extends JDialog {
         toggle("Ctrl + wheel zoom", prefs, "zoomWithCtrl");
 
         page("Appearance", "Colors, font, theme and visual aids.");
+        var scale=new JComboBox<>(InterfaceScale.STEPS.stream().map(percent->percent+"%").toArray(String[]::new));
+        scale.setName("interfaceScale");scale.getAccessibleContext().setAccessibleName("Interface scale");
+        scale.setSelectedItem(InterfaceScale.configured(prefs.data().get(InterfaceScale.KEY))+"%");
+        scale.addActionListener(event->prefs.data().put(InterfaceScale.KEY,InterfaceScale.STEPS.get(scale.getSelectedIndex())));
+        var scaleRow=new JPanel(new BorderLayout(8,0));scaleRow.add(scale);scaleRow.add(button("Reset 100%",()->scale.setSelectedItem("100%")),BorderLayout.EAST);
+        row("Interface scale (restart required)",scaleRow,"global UI zoom DPI scaling 50 75 100 125 150 175 200");
+        block(new JLabel("<html>Scales the whole Frame interface on next startup, while respecting the display's native DPI. Code-only zoom stays independent.</html>"),"interface scale restart zoom");
         var theme = new ThemePicker(draft);
         theme.addActionListener(e -> prefs.data().put("theme", theme.getSelectedItem()));
         row("Theme", theme, "color design typography dark light");
@@ -153,7 +163,7 @@ final class SettingsDialog extends JDialog {
         });
 
         var body = new JPanel(new BorderLayout(0, 13));
-        body.setBorder(BorderFactory.createEmptyBorder(17, 18, 14, 18));
+        body.setBorder(BorderFactory.createEmptyBorder(px(17), px(18), px(14), px(18)));
         var header = new JPanel(new BorderLayout(14, 0));
         header.add(Workspace.label("Settings", 23, Font.BOLD), BorderLayout.WEST);
         search.putClientProperty("JTextField.placeholderText", "Search settings, commands and preferences…");
@@ -161,17 +171,17 @@ final class SettingsDialog extends JDialog {
         header.add(search);
         body.add(header, BorderLayout.NORTH);
         categoryList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        categoryList.setFixedCellHeight(36);
+        categoryList.setFixedCellHeight(px(36));
         categoryList.getAccessibleContext().setAccessibleName("Settings categories");
         categoryList.setCellRenderer(new DefaultListCellRenderer() {
             @Override public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean selected, boolean focus) {
                 super.getListCellRendererComponent(list, value, index, selected, focus);
-                setBorder(BorderFactory.createEmptyBorder(4, 11, 4, 11));
+                setBorder(BorderFactory.createEmptyBorder(px(4), px(11), px(4), px(11)));
                 return this;
             }
         });
         var nav = new JScrollPane(categoryList);
-        nav.setPreferredSize(new Dimension(185, 400));
+        nav.setPreferredSize(new Dimension(px(185), px(400)));
         nav.setBorder(null);
         var split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, nav, pages);
         split.setBorder(null);
@@ -257,7 +267,7 @@ final class SettingsDialog extends JDialog {
 
     private void page(String title, String description) {
         var page = new JPanel(new BorderLayout(0, 14));
-        page.setBorder(BorderFactory.createEmptyBorder(13, 20, 16, 12));
+        page.setBorder(BorderFactory.createEmptyBorder(px(13), px(20), px(16), px(12)));
         var header = new JPanel(new BorderLayout(0, 6));
         header.add(Workspace.label(title, 19, Font.BOLD), BorderLayout.NORTH);
         var note = new JTextArea(description);
@@ -290,7 +300,7 @@ final class SettingsDialog extends JDialog {
 
     private void addRow(JPanel row, String keywords) {
         row.setAlignmentX(Component.LEFT_ALIGNMENT);
-        row.setBorder(BorderFactory.createEmptyBorder(5, 0, 11, 8));
+        row.setBorder(BorderFactory.createEmptyBorder(px(5), px(0), px(11), px(8)));
         row.setMaximumSize(new Dimension(Integer.MAX_VALUE, row.getPreferredSize().height));
         section.rows.add(row);
         section.entries.add(new SettingRow(keywords, row));
@@ -300,7 +310,7 @@ final class SettingsDialog extends JDialog {
         var row = new JPanel(new GridBagLayout());
         var constraints = new GridBagConstraints();
         constraints.gridy = 0;
-        constraints.insets = new Insets(0, 0, 0, 10);
+        constraints.insets = new Insets(px(0), px(0), px(0), px(10));
         constraints.anchor = GridBagConstraints.LINE_START;
         constraints.fill = GridBagConstraints.HORIZONTAL;
         constraints.weightx = 0.52;
@@ -308,7 +318,7 @@ final class SettingsDialog extends JDialog {
         label.setLabelFor(control);
         row.add(label, constraints);
         constraints.gridx = 1;
-        constraints.insets = new Insets(0, 0, 0, 0);
+        constraints.insets = new Insets(px(0), px(0), px(0), px(0));
         constraints.weightx = 0.48;
         row.add(control, constraints);
         addRow(row, title + " " + String.join(" ", keywords));
@@ -365,7 +375,7 @@ final class SettingsDialog extends JDialog {
         top.add(chooser, BorderLayout.SOUTH);
         raw.add(top, BorderLayout.NORTH);
         var area = new JTextArea(9, 36);
-        area.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 13));
+        area.setFont(new Font(Font.MONOSPACED, Font.PLAIN, px(13)));
         area.setTabSize(2);
         area.setText(advanced.get(files.getFirst()));
         area.getAccessibleContext().setAccessibleName(title + " YAML");
@@ -481,5 +491,7 @@ final class SettingsDialog extends JDialog {
         UpdateUi.automaticInstall(autoUpdate.isSelected());
         dispose();
         editor.reload();
+        int next=InterfaceScale.configured(draft.settings.data().get(InterfaceScale.KEY));
+        if(next!=InterfaceScale.activePercent())editor.status.setText("Interface scale "+next+"% saved; restart Frame Editor to apply.");
     }
 }

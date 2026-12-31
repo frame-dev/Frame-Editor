@@ -1,5 +1,7 @@
 package ch.framedev.ui;
 
+import static ch.framedev.config.InterfaceScale.px;
+
 import ch.framedev.config.Config;
 import ch.framedev.theme.Theme;
 
@@ -26,7 +28,7 @@ final class ThemePicker extends JComboBox<String> {
                         if (theme != null) {
                             setIcon(new Swatch(theme));
                             setIconTextGap(10);
-                            if (index >= 0) setBorder(BorderFactory.createEmptyBorder(5, 8, 5, 8));
+                            if (index >= 0) setBorder(BorderFactory.createEmptyBorder(px(5), px(8), px(5), px(8)));
                         }
                         return this;
                     }

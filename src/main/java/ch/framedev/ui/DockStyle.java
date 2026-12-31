@@ -1,5 +1,7 @@
 package ch.framedev.ui;
 
+import static ch.framedev.config.InterfaceScale.px;
+
 import javax.swing.*;
 import javax.swing.border.Border;
 import java.awt.*;
@@ -53,7 +55,7 @@ final class DockStyle {
                 }
                 return new Dimension(w + insets.left + insets.right, h + insets.top + insets.bottom);
             }
-            @Override public Dimension minimumLayoutSize(Container parent) { return new Dimension(80, 26); }
+            @Override public Dimension minimumLayoutSize(Container parent) { return new Dimension(px(80), px(26)); }
             @Override public void layoutContainer(Container parent) {
                 Insets insets = parent.getInsets();
                 int w = Math.max(0, parent.getWidth() - insets.left - insets.right);
@@ -119,8 +121,8 @@ final class DockStyle {
 
     static JLabel label(String name, String icon) {
         var label = new JLabel(name, icon == null ? null : new Glyph(icon, 14), SwingConstants.LEADING);
-        label.setFont(label.getFont().deriveFont(Font.BOLD, 11f));
-        label.setIconTextGap(6);
+        label.setFont(label.getFont().deriveFont(Font.BOLD, px(11f)));
+        label.setIconTextGap(px(6));
         label.putClientProperty("html.disable", true);
         return label;
     }
@@ -132,16 +134,16 @@ final class DockStyle {
         button.setToolTipText(name);
         button.setActionCommand(name);
         button.putClientProperty("JButton.buttonType", "toolBarButton");
-        button.setMargin(new Insets(3, 6, 3, 6));
-        button.setIconTextGap(5);
+        button.setMargin(new Insets(px(3), px(6), px(3), px(6)));
+        button.setIconTextGap(px(5));
         button.addActionListener(e -> run.run());
         return button;
     }
 
     static void tool(JButton button) {
         button.putClientProperty("JButton.buttonType", "toolBarButton");
-        button.setMargin(new Insets(3, 6, 3, 6));
-        button.setIconTextGap(5);
+        button.setMargin(new Insets(px(3), px(6), px(3), px(6)));
+        button.setIconTextGap(px(5));
     }
 
     static Border divider(int top, int left, int bottom, int right) {
@@ -150,8 +152,8 @@ final class DockStyle {
     }
 
     static void tree(JTree tree) {
-        tree.setRowHeight(27);
-        tree.setBorder(BorderFactory.createEmptyBorder(3, 3, 4, 5));
+        tree.setRowHeight(px(27));
+        tree.setBorder(BorderFactory.createEmptyBorder(px(3), px(3), px(4), px(5)));
         tree.setRootVisible(false);
         tree.setShowsRootHandles(true);
         tree.setToggleClickCount(2);
@@ -165,12 +167,12 @@ final class DockStyle {
         Row() {
             super(new BorderLayout(9, 0));
             setOpaque(true);
-            setBorder(BorderFactory.createEmptyBorder(2, 3, 2, 7));
+            setBorder(BorderFactory.createEmptyBorder(px(2), px(3), px(2), px(7)));
             name.setName("dockRowName");
             detail.setName("dockRowDetail");
             name.putClientProperty("html.disable", true);
             detail.putClientProperty("html.disable", true);
-            name.setIconTextGap(7);
+            name.setIconTextGap(px(7));
             detail.setHorizontalAlignment(SwingConstants.TRAILING);
             add(name, BorderLayout.CENTER);
             add(detail, BorderLayout.EAST);

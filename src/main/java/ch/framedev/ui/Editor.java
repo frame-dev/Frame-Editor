@@ -1,5 +1,7 @@
 package ch.framedev.ui;
 
+import static ch.framedev.config.InterfaceScale.px;
+
 import static javax.swing.JOptionPane.*;
 
 import ch.framedev.actions.Actions;
@@ -64,7 +66,7 @@ public class Editor extends JFrame {
     final TestExplorer tests = new TestExplorer(this);
     final Notifications notifications = new Notifications(this);
     private final ExtensionHost extensions = new ExtensionHost(this);
-    private int terminalHeight = 250;
+    private int terminalHeight = px(250);
     private final KeyEventDispatcher completionKeys = this::dispatchLinuxCompletion;
 
     // Handle only the editor's configured completion chord at the focus manager.
@@ -108,7 +110,7 @@ public class Editor extends JFrame {
         terminals = new TerminalDock(this);
         explorer = new Explorer(this);
         workspace.setResizeWeight(1);
-        workspace.setDividerSize(0);
+        workspace.setDividerSize(px(0));
         workspace.setBorder(null);
         views.init(tabs);
         views.init(views.other);
@@ -437,14 +439,14 @@ public class Editor extends JFrame {
         var sidebar = visible ? navigation.sidebar(Workspace.sidebar(explorer, actions)) : null;
         workspace.setTopComponent(terminals.docks.layout(center, sidebar,
                 l.str("explorerSide").equals("left") ? DockManager.Position.LEFT : DockManager.Position.RIGHT,
-                l.number("explorerWidth", 80, 2000)));
+                px(l.number("explorerWidth", 80, 2000))));
         var rail = navigation.rail();
         if (!l.list("activityBar").isEmpty()||actions.values().stream().anyMatch(a->Boolean.TRUE.equals(a.getValue(Workspace.EXTENSION_ACTIVITY)))) root.add(rail, BorderLayout.WEST);
         root.add(workspace);
         root.addComponentListener(
                 new ComponentAdapter() {
                     public void componentResized(ComponentEvent event) {
-                        rail.setVisible(root.getWidth() >= 710);
+                        rail.setVisible(root.getWidth() >= px(710));
                     }
                 });
         if (l.flag("status")) {
@@ -453,10 +455,10 @@ public class Editor extends JFrame {
                     BorderFactory.createCompoundBorder(
                             BorderFactory.createMatteBorder(
                                     1, 0, 0, 0, UIManager.getColor("Component.borderColor")),
-                            BorderFactory.createEmptyBorder(3, 0, 3, 0)));
-            location.setBorder(BorderFactory.createEmptyBorder(0, 14, 0, 0));
-            location.setIconTextGap(8);
-            location.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 12));
+                            BorderFactory.createEmptyBorder(px(3), px(0), px(3), px(0))));
+            location.setBorder(BorderFactory.createEmptyBorder(px(0), px(14), px(0), px(0)));
+            location.setIconTextGap(px(8));
+            location.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, px(12)));
             status.setFont(location.getFont());
             strip.add(location);
             var right=Box.createHorizontalBox(); languageSupport.setFocusable(false);right.add(languageSupport);lspStatus.setFont(location.getFont());projectUpdateStatus.setFont(location.getFont());right.add(projectUpdateStatus);toolSetupStatus.setFont(location.getFont());right.add(toolSetupStatus);right.add(lspStatus);right.add(memory);right.add(status);right.add(indentation);right.add(notifications.button());strip.add(right,BorderLayout.EAST);
@@ -478,7 +480,7 @@ public class Editor extends JFrame {
     void showTerminal(boolean show) {
         if (show) {
             if (workspace.getBottomComponent() == null) {
-                workspace.setDividerSize(5);
+                workspace.setDividerSize(px(5));
                 workspace.setBottomComponent(terminals);
                 int height = workspace.getHeight();
                 workspace.setDividerLocation(Math.max(80, height - workspace.getDividerSize() - workspace.getInsets().bottom - terminalHeight));
@@ -492,15 +494,15 @@ public class Editor extends JFrame {
             if (terminals.getHeight() > 0) terminalHeight = terminals.getHeight();
             if (windowPreferences != null) windowPreferences.changed();
             workspace.setBottomComponent(null);
-            workspace.setDividerSize(0);
+            workspace.setDividerSize(px(0));
             if (current() != null) current().area.requestFocusInWindow();
         }
     }
 
     int terminalHeightPreference() {
-        return workspace.getBottomComponent() == terminals && terminals.getHeight() >= 98 ? terminals.getHeight() : terminalHeight;
+        return workspace.getBottomComponent() == terminals && terminals.getHeight() >= px(98) ? ch.framedev.config.InterfaceScale.unscale(terminals.getHeight()) : ch.framedev.config.InterfaceScale.unscale(terminalHeight);
     }
-    void restoreTerminalHeight(int height) { terminalHeight = Math.clamp(height, 98, 5000); }
+    void restoreTerminalHeight(int height) { terminalHeight = px(Math.clamp(height, 98, 5000)); }
 
     private void refreshZoom() {
         var theme = config.theme;
@@ -534,7 +536,7 @@ public class Editor extends JFrame {
         debugger.applyTheme(t);
         views.theme();
         int p = t.padding();
-        status.setBorder(BorderFactory.createEmptyBorder(p, 12, p, 12));
+        status.setBorder(BorderFactory.createEmptyBorder(px(p), px(12), px(p), px(12)));
         documents.values().forEach(d -> {
             t.paint(d, zoom.size(t.fontSize()));
             d.completion.hideChildWindows();
@@ -1350,7 +1352,7 @@ public class Editor extends JFrame {
         var query = new JTextField(current().area.getSelectedText(), 22);
         var replacement = new JTextField();
         var panel = new JPanel(new GridLayout(0, 2, 6, 6));
-        panel.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
+        panel.setBorder(BorderFactory.createEmptyBorder(px(12), px(12), px(12), px(12)));
         panel.add(new JLabel("Find"));
         panel.add(query);
         panel.add(new JLabel("Replace with"));

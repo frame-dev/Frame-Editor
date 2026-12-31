@@ -20,11 +20,11 @@ record Glyph(String id, int size) implements Icon {
                     "brand");
 
     public int getIconWidth() {
-        return size;
+        return ch.framedev.config.InterfaceScale.px(size);
     }
 
     public int getIconHeight() {
-        return size;
+        return ch.framedev.config.InterfaceScale.px(size);
     }
 
     static Color accent() {
@@ -52,7 +52,7 @@ record Glyph(String id, int size) implements Icon {
     public void paintIcon(Component c, Graphics graphics, int x, int y) {
         var g = (Graphics2D) graphics.create();
         g.translate(x, y);
-        g.scale(size / 24., size / 24.);
+        g.scale(getIconWidth() / 24., getIconHeight() / 24.);
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         g.setColor(c.getForeground());
         g.setStroke(new BasicStroke(1.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));

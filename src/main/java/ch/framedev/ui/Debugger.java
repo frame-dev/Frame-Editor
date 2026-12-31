@@ -1,5 +1,7 @@
 package ch.framedev.ui;
 
+import static ch.framedev.config.InterfaceScale.px;
+
 import ch.framedev.editor.DocumentTab;
 import ch.framedev.theme.Theme;
 
@@ -115,14 +117,14 @@ final class Debugger {
     Debugger(Editor editor) {
         e = editor;
         output.setEditable(false);
-        output.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
-        output.setMargin(new Insets(8, 10, 8, 10));
+        output.setFont(new Font(Font.MONOSPACED, Font.PLAIN, px(12)));
+        output.setMargin(new Insets(px(8), px(10), px(8), px(10)));
         console.reset(outputGeneration, "Run a Java debug session to see its console output.");
         output.setName("Debug console");
         output.getAccessibleContext().setAccessibleName("Debug console output");
         panel.setName("debuggerPanel");
-        panel.setMinimumSize(new Dimension(0, 110));
-        panel.setPreferredSize(new Dimension(900, 220));
+        panel.setMinimumSize(new Dimension(px(0), px(110)));
+        panel.setPreferredSize(new Dimension(px(900), px(220)));
     }
 
     void applyTheme(Theme value) {
@@ -131,23 +133,23 @@ final class Debugger {
         value.paintToolPanel(panel);
         heading.setForeground(DockStyle.readable(value.color("accent"), value.color("sidebar")));
         header.setBorder(BorderFactory.createCompoundBorder(DockStyle.divider(0, 0, 1, 0),
-                BorderFactory.createEmptyBorder(4, 10, 4, 7)));
+                BorderFactory.createEmptyBorder(px(4), px(10), px(4), px(7))));
         for (JLabel label : java.util.List.of(stackTitle, variablesTitle, pointsTitle, outputTitle)) {
             label.setForeground(DockStyle.muted(value.color("sidebar")));
             label.setBorder(BorderFactory.createCompoundBorder(DockStyle.divider(0, 0, 1, 0),
-                    BorderFactory.createEmptyBorder(5, 9, 5, 7)));
+                    BorderFactory.createEmptyBorder(px(5), px(9), px(5), px(7))));
         }
         for (JLabel label : java.util.List.of(stackEmpty, pointsEmpty, variablesEmpty))
             label.setForeground(DockStyle.muted(value.color("sidebar")));
         sessionStatus.setForeground(DockStyle.muted(value.color("sidebar")));
-        sessionStatus.setFont(sessionStatus.getFont().deriveFont(Font.PLAIN, 11f));
+        sessionStatus.setFont(sessionStatus.getFont().deriveFont(Font.PLAIN, px(11f)));
         sessionStatus.setBorder(BorderFactory.createCompoundBorder(DockStyle.divider(1, 0, 0, 0),
-                BorderFactory.createEmptyBorder(4, 10, 4, 8)));
+                BorderFactory.createEmptyBorder(px(4), px(10), px(4), px(8))));
         for (JScrollPane pane : java.util.List.of(stackScroll, pointsScroll, variablesScroll, outputScroll)) {
             pane.setBorder(BorderFactory.createEmptyBorder());
             pane.getViewport().setBackground(value.color("sidebar"));
         }
-        output.setFont(new Font(value.yaml().group("font").str("family"), Font.PLAIN, 12));
+        output.setFont(new Font(value.yaml().group("font").str("family"), Font.PLAIN, px(12)));
         output.setBackground(value.color("sidebar"));
         output.setForeground(DockStyle.readable(value.color("foreground"), value.color("sidebar")));
         output.setCaretColor(value.color("caret"));
@@ -196,10 +198,10 @@ final class Debugger {
         variables.getAccessibleContext().setAccessibleName("Frame local variables");
         stack.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         points.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        stack.setFixedCellHeight(26);
-        points.setFixedCellHeight(26);
-        stack.setBorder(BorderFactory.createEmptyBorder(2, 3, 3, 3));
-        points.setBorder(BorderFactory.createEmptyBorder(2, 3, 3, 3));
+        stack.setFixedCellHeight(px(26));
+        points.setFixedCellHeight(px(26));
+        stack.setBorder(BorderFactory.createEmptyBorder(px(2), px(3), px(3), px(3)));
+        points.setBorder(BorderFactory.createEmptyBorder(px(2), px(3), px(3), px(3)));
         stack.setCellRenderer(new DefaultListCellRenderer() {
             @Override public Component getListCellRendererComponent(JList<?> list, Object value, int index,
                     boolean selected, boolean focus) {
@@ -285,7 +287,7 @@ final class Debugger {
         outputPane.add(outputTitle, BorderLayout.NORTH);
         outputPane.add(outputScroll);
         for (JPanel section : java.util.List.of(stackPane, pointsPane, variablesPane, outputPane))
-            section.setMinimumSize(new Dimension(100, 30));
+            section.setMinimumSize(new Dimension(px(100), px(30)));
 
         compactTabs.setName("debuggerCompactTabs");
         navigatorTabs.setName("debuggerNavigatorTabs");
@@ -309,8 +311,8 @@ final class Debugger {
 
     private static JLabel placeholder(String text) {
         var label = new JLabel(text, SwingConstants.CENTER);
-        label.setFont(label.getFont().deriveFont(Font.PLAIN, 12f));
-        label.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+        label.setFont(label.getFont().deriveFont(Font.PLAIN, px(12f)));
+        label.setBorder(BorderFactory.createEmptyBorder(px(8), px(8), px(8), px(8)));
         label.setToolTipText(text);
         return label;
     }
@@ -371,7 +373,7 @@ final class Debugger {
     }
 
     private static void configureListRow(JLabel label, JList<?> list, boolean selected) {
-        label.setBorder(BorderFactory.createEmptyBorder(2, 6, 2, 5));
+        label.setBorder(BorderFactory.createEmptyBorder(px(2), px(6), px(2), px(5)));
         label.putClientProperty("html.disable", true);
         Color background = selected ? list.getSelectionBackground() : list.getBackground();
         Color foreground = selected ? list.getSelectionForeground() : list.getForeground();
@@ -381,10 +383,10 @@ final class Debugger {
 
     private void configTable() {
         variables.setFillsViewportHeight(true);
-        variables.setRowHeight(25);
+        variables.setRowHeight(px(25));
         variables.setShowVerticalLines(false);
         variables.setShowHorizontalLines(true);
-        variables.setIntercellSpacing(new Dimension(0, 1));
+        variables.setIntercellSpacing(new Dimension(px(0), px(1)));
         variables.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         variables.setAutoResizeMode(JTable.AUTO_RESIZE_LAST_COLUMN);
         var columns = variables.getColumnModel();
@@ -395,20 +397,20 @@ final class Debugger {
         columns.getColumn(2).setPreferredWidth(155);
         columns.getColumn(2).setMinWidth(60);
         variables.getTableHeader().setReorderingAllowed(false);
-        variables.getTableHeader().setPreferredSize(new Dimension(0, 24));
+        variables.getTableHeader().setPreferredSize(new Dimension(px(0), px(24)));
         variables.getTableHeader().getAccessibleContext().setAccessibleName("Variable name, type and value");
         var renderer = new DefaultTableCellRenderer() {
             @Override public Component getTableCellRendererComponent(JTable table, Object value,
                     boolean selected, boolean focus, int row, int column) {
                 super.getTableCellRendererComponent(table, value, selected, focus, row, column);
                 putClientProperty("html.disable", true);
-                setBorder(BorderFactory.createEmptyBorder(0, 7, 0, 5));
+                setBorder(BorderFactory.createEmptyBorder(px(0), px(7), px(0), px(5)));
                 Color background = selected ? table.getSelectionBackground() : table.getBackground();
                 Color foreground = selected ? table.getSelectionForeground() : table.getForeground();
                 setBackground(background);
                 setForeground(DockStyle.readable(foreground, background));
                 setFont(column == 2 && theme != null
-                        ? new Font(theme.yaml().group("font").str("family"), Font.PLAIN, 12)
+                        ? new Font(theme.yaml().group("font").str("family"), Font.PLAIN, px(12))
                         : table.getFont());
                 setToolTipText("Value: " + Objects.toString(value, ""));
                 return this;
@@ -426,17 +428,17 @@ final class Debugger {
         tabs.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
         tabs.putClientProperty("JTabbedPane.tabHeight", 26);
         tabs.putClientProperty("JTabbedPane.minimumTabWidth", 54);
-        tabs.putClientProperty("JTabbedPane.tabInsets", new Insets(3, 8, 3, 8));
-        tabs.putClientProperty("JTabbedPane.tabAreaInsets", new Insets(0, 2, 0, 2));
+        tabs.putClientProperty("JTabbedPane.tabInsets", new Insets(px(3), px(8), px(3), px(8)));
+        tabs.putClientProperty("JTabbedPane.tabAreaInsets", new Insets(px(0), px(2), px(0), px(2)));
         tabs.setBorder(BorderFactory.createEmptyBorder());
     }
 
     private static void configureSplit(JSplitPane split, double weight) {
         split.setBorder(BorderFactory.createEmptyBorder());
-        split.setDividerSize(4);
+        split.setDividerSize(px(4));
         split.setResizeWeight(weight);
         split.setContinuousLayout(true);
-        split.setMinimumSize(new Dimension(0, 30));
+        split.setMinimumSize(new Dimension(px(0), px(30)));
     }
 
     // All views and models are reused across width changes. Narrow docks need

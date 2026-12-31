@@ -59,7 +59,7 @@ public final class CodeCompletion extends AutoCompletion {
         super(new Provider());
         setAutoActivationDelay(180);
         setAutoCompleteSingleChoices(false);
-        setChoicesWindowSize(520, 240);
+        setChoicesWindowSize(ch.framedev.config.InterfaceScale.px(520), ch.framedev.config.InterfaceScale.px(240));
         setListCellRenderer(new CompletionCell());
     }
 

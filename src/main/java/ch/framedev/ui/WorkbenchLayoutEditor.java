@@ -1,5 +1,7 @@
 package ch.framedev.ui;
 
+import static ch.framedev.config.InterfaceScale.px;
+
 import ch.framedev.actions.Actions;
 import ch.framedev.config.Yaml;
 import javax.swing.*;
@@ -60,10 +62,10 @@ final class WorkbenchLayoutEditor extends JPanel {
         var split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, left, right);
         split.setResizeWeight(.25);
         split.setBorder(null);
-        left.setMinimumSize(new Dimension(135, 140));
-        right.setMinimumSize(new Dimension(210, 140));
+        left.setMinimumSize(new Dimension(px(135), px(140)));
+        right.setMinimumSize(new Dimension(px(210), px(140)));
         add(split);
-        setPreferredSize(new Dimension(640, 365));
+        setPreferredSize(new Dimension(px(640), px(365)));
         groupList.addListSelectionListener(e -> {
             if (!e.getValueIsAdjusting() && !refreshing) loadEntries();
         });

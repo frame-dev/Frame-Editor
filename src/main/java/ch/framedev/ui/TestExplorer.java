@@ -1,5 +1,7 @@
 package ch.framedev.ui;
 
+import static ch.framedev.config.InterfaceScale.px;
+
 import static ch.framedev.ui.TestDiscovery.*;
 import ch.framedev.config.Platform;
 import ch.framedev.config.JdkHomes;
@@ -48,7 +50,7 @@ final class TestExplorer {
         panel.setName("testExplorer");
         tree.setName("testExplorerTree");
         status.setName("testExplorerStatus");
-        status.setIconTextGap(7);
+        status.setIconTextGap(px(7));
         log.setName("testExplorerOutput");
         refresh = DockStyle.tool("Refresh", "refresh", false, this::refresh);
         run = DockStyle.tool("Run selected", "run", true, () -> start(selected()));
@@ -96,9 +98,9 @@ final class TestExplorer {
         });
         log.setEditable(false);
         log.setLineWrap(false);
-        log.setMargin(new Insets(8, 10, 8, 10));
+        log.setMargin(new Insets(px(8), px(10), px(8), px(10)));
         console.reset(generation, "Run a test or group to see its output here.");
-        log.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 13));
+        log.setFont(new Font(Font.MONOSPACED, Font.PLAIN, px(13)));
         var controls = new JPanel(new FlowLayout(FlowLayout.RIGHT, 2, 0));
         for (var b : List.of(refresh, runAll, run, stop, source)) controls.add(b);
         header.setName("testExplorerHeader");
@@ -107,16 +109,16 @@ final class TestExplorer {
 
         var casesPane = section(testTitle, testScroll);
         var outputPane = section(outputTitle, outputScroll);
-        casesPane.setMinimumSize(new Dimension(90, 30));
-        outputPane.setMinimumSize(new Dimension(90, 30));
+        casesPane.setMinimumSize(new Dimension(px(90), px(30)));
+        outputPane.setMinimumSize(new Dimension(px(90), px(30)));
         split.setName("testExplorerSplit");
         split.setLeftComponent(casesPane);
         split.setRightComponent(outputPane);
         split.setResizeWeight(.34);
         split.setContinuousLayout(true);
-        split.setDividerSize(4);
+        split.setDividerSize(px(4));
         split.setBorder(BorderFactory.createEmptyBorder());
-        panel.setMinimumSize(new Dimension(0, 105));
+        panel.setMinimumSize(new Dimension(px(0), px(105)));
         panel.add(header, BorderLayout.NORTH);
         panel.add(split);
         panel.add(status, BorderLayout.SOUTH);
@@ -153,15 +155,15 @@ final class TestExplorer {
         SwingUtilities.updateComponentTreeUI(panel);
         value.paintToolPanel(panel);
         DockStyle.tree(tree);
-        split.setDividerSize(4);
+        split.setDividerSize(px(4));
         split.setBorder(BorderFactory.createEmptyBorder());
         title.setForeground(DockStyle.readable(value.color("accent"), value.color("sidebar")));
         header.setBorder(BorderFactory.createCompoundBorder(DockStyle.divider(0, 0, 1, 0),
-                BorderFactory.createEmptyBorder(4, 10, 4, 7)));
+                BorderFactory.createEmptyBorder(px(4), px(10), px(4), px(7))));
         for (JLabel label : List.of(testTitle, outputTitle)) {
             label.setForeground(DockStyle.muted(value.color("sidebar")));
             label.setBorder(BorderFactory.createCompoundBorder(DockStyle.divider(0, 0, 1, 0),
-                    BorderFactory.createEmptyBorder(6, 9, 6, 8)));
+                    BorderFactory.createEmptyBorder(px(6), px(9), px(6), px(8))));
         }
         testScroll.setBorder(BorderFactory.createEmptyBorder());
         outputScroll.setBorder(BorderFactory.createEmptyBorder());
@@ -169,11 +171,11 @@ final class TestExplorer {
         outputScroll.getViewport().setBackground(value.color("background"));
         log.setForeground(value.color("foreground"));
         log.setCaretColor(value.color("caret"));
-        log.setFont(new Font(value.yaml().group("font").str("family"), Font.PLAIN, 13));
+        log.setFont(new Font(value.yaml().group("font").str("family"), Font.PLAIN, px(13)));
         status.setForeground(DockStyle.muted(value.color("sidebar")));
-        status.setFont(status.getFont().deriveFont(Font.PLAIN, 11f));
+        status.setFont(status.getFont().deriveFont(Font.PLAIN, px(11f)));
         status.setBorder(BorderFactory.createCompoundBorder(DockStyle.divider(1, 0, 0, 0),
-                BorderFactory.createEmptyBorder(5, 10, 5, 10)));
+                BorderFactory.createEmptyBorder(px(5), px(10), px(5), px(10))));
         for (JButton button : List.of(refresh, run, runAll, stop, source)) DockStyle.tool(button);
         tree.repaint();
         SwingUtilities.invokeLater(() -> {

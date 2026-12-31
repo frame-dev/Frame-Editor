@@ -1,5 +1,7 @@
 package ch.framedev.ui;
 
+import static ch.framedev.config.InterfaceScale.px;
+
 import ch.framedev.extensions.NotificationContent;
 import org.commonmark.parser.Parser;
 import org.commonmark.renderer.html.HtmlRenderer;
@@ -34,7 +36,7 @@ public final class RichContentView {
     /** EDT: create a theme-native, read-only view. Content cannot perform actions. */
     public static JTextPane render(NotificationContent content){
         var pane=new JTextPane();RichCodeBlock.install(pane);pane.setEditable(false);pane.setName("richContent");
-        pane.setOpaque(false);pane.setBorder(BorderFactory.createEmptyBorder(2,2,2,2));
+        pane.setOpaque(false);pane.setBorder(BorderFactory.createEmptyBorder(px(2), px(2), px(2), px(2)));
         String source=content.source();if(source.length()>LIMIT)source=source.substring(0,LIMIT)+"…";
         var style=new SimpleAttributeSet();StyleConstants.setFontFamily(style,pane.getFont().getFamily());
         StyleConstants.setFontSize(style,pane.getFont().getSize());StyleConstants.setForeground(style,pane.getForeground());

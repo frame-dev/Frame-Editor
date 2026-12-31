@@ -1,5 +1,7 @@
 package ch.framedev.ui;
 
+import static ch.framedev.config.InterfaceScale.px;
+
 import ch.framedev.config.MemorySettings;
 import javax.swing.*;
 import java.awt.*;
@@ -12,8 +14,8 @@ final class MemoryIndicator extends JButton {
     MemoryIndicator(Editor editor) {
         setName("frameMemoryIndicator");
         putClientProperty("JButton.buttonType", "toolBarButton");
-        setMargin(new Insets(0, 6, 0, 6));
-        setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 12));
+        setMargin(new Insets(px(0), px(6), px(0), px(6)));
+        setFont(new Font(Font.SANS_SERIF, Font.PLAIN, px(12)));
         getAccessibleContext().setAccessibleName("Frame Editor heap and memory settings");
         addActionListener(e -> showSettings(editor));
         refresh();
@@ -49,14 +51,14 @@ final class MemoryIndicator extends JButton {
         int allowed = MemorySettings.maximumAllowedMib();
         var dialog = new JDialog(owner, "Memory settings", Dialog.ModalityType.APPLICATION_MODAL);
         var content = new JPanel(new BorderLayout(10, 10));
-        content.setBorder(BorderFactory.createEmptyBorder(16, 18, 14, 18));
+        content.setBorder(BorderFactory.createEmptyBorder(px(16), px(18), px(14), px(18)));
         var panel = new JPanel();
         panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
         panel.add(Workspace.label("Frame Editor memory", 20, Font.BOLD));
-        panel.add(Box.createVerticalStrut(8));
+        panel.add(Box.createVerticalStrut(px(8)));
         panel.add(new JLabel("Current JVM heap (MiB): " + usage.usedMib() + " used / "
                 + usage.committedMib() + " committed / " + usage.maxMib() + " maximum"));
-        panel.add(Box.createVerticalStrut(12));
+        panel.add(Box.createVerticalStrut(px(12)));
 
         int configured = 0;
         String problem = System.getProperty(MemorySettings.WARNING_PROPERTY);
@@ -78,7 +80,7 @@ final class MemoryIndicator extends JButton {
         controls.add(new JLabel("MiB"));
         controls.setAlignmentX(Component.LEFT_ALIGNMENT);
         panel.add(controls);
-        panel.add(Box.createVerticalStrut(8));
+        panel.add(Box.createVerticalStrut(px(8)));
         var details = new JTextArea("""
                 This limit is saved for the next executable JAR or native desktop startup.
                 It changes the maximum Java heap, not total process memory. Language servers,
@@ -137,7 +139,7 @@ final class MemoryIndicator extends JButton {
         dialog.setContentPane(content);
         dialog.getRootPane().setDefaultButton(save);
         dialog.pack();
-        dialog.setMinimumSize(new Dimension(430, 300));
+        dialog.setMinimumSize(new Dimension(px(430), px(300)));
         dialog.setLocationRelativeTo(owner);
         dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
         dialog.setVisible(true);

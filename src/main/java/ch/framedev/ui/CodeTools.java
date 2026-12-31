@@ -1,5 +1,7 @@
 package ch.framedev.ui;
 
+import static ch.framedev.config.InterfaceScale.px;
+
 import ch.framedev.config.Platform;
 import ch.framedev.editor.DocumentTab;
 import ch.framedev.editor.SourceFormatter;
@@ -146,7 +148,7 @@ final class CodeTools {
             card.setFocusable(false);
             card.setBorder(BorderFactory.createCompoundBorder(
                     BorderFactory.createLineBorder(e.config.theme.color("accent")),
-                    BorderFactory.createEmptyBorder(8, 10, 6, 10)));
+                    BorderFactory.createEmptyBorder(px(8), px(10), px(6), px(10))));
             String severity = diagnostic.getSeverity() == null ? "Problem" : diagnostic.getSeverity().toString();
             var message = new JTextArea(severity + ": " + diagnostic.getMessage()
                     + (diagnostic.getSource() == null ? "" : " (" + diagnostic.getSource() + ")"));

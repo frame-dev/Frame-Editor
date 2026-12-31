@@ -1,5 +1,7 @@
 package ch.framedev.ui;
 
+import static ch.framedev.config.InterfaceScale.px;
+
 import ch.framedev.config.Platform;
 import ch.framedev.config.PythonInterpreters;
 import ch.framedev.config.ManagedPython;
@@ -28,7 +30,7 @@ final class ServerManager {
     static void show(Editor editor,String requested) {
         var dialog = new JDialog(editor, "Language Extensions", true);
         var panel = new JPanel(new BorderLayout(8, 8));
-        panel.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
+        panel.setBorder(BorderFactory.createEmptyBorder(px(12), px(12), px(12), px(12)));
 
         var commands = new LinkedHashMap<String, List<String>>();
         try {
@@ -91,7 +93,7 @@ final class ServerManager {
         panel.add(center);
         var help =
                 new JLabel("Clear the command to remove this language. Changes apply after Save.");
-        help.setBorder(BorderFactory.createEmptyBorder(0, 0, 6, 0));
+        help.setBorder(BorderFactory.createEmptyBorder(px(0), px(0), px(6), px(0)));
         var generation = new int[1];
         Runnable updateHelp = () -> {
             String selected=list.getSelectedValue();

@@ -1,5 +1,7 @@
 package ch.framedev.ui;
 
+import static ch.framedev.config.InterfaceScale.px;
+
 import ch.framedev.config.Yaml;
 import ch.framedev.theme.Theme;
 
@@ -32,7 +34,7 @@ final class DockManager {
     private boolean leftWidthStored,rightWidthStored;
     private int configuredExplorerWidth=-1;
     private JSplitPane leftSplit, rightSplit;
-    private int leftWidth=275,rightWidth=275;
+    private int leftWidth=px(275),rightWidth=px(275);
     private boolean laidOutLeft,laidOutRight;
     private Component dragging;
     private Point pressed;
@@ -75,7 +77,7 @@ final class DockManager {
     private static JTabbedPane group(String name) {
         var pane=new JTabbedPane(JTabbedPane.TOP,JTabbedPane.SCROLL_TAB_LAYOUT);
         pane.setName(name);
-        pane.setMinimumSize(new Dimension(90,60));
+        pane.setMinimumSize(new Dimension(px(90), px(60)));
         pane.putClientProperty("JTabbedPane.showTabSeparators",false);
         return pane;
     }
@@ -84,8 +86,8 @@ final class DockManager {
         if(!Files.isRegularFile(preferences))return;
         try{
             var yaml=Yaml.read(preferences);
-            if(yaml.data().get("__frame_left_width") instanceof Integer width){leftWidth=Math.clamp(width,90,2000);leftWidthStored=true;}
-            if(yaml.data().get("__frame_right_width") instanceof Integer width){rightWidth=Math.clamp(width,90,2000);rightWidthStored=true;}
+            if(yaml.data().get("__frame_left_width") instanceof Integer width){leftWidth=px(Math.clamp(width,90,2000));leftWidthStored=true;}
+            if(yaml.data().get("__frame_right_width") instanceof Integer width){rightWidth=px(Math.clamp(width,90,2000));rightWidthStored=true;}
             for(var entry:yaml.data().entrySet()) {
                 if(entry.getKey().startsWith("__frame_float_")&&Boolean.TRUE.equals(entry.getValue())){floatingPreferences.add(entry.getKey().substring(14));continue;}
                 if(entry.getValue() instanceof String value) {
@@ -103,7 +105,7 @@ final class DockManager {
             var data=new LinkedHashMap<String,Object>();
             positions.forEach((title,position)->data.put(title,position.name()));
             floatingPreferences.forEach(title->data.put("__frame_float_"+title,true));
-            data.put("__frame_left_width",leftWidth);data.put("__frame_right_width",rightWidth);
+            data.put("__frame_left_width",ch.framedev.config.InterfaceScale.unscale(leftWidth));data.put("__frame_right_width",ch.framedev.config.InterfaceScale.unscale(rightWidth));
             Sessions.write(preferences,new Yaml(data).dump());
         }catch(IOException error){editor.error(error);}
     }
@@ -288,7 +290,7 @@ final class DockManager {
         leftSplit=null;rightSplit=null;
         if(!laidOutLeft&&!laidOutRight)return result;
         // Preserve a usable editing area even at the minimum window width; side tab strips can scroll.
-        base.setMinimumSize(new Dimension(210,60));
+        base.setMinimumSize(new Dimension(px(210), px(60)));
         int available=Math.max(490,editor.workspace.getWidth()>0?editor.workspace.getWidth():editor.getWidth());
         int count=(laidOutLeft?1:0)+(laidOutRight?1:0);
         int limit=Math.max(90,(available-250-count*5)/count);
@@ -331,7 +333,7 @@ final class DockManager {
         split.setResizeWeight(weight);
         split.setBorder(null);
         split.setContinuousLayout(true);
-        split.setDividerSize(5);
+        split.setDividerSize(px(5));
         return split;
     }
 
@@ -433,7 +435,7 @@ final class DockManager {
                     canvas.drawRoundRect(bounds.x+4,bounds.y+4,bounds.width-9,bounds.height-9,10,10);
                     String label=switch(position){case LEFT->"Dock left";case RIGHT->"Dock right";case BOTTOM->"Dock bottom";};
                     canvas.setColor(foreground);
-                    canvas.setFont(getFont()==null?new Font(Font.SANS_SERIF,Font.BOLD,12):getFont().deriveFont(Font.BOLD,12f));
+                    canvas.setFont(getFont()==null?new Font(Font.SANS_SERIF,Font.BOLD,px(12)):getFont().deriveFont(Font.BOLD,px(12f)));
                     FontMetrics fm=canvas.getFontMetrics();
                     canvas.drawString(label,bounds.x+Math.max(8,(bounds.width-fm.stringWidth(label))/2),bounds.y+bounds.height/2+fm.getAscent()/2);
                 }

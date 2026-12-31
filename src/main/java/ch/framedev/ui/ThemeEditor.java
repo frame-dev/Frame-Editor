@@ -1,5 +1,7 @@
 package ch.framedev.ui;
 
+import static ch.framedev.config.InterfaceScale.px;
+
 import static javax.swing.JOptionPane.*;
 
 import ch.framedev.config.Yaml;
@@ -18,7 +20,7 @@ class ThemeEditor extends JDialog {
 
     void section(String title) {
         fields = new JPanel(new GridLayout(0, 2, 12, 12));
-        fields.setBorder(BorderFactory.createEmptyBorder(18, 12, 12, 12));
+        fields.setBorder(BorderFactory.createEmptyBorder(px(18), px(12), px(12), px(12)));
         var page = new JPanel(new BorderLayout());
         page.add(fields, BorderLayout.NORTH);
         var scroll = new JScrollPane(page);
@@ -55,7 +57,7 @@ class ThemeEditor extends JDialog {
         getRootPane().setDefaultButton(apply);
         bottom.add(apply);
         var panel = new JPanel(new BorderLayout(8, 8));
-        panel.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
+        panel.setBorder(BorderFactory.createEmptyBorder(px(12), px(12), px(12), px(12)));
         panel.add(top, BorderLayout.NORTH);
         panel.add(sections);
         panel.add(bottom, BorderLayout.SOUTH);
@@ -117,7 +119,7 @@ class ThemeEditor extends JDialog {
                 var panel = new JPanel(new BorderLayout());
                 var hex = new JTextField(y.str(key));
                 var pick = new JButton();
-                pick.setPreferredSize(new Dimension(42, 28));
+                pick.setPreferredSize(new Dimension(px(42), px(28)));
                 pick.setToolTipText("Choose color");
                 pick.setBackground(t.color(key));
                 Runnable update =

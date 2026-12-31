@@ -1,5 +1,7 @@
 package ch.framedev.ui;
 
+import static ch.framedev.config.InterfaceScale.px;
+
 import java.awt.*;
 import java.io.*;
 import java.nio.file.*;
@@ -259,9 +261,9 @@ final class JavaProjects {
                     directory,
                     "Base package",
                     pkg,
-                    Box.createVerticalStrut(8),
+                    Box.createVerticalStrut(px(8)),
                     fields,
-                    Box.createVerticalStrut(8),
+                    Box.createVerticalStrut(px(8)),
                     note
                 };
         while (JOptionPane.showConfirmDialog(
@@ -495,7 +497,7 @@ final class JavaProjects {
             return;
         }
         var panel = new JPanel(new BorderLayout(8, 8));
-        panel.setBorder(BorderFactory.createEmptyBorder(10, 14, 10, 14));
+        panel.setBorder(BorderFactory.createEmptyBorder(px(10), px(14), px(10), px(14)));
         var choices =
                 new JComboBox<>(
                         new String[] {

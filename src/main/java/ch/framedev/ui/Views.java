@@ -1,5 +1,7 @@
 package ch.framedev.ui;
 
+import static ch.framedev.config.InterfaceScale.px;
+
 import ch.framedev.config.Yaml;
 import ch.framedev.editor.DocumentTab;
 import ch.framedev.syntax.CodeArea;
@@ -54,7 +56,7 @@ final class Views {
                         fit();
                     }
                 });
-        crumbs.setBorder(BorderFactory.createEmptyBorder(3, 8, 3, 8));
+        crumbs.setBorder(BorderFactory.createEmptyBorder(px(3), px(8), px(3), px(8)));
         preview.setRightComponent(new JScrollPane(html));
         stages.add(e.tabs);
         container.add(crumbs, BorderLayout.NORTH);
@@ -121,7 +123,7 @@ final class Views {
         crumbs.setBackground(bg);
         html.setBackground(bg);
         html.setForeground(UIManager.getColor("Label.foreground"));
-        html.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 15));
+        html.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, px(15)));
     }
 
     private void fit() {
@@ -179,7 +181,7 @@ final class Views {
     }
 
     void init(JTabbedPane group) {
-        group.setMinimumSize(new Dimension(80, 60));
+        group.setMinimumSize(new Dimension(px(80), px(60)));
         group.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
         group.putClientProperty("JTabbedPane.tabType", "card");
         group.putClientProperty("JTabbedPane.tabClosable", true);
@@ -338,7 +340,7 @@ final class Views {
         var button =
                 new JButton(p.getFileName() == null ? p.toString() : p.getFileName().toString());
         button.putClientProperty("JButton.buttonType", "toolBarButton");
-        button.setMargin(new Insets(2, 5, 2, 5));
+        button.setMargin(new Insets(px(2), px(5), px(2), px(5)));
         button.setToolTipText(p.toString());
         button.addActionListener(
                 a -> {
@@ -417,7 +419,7 @@ final class Views {
         private String imageSyntax;
         private void invalidateImage() { image = null; imageTab = null; }
         MiniMap() {
-            setPreferredSize(new Dimension(76, 1));
+            setPreferredSize(new Dimension(px(76), px(1)));
             var mouse =
                     new MouseAdapter() {
                         public void mousePressed(MouseEvent a) {

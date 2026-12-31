@@ -1,5 +1,7 @@
 package ch.framedev.ui;
 
+import static ch.framedev.config.InterfaceScale.px;
+
 import static com.jediterm.terminal.ui.AwtTransformers.fromAwtColor;
 
 import ch.framedev.config.Platform;
@@ -80,7 +82,7 @@ final class TerminalDock extends JTabbedPane {
         super(TOP, SCROLL_TAB_LAYOUT);
         this.editor = editor;
         docks = new DockManager(editor,this);
-        setMinimumSize(new Dimension(0, 98));
+        setMinimumSize(new Dimension(px(0), px(98)));
         putClientProperty("JTabbedPane.tabClosable", true);
         putClientProperty(
                 "JTabbedPane.tabCloseCallback",
@@ -434,7 +436,7 @@ final class TerminalDock extends JTabbedPane {
 
         @Override
         public Font getTerminalFont() {
-            return new Font(Font.MONOSPACED, Font.PLAIN, zoom.size(fontSize()));
+            return new Font(Font.MONOSPACED, Font.PLAIN, px(zoom.size(fontSize())));
         }
 
         // JediTerm initializes its text buffer from this style and the panel from the two colors.

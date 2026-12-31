@@ -1,5 +1,7 @@
 package ch.framedev.ui;
 
+import static ch.framedev.config.InterfaceScale.px;
+
 import ch.framedev.editor.DocumentTab;
 import ch.framedev.theme.Theme;
 import java.awt.*;
@@ -84,10 +86,10 @@ final class OutlineView extends JPanel {
         top.add(header, BorderLayout.NORTH);
         var info = new JPanel(new BorderLayout(6, 0));
         fileName.putClientProperty("html.disable", true);
-        fileName.setFont(fileName.getFont().deriveFont(Font.BOLD, 12f));
+        fileName.setFont(fileName.getFont().deriveFont(Font.BOLD, px(12f)));
         fileName.setIcon(new Glyph("page", 15));
-        fileName.setIconTextGap(6);
-        summary.setFont(summary.getFont().deriveFont(Font.PLAIN, 11f));
+        fileName.setIconTextGap(px(6));
+        summary.setFont(summary.getFont().deriveFont(Font.PLAIN, px(11f)));
         info.add(fileName);
         info.add(summary, BorderLayout.EAST);
         details.add(info, BorderLayout.NORTH);
@@ -99,7 +101,7 @@ final class OutlineView extends JPanel {
         top.add(details, BorderLayout.CENTER);
         add(top, BorderLayout.NORTH);
         add(scroll);
-        setMinimumSize(new Dimension(0, 96));
+        setMinimumSize(new Dimension(px(0), px(96)));
         DockStyle.tree(tree);
         tree.getSelectionModel().setSelectionMode(TreeSelectionModel.SINGLE_TREE_SELECTION);
         scroll.setBorder(BorderFactory.createEmptyBorder());
@@ -126,11 +128,11 @@ final class OutlineView extends JPanel {
 
     /** The controls use simple vector shapes instead of platform-dependent text glyphs. */
     private record CollapseIcon(boolean collapsed, boolean close) implements Icon {
-        public int getIconWidth() { return 14; }
-        public int getIconHeight() { return 14; }
+        public int getIconWidth() { return px(14); }
+        public int getIconHeight() { return px(14); }
         public void paintIcon(Component c, Graphics graphics, int x, int y) {
             var g = (Graphics2D) graphics.create();
-            g.translate(x, y);
+            g.translate(x, y);g.scale(getIconWidth()/14.0,getIconHeight()/14.0);
             g.setColor(c.getForeground());
             g.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
@@ -146,9 +148,9 @@ final class OutlineView extends JPanel {
         }
     }
     private record SymbolIcon(String kind) implements Icon {
-        public int getIconWidth(){return 16;} public int getIconHeight(){return 16;}
+        public int getIconWidth(){return px(16);} public int getIconHeight(){return px(16);}
         public void paintIcon(Component c,Graphics graphics,int x,int y){
-            var g=(Graphics2D)graphics.create();g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);
+            var g=(Graphics2D)graphics.create();g.translate(x,y);g.scale(getIconWidth()/16.0,getIconHeight()/16.0);x=0;y=0;g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);
             String k=kind.toLowerCase(Locale.ROOT);
             String letter=k.startsWith("class")?"C":k.startsWith("interface")?"I":k.contains("method")||k.contains("function")?"M":k.contains("field")||k.contains("property")||k.contains("variable")?"V":k.contains("enum")?"E":k.contains("namespace")||k.contains("module")?"N":k.contains("heading")?"#":"S";
             Color color=UIManager.getColor(letter.equals("M")?"Frame.secondary":letter.equals("V")?"Frame.number":"Component.accentColor");
@@ -167,9 +169,9 @@ final class OutlineView extends JPanel {
         filter.setForeground(theme.color("foreground"));
         filter.setCaretColor(theme.color("caret"));
         header.setBorder(BorderFactory.createCompoundBorder(DockStyle.divider(0, 0, 1, 0),
-                BorderFactory.createEmptyBorder(4, 10, 4, 7)));
+                BorderFactory.createEmptyBorder(px(4), px(10), px(4), px(7))));
         details.setBorder(BorderFactory.createCompoundBorder(DockStyle.divider(0, 0, 1, 0),
-                BorderFactory.createEmptyBorder(6, 10, 7, 8)));
+                BorderFactory.createEmptyBorder(px(6), px(10), px(7), px(8))));
         DockStyle.tool(expand);
         DockStyle.tool(hide);
         DockStyle.tree(tree);

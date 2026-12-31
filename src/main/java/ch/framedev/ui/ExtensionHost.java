@@ -1,5 +1,7 @@
 package ch.framedev.ui;
 
+import static ch.framedev.config.InterfaceScale.px;
+
 import ch.framedev.config.Yaml;
 import ch.framedev.extensions.*;
 import javax.swing.*;
@@ -897,7 +899,7 @@ final class ExtensionHost implements AutoCloseable {
                 change.accept(() -> selectProfile(name));
         });
         var header = new JPanel(new BorderLayout(0, 7));
-        header.setBorder(BorderFactory.createEmptyBorder(12, 12, 8, 12));
+        header.setBorder(BorderFactory.createEmptyBorder(px(12), px(12), px(8), px(12)));
         var controls = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         controls.add(new JLabel("Profile"));
         controls.add(profile);

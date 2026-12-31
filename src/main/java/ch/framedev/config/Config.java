@@ -69,6 +69,8 @@ public class Config {
         }
         // Existing profiles predate built-in XML; preserve explicit commands but add the new default.
         if(settings.flag("languageServers"))servers.putIfAbsent("xml",LanguagePacks.forLanguage("xml").orElseThrow().command());
+        settings.data().putIfAbsent(InterfaceScale.KEY,100);
+        if(!InterfaceScale.valid(settings.data().get(InterfaceScale.KEY)))throw new IllegalArgumentException("Choose a supported interface scale");
         settings.number("terminalFontSize", 8, 72);
         settings.flag("terminalUseFileDirectory");
         settings.flag("zoomWithCtrl");

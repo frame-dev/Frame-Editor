@@ -1,5 +1,7 @@
 package ch.framedev.ui;
 
+import static ch.framedev.config.InterfaceScale.px;
+
 import ch.framedev.editor.DocumentTab;
 
 import java.awt.*;
@@ -62,7 +64,7 @@ final class Navigation {
         split=new JSplitPane(JSplitPane.VERTICAL_SPLIT,explorerPanel,structure());
         split.setResizeWeight(1);
         split.setContinuousLayout(true);
-        split.setDividerSize(5);
+        split.setDividerSize(px(5));
         var current=split;
         SwingUtilities.invokeLater(()->{if(split==current)current.setDividerLocation(Math.max(100,current.getHeight()-structureHeight));});
         return split;
@@ -223,7 +225,7 @@ final class Navigation {
 
     JComponent rail() {
         var box = Box.createVerticalBox();
-        box.setBorder(BorderFactory.createEmptyBorder(5, 4, 5, 4));
+        box.setBorder(BorderFactory.createEmptyBorder(px(5), px(4), px(5), px(4)));
         for (String id : e.config.layout.list("activityBar")) {
             if (id.equals("build")) box.add(Box.createVerticalGlue());
             var b = new JToggleButton(e.actions.get(id));
@@ -235,14 +237,14 @@ final class Navigation {
                             + "  "
                             + Workspace.shortcut(e.actions.get(id)));
             b.putClientProperty("JButton.buttonType", "toolBarButton");
-            b.setMaximumSize(new Dimension(34, 33));
-            b.setPreferredSize(new Dimension(34, 33));
-            b.setMinimumSize(new Dimension(34, 22));
-            b.setMargin(new Insets(3, 3, 3, 3));
+            b.setMaximumSize(new Dimension(px(34), px(33)));
+            b.setPreferredSize(new Dimension(px(34), px(33)));
+            b.setMinimumSize(new Dimension(px(34), px(22)));
+            b.setMargin(new Insets(px(3), px(3), px(3), px(3)));
             b.setFocusable(false);
             b.addActionListener(event -> b.setSelected(false));
             box.add(b);
-            box.add(Box.createVerticalStrut(3));
+            box.add(Box.createVerticalStrut(px(3)));
         }
         e.actions.forEach((id,action)->{
             if(!Boolean.TRUE.equals(action.getValue(Workspace.EXTENSION_ACTIVITY)))return;
@@ -251,8 +253,8 @@ final class Navigation {
             int colon=name.indexOf(':');String shortName=colon>=0?name.substring(colon+1).strip():name;
             button.setText(button.getIcon()!=null?"":shortName.isEmpty()?"E":shortName.substring(0,Math.min(2,shortName.length())));
             button.setToolTipText(name);button.getAccessibleContext().setAccessibleName(name);
-            button.setPreferredSize(new Dimension(34,33));button.setMaximumSize(new Dimension(34,33));button.setFocusable(false);
-            button.putClientProperty("JButton.buttonType","toolBarButton");box.add(button);box.add(Box.createVerticalStrut(3));
+            button.setPreferredSize(new Dimension(px(34), px(33)));button.setMaximumSize(new Dimension(px(34), px(33)));button.setFocusable(false);
+            button.putClientProperty("JButton.buttonType","toolBarButton");box.add(button);box.add(Box.createVerticalStrut(px(3)));
         });
         return box;
     }

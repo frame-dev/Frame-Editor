@@ -1,5 +1,7 @@
 package ch.framedev.editor;
 
+import static ch.framedev.config.InterfaceScale.px;
+
 import org.fife.ui.autocomplete.Completion;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import javax.swing.*;
@@ -54,7 +56,7 @@ final class InlineCompletionPopup {
         documentationPane.setName("completionDocumentation");
         documentation.setEditable(false); documentation.setFocusable(false);
         documentation.setLineWrap(true); documentation.setWrapStyleWord(true);
-        documentation.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
+        documentation.setBorder(BorderFactory.createEmptyBorder(px(8), px(10), px(8), px(10)));
         documentationPane.setFocusable(false);documentationPane.getVerticalScrollBar().setFocusable(false);
         documentationPane.getHorizontalScrollBar().setFocusable(false);
         list.setCellRenderer((items, value, index, selected, focus) -> {
@@ -70,7 +72,7 @@ final class InlineCompletionPopup {
         grip.setFocusable(false);
         grip.setCursor(Cursor.getPredefinedCursor(Cursor.SE_RESIZE_CURSOR));
         grip.setToolTipText("Drag to resize completion");
-        grip.setBorder(BorderFactory.createEmptyBorder(0, 4, 1, 5));
+        grip.setBorder(BorderFactory.createEmptyBorder(0, px(4), px(1), px(5)));
         overlay.add(grip, BorderLayout.SOUTH);
         var resize = new MouseAdapter() {
             private Point origin;
@@ -94,7 +96,7 @@ final class InlineCompletionPopup {
         list.addListSelectionListener(event -> { if (!event.getValueIsAdjusting() && docsOpen) showDocumentation(); });
         list.setLayoutOrientation(JList.VERTICAL);
         list.setFocusable(false);
-        list.setFixedCellHeight(28);
+        list.setFixedCellHeight(px(28));
         panel.setBorder(BorderFactory.createEmptyBorder());
         panel.setFocusable(false);
         panel.getVerticalScrollBar().setFocusable(false);
@@ -137,15 +139,15 @@ final class InlineCompletionPopup {
             grip.setForeground(area.getForeground());
             overlay.setBackground(area.getBackground());
             panel.getViewport().setBackground(area.getBackground());
-            int rowHeight = Math.max(25, list.getFontMetrics(list.getFont()).getHeight() + 8);
+            int rowHeight = Math.max(px(25), list.getFontMetrics(list.getFont()).getHeight() + px(8));
             list.setFixedCellHeight(rowHeight);
-            int preferred = 180;
+            int preferred = px(180);
             for (int i = 0; i < Math.min(results.size(), 20); i++) {
                 Component cell = list.getCellRenderer().getListCellRendererComponent(list, results.get(i), i, false, false);
-                preferred = Math.max(preferred, cell.getPreferredSize().width + 24);
+                preferred = Math.max(preferred, cell.getPreferredSize().width + px(24));
             }
-            int width = Math.min(customSize == null ? Math.clamp(preferred, 260, 620) : customSize.width, root.getWidth());
-            int naturalHeight = Math.min(8, results.size()) * rowHeight + grip.getPreferredSize().height + 3;
+            int width = Math.min(customSize == null ? Math.clamp(preferred, px(260), px(620)) : customSize.width, root.getWidth());
+            int naturalHeight = Math.min(8, results.size()) * rowHeight + grip.getPreferredSize().height + px(3);
             int height = Math.min(customSize == null ? naturalHeight : customSize.height, root.getHeight());
             int x = Math.clamp(point.x, 0, root.getWidth() - width);
             int y = point.y + height <= root.getHeight() ? point.y
@@ -206,8 +208,8 @@ final class InlineCompletionPopup {
         documentation.setFont(area.getFont());
         documentation.setForeground(area.getForeground());
         documentation.setBackground(area.getBackground());
-        int width = Math.min(370, Math.max(180, layer.getWidth() / 2));
-        int height = Math.min(Math.max(150, overlay.getHeight()), layer.getHeight());
+        int width = Math.min(px(370), Math.max(px(180), layer.getWidth() / 2));
+        int height = Math.min(Math.max(px(150), overlay.getHeight()), layer.getHeight());
         int right = overlay.getX() + overlay.getWidth() + 5;
         int x, y;
         if (right + width <= layer.getWidth()) {

@@ -1,5 +1,7 @@
 package ch.framedev.ui;
 
+import static ch.framedev.config.InterfaceScale.px;
+
 import java.awt.*;
 import java.awt.event.*;
 import java.io.IOException;
@@ -29,7 +31,7 @@ final class Git {
         project = e.projectDirectory();
         var north = new JPanel(new BorderLayout());
         state.setName("git-status");
-        state.setBorder(BorderFactory.createEmptyBorder(4, 8, 2, 8));
+        state.setBorder(BorderFactory.createEmptyBorder(px(4), px(8), px(2), px(8)));
         north.add(state, BorderLayout.NORTH);
         var bar = new JPanel(new DockStyle.WrapFlow(4, 2));
         bar.add(ProjectTools.button("Refresh", this::refresh));
@@ -49,8 +51,8 @@ final class Git {
         historyList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         sections.addTab("Changes", new JScrollPane(changeList));
         sections.addTab("Commit history", new JScrollPane(historyList));
-        sections.setPreferredSize(new Dimension(320, 180));
-        sections.setMinimumSize(new Dimension(90, 60));
+        sections.setPreferredSize(new Dimension(px(320), px(180)));
+        sections.setMinimumSize(new Dimension(px(90), px(60)));
         sections.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
         changeList.addListSelectionListener(a -> { if (!a.getValueIsAdjusting()) showSelection(); });
         historyList.addListSelectionListener(a -> { if (!a.getValueIsAdjusting()) showSelection(); });
@@ -61,7 +63,7 @@ final class Git {
             }
         });
         diff.setEditable(false);
-        diff.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 13));
+        diff.setFont(new Font(Font.MONOSPACED, Font.PLAIN, px(13)));
         var split = new ResponsiveDockSplit(.32, .48);
         split.setLeftComponent(sections);
         split.setRightComponent(new JScrollPane(diff));
@@ -282,7 +284,7 @@ final class Git {
     private static JTextArea field(String text, boolean editable) {
         var area = new JTextArea(text);
         area.setEditable(editable);
-        area.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 13));
+        area.setFont(new Font(Font.MONOSPACED, Font.PLAIN, px(13)));
         area.setCaretPosition(0);
         return area;
     }

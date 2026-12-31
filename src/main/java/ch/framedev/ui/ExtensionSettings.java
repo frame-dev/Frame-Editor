@@ -1,5 +1,7 @@
 package ch.framedev.ui;
 
+import static ch.framedev.config.InterfaceScale.px;
+
 import ch.framedev.config.Yaml;
 import ch.framedev.extensions.ExtensionSetting;
 import javax.swing.*;
@@ -58,7 +60,7 @@ final class ExtensionSettings {
     static void show(Window parent, Owner owner, BooleanSupplier active) throws IOException {
         var dialog = new JDialog(parent, owner.name()+" - Extension settings", Dialog.ModalityType.APPLICATION_MODAL);
         var form = new JPanel(new GridBagLayout());
-        form.setBorder(BorderFactory.createEmptyBorder(12,12,12,12));
+        form.setBorder(BorderFactory.createEmptyBorder(px(12), px(12), px(12), px(12)));
         var fields = new LinkedHashMap<ExtensionSetting<?>,JComponent>();
         int row = 0;
         for (var setting : owner.schema()) {
@@ -83,8 +85,8 @@ final class ExtensionSettings {
             JLabel label = new JLabel(setting.label());
             label.putClientProperty("html.disable", Boolean.TRUE);
             label.setLabelFor(input);
-            var left = new GridBagConstraints(); left.gridx=0; left.gridy=row; left.anchor=GridBagConstraints.LINE_START; left.insets=new Insets(5,5,5,12);
-            var right = new GridBagConstraints(); right.gridx=1; right.gridy=row++; right.fill=GridBagConstraints.HORIZONTAL; right.weightx=1; right.insets=new Insets(5,5,5,5);
+            var left = new GridBagConstraints(); left.gridx=0; left.gridy=row; left.anchor=GridBagConstraints.LINE_START; left.insets=new Insets(px(5), px(5), px(5), px(12));
+            var right = new GridBagConstraints(); right.gridx=1; right.gridy=row++; right.fill=GridBagConstraints.HORIZONTAL; right.weightx=1; right.insets=new Insets(px(5), px(5), px(5), px(5));
             form.add(label,left); form.add(input,right); fields.put(setting,input);
         }
         var message = new JLabel("Values are saved only when you click Save.");
