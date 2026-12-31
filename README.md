@@ -16,7 +16,7 @@ In IntelliJ, run `ch.framedev.Main`. The Swing integration test runs when a grap
 
 ## Editor preview
 
-Development preview of Frame Editor 1.0.4, captured from the actual editor with a synthetic Java/Maven project using the Shades of Purple theme. The current stable release is linked above.
+Frame Editor 1.0.4 preview, captured from the actual editor with a synthetic Java/Maven project using the Shades of Purple theme. The current stable release is linked above.
 
 **Editor and project explorer**
 
@@ -29,6 +29,16 @@ Development preview of Frame Editor 1.0.4, captured from the actual editor with 
 **Local completion**
 
 ![Local Java word completion with the Structure panel](docs/screenshots/editor-completion.png)
+
+## What's new in 1.0.4
+
+- Modern Frame splash screen with actual startup progress, a more responsive Structure panel, and non-blocking interactive file opening.
+- Improved project/session recovery, language-server request cancellation, extension profile consistency and runner subprocess cleanup.
+- Redesigned Codex chat, approval and review dialogs, account-provided model selection and independent Ctrl+mouse-wheel chat text zoom. Confirmations and staged file review remain explicit.
+- Fix the Windows managed Codex runtime launch path and the official LemMinX download URL, retaining full checksum verification.
+- Verified on Windows, macOS and Ubuntu; comparative performance results are documented in the [1.0.4 roadmap](docs/ROADMAP-1.0.4.md). Structure responsiveness improves substantially; other measured timings are mixed.
+
+See the [1.0.4 Build 27 release](https://github.com/frame-dev/Frame-Editor/releases/tag/v1.0.4-build.27) and [changelog](CHANGELOG.md).
 
 ## What's new in 1.0.3
 

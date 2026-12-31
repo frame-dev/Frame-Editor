@@ -3,7 +3,7 @@
 - Check for Performance fixes
 - Check for Stability Issues
 
-Status: implementation in progress. The 1.0.3 Build 25 release was verified and published before implementation began. Keep 1.0.4 focused on measured performance, reliability, and backwards-compatible fixes; no feature expansion by default.
+Status: Frame Editor 1.0.4 Build 27 was officially published on 2026-12-31 following explicit user approval and successful required platform validation: https://github.com/frame-dev/Frame-Editor/releases/tag/v1.0.4-build.27. Unchecked exploratory performance and compatibility items remain documented rather than claiming unverified results.
 
 ## Performance
 
@@ -28,9 +28,9 @@ Status: implementation in progress. The 1.0.3 Build 25 release was verified and 
 
 - [ ] Preserve actionable, sanitized test-failure logs and reports (failed assertion, observed UI state, process exit and relevant diagnostics), including failed CI jobs. Never expose secrets or private source in reports.
 - [ ] Add regression tests for each confirmed defect; use repeated runs where timing matters and compare performance measurements against the baseline.
-- [ ] Run full clean builds, required real GUI and LSP tests, optional extension builds, custom examples and packaged application smoke tests on Windows, macOS and Linux. Run Linux GUI fixtures from the console using Xvfb.
+- [x] Run full clean builds, required real GUI and LSP tests, optional extension builds, custom examples and packaged application smoke tests on Windows, macOS and Linux. Linux GUI fixtures ran from the console using Xvfb; Build 27 required platform jobs all passed.
 - [ ] Verify standard install/update, extension compatibility and rollback from the published 1.0.3 release. No partial publication or skipped required tests.
-- [ ] Document measured improvements and limitations in the changelog, and publish only after the user's explicit approval and all required checks pass.
+- [x] Document measured improvements and limitations in the changelog, and publish only after explicit user approval and required checks pass. Build 27 published and verified.
 
 ## Implementation progress (2026-12-31)
 
@@ -174,3 +174,5 @@ Three alternating paired synthetic runs per fixture. Full reports: https://githu
 | Ubuntu | 51.54 ms | 0.39 ms | 53.26 ms | 17.49 ms |
 
 Filter result readiness is slower (Windows 3.55 to 7.87 ms, macOS 4.64 to 25.71 ms, Ubuntu 3.30 to 6.79 ms), while EDT responsiveness improves. Fresh 372k-character typing median: Windows 5.66 to 7.91 ms, macOS 6.86 to 7.40 ms, Ubuntu 4.46 to 5.09 ms. Reused macOS profile shows slower constructor (1736.89 to 2293.62 ms) and edit pair (7.31 to 9.41 ms); Windows and Ubuntu reused large editing improve modestly. Investigate these mixed timings in future optimization, no general speedup claim. Profile size is unchanged for like-for-like large reused fixtures on all platforms.
+
+- [x] Build 27 final release verified: all three required platform jobs and Publish job succeeded; latest regular release, not a draft/prerelease. 27 release assets including 20 individual extension JARs, extension ZIP/index, four platform archives and SHA256SUMS.txt. https://github.com/frame-dev/Frame-Editor/actions/runs/53009386921
