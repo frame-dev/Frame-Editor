@@ -42,7 +42,7 @@ final class WindowPreferences {
     private final Path file;
     private Rectangle normalBounds;
     private Rectangle initialNativeRestore;
-    private boolean initialKdeRestore;
+    private boolean initialLinuxRestore;
     private final Timer nativePlacement = new Timer(120, event -> finishNativeRestore());
     private boolean lastMaximized;
     private boolean restored, closed;
@@ -87,13 +87,14 @@ final class WindowPreferences {
         // WSLg RemoteApp can translate the saved normal bounds by one cascade step
         // (-32 logical pixels on both axes) when a saved-maximized X11 window is mapped.
         // Only retain a one-shot initial restore request; subsequent movement remains native.
-        // KWin/XWayland can invent a smaller restore rectangle for windows first
-        // mapped maximized. Retain the saved normal rectangle for the first
-        // normal-state transition only; do not constrain subsequent movement.
-        initialKdeRestore = lastMaximized && ch.framedev.config.Platform.LINUX
-                && isKdeWayland(System.getenv("XDG_CURRENT_DESKTOP"), System.getenv("XDG_SESSION_TYPE"));
-        if (initialKdeRestore || (lastMaximized && ch.framedev.config.Platform.LINUX
-                && (System.getenv("WSL_INTEROP") != null || System.getenv("WSL_DISTRO_NAME") != null)))
+        // KWin/XWayland and Openbox/X11 can invent a different restore rectangle
+        // for windows first mapped maximized. Retain the saved normal rectangle
+        // for the first normal-state transition on native Linux only, on its
+        // original monitor. WSLg keeps its existing narrowly scoped cascade repair.
+        boolean wsl = System.getenv("WSL_INTEROP") != null || System.getenv("WSL_DISTRO_NAME") != null;
+        initialLinuxRestore = lastMaximized && ch.framedev.config.Platform.LINUX
+                && (!wsl || isKdeWayland(System.getenv("XDG_CURRENT_DESKTOP"), System.getenv("XDG_SESSION_TYPE")));
+        if (initialLinuxRestore || (lastMaximized && ch.framedev.config.Platform.LINUX && wsl))
             initialNativeRestore = new Rectangle(bounds);
         if (lastMaximized) editor.setExtendedState(Frame.MAXIMIZED_BOTH);
         restored = true;
@@ -140,8 +141,8 @@ final class WindowPreferences {
     private void finishNativeRestore() {
         Rectangle wanted = initialNativeRestore;
         initialNativeRestore = null;
-        boolean kdeRestore = initialKdeRestore;
-        initialKdeRestore = false;
+        boolean linuxRestore = initialLinuxRestore;
+        initialLinuxRestore = false;
         if (wanted == null || closed || !editor.isShowing()
                 || (editor.getExtendedState() & (Frame.MAXIMIZED_BOTH | Frame.ICONIFIED)) != 0) return;
         Rectangle actual = editor.getBounds();
@@ -153,7 +154,7 @@ final class WindowPreferences {
         Display actualDisplay = choose(actual, current, primary);
         boolean sameMonitor = wantedDisplay != null && actualDisplay != null
                 && Objects.equals(wantedDisplay.id(), actualDisplay.id());
-        if (nativeCascade(wanted, actual) || (kdeRestore && sameMonitor && !wanted.equals(actual)))
+        if (nativeCascade(wanted, actual) || (linuxRestore && sameMonitor && !wanted.equals(actual)))
             editor.setBounds(wanted);
         captureNormal();
         debounce.restart();
@@ -173,7 +174,7 @@ final class WindowPreferences {
                 normal = relocate(normal, screen.workArea(), maximizedScreen.workArea(), editor.getMinimumSize());
                 normalBounds = new Rectangle(normal);
                 initialNativeRestore = null;
-                initialKdeRestore = false;
+                initialLinuxRestore = false;
                 nativePlacement.stop();
                 screen = maximizedScreen;
             }

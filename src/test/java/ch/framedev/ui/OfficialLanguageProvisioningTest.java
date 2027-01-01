@@ -65,6 +65,24 @@ class OfficialLanguageProvisioningTest {
                 new OfficialExtensionUpdates.Asset(name,ExtensionHost.digest(staged),URI.create("https://example.invalid/fixture")));
     }
 
+    /** The fake package manager requires an empty tool search path, even on a CI
+     * runner with real preinstalled language servers. Only this isolated fork's
+     * resolver cache is changed; restore it on exit. Production policy is unchanged. */
+    private static final class FixturePath implements AutoCloseable {
+        private final java.lang.reflect.Field path, checked;
+        private final Object previousPath, previousChecked;
+        FixturePath()throws Exception{
+            path=Platform.class.getDeclaredField("currentPath");path.setAccessible(true);
+            checked=Platform.class.getDeclaredField("pathChecked");checked.setAccessible(true);
+            previousPath=path.get(null);previousChecked=checked.get(null);
+        }
+        void use(Path bin)throws Exception{
+            path.set(null,bin.toAbsolutePath().toString());
+            checked.setLong(null,System.nanoTime()+TimeUnit.HOURS.toNanos(1));
+        }
+        public void close()throws Exception{path.set(null,previousPath);checked.set(null,previousChecked);}
+    }
+
     @Test void explicitInstallAndEnableQueuesEveryManagedWebServerWithoutOpeningFiles()throws Exception{
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
         Path expected=Path.of(System.getProperty("frame.test.home")).toAbsolutePath().normalize();
@@ -89,6 +107,21 @@ class OfficialLanguageProvisioningTest {
         Path executables=Yaml.HOME.resolve("executables.yml");var tools=Yaml.read(executables);
         tools.data().put("npm",npm.toString());tools.data().put("node",java.toString());tools.save(executables);
 
+        try(var fixturePath=new FixturePath()){
+        // Exercise the existing unmanaged-server guard deterministically first.
+        Path externalBin=Files.createDirectory(fixture.resolve("external-bin"));
+        Path external=Files.writeString(externalBin.resolve(WINDOWS?"vscode-html-language-server.cmd":"vscode-html-language-server"),
+                WINDOWS?"@exit /b 0\r\n":"#!/bin/sh\nexit 0\n");
+        if(!WINDOWS)assertTrue(external.toFile().setExecutable(true));
+        fixturePath.use(externalBin);
+        assertEquals(external.toRealPath(),Runners.executable("vscode-html-language-server").toRealPath());
+        assertFalse(ManagedLanguageServers.update("html",List.of("vscode-html-language-server","--stdio"),
+                List.of("vscode-langservers-extracted@4.10.0")));
+        assertEquals(0,installs("html"));assertFalse(ready("html"));
+        // Now explicitly model a fresh machine without the three CLI executables.
+        fixturePath.use(Files.createDirectory(fixture.resolve("empty-bin")));
+        for(String executable:List.of("vscode-html-language-server","vscode-css-language-server","typescript-language-server"))
+            assertThrows(IOException.class,()->Runners.executable(executable));
         Path html=compileOfficial("html-css"),js=compileOfficial("javascript-typescript"),cpp=compileOfficial("cpp");
         var htmlEntry=index(html,"frame-html-css-lsp-1.2.0.jar");
         var jsEntry=index(js,"frame-javascript-typescript-lsp-1.2.0.jar");
@@ -149,6 +182,7 @@ class OfficialLanguageProvisioningTest {
             });
             assertEquals(1,installs("html"));assertEquals(1,installs("javascript"));assertEquals(1,installs("typescript"));
         }finally{edt(()->{editor.dispose();return null;});}
+        }
     }
 
     /** Local deterministic package-manager stand-in; no registry or network, only the isolated stage. */
