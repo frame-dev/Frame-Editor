@@ -1,6 +1,6 @@
 # Hello Extension
 
-This standalone Maven example targets **Frame Editor 1.0.3**, JDK 25, and extension API version 1. Its Frame dependency is `provided`: the editor supplies the API at runtime, so do not bundle another copy of Frame into your extension.
+This standalone Maven example remains compatible with **Frame Editor 1.0.3** on API 1, and demonstrates optional 1.0.5 development syntax registration. Build this current source against the matching development SDK with JDK 25. Its new method is guarded for older binaries; no new required minimum is declared. Its Frame dependency is `provided`: the editor supplies the API at runtime, so do not bundle another copy of Frame into your extension.
 
 ## Build and test
 

@@ -69,8 +69,8 @@ public final class AppUpdater {
             if(!name.equals(filename)&&!name.equals("SHA256SUMS.txt"))continue;
             URI expected=URI.create(REPO+"download/"+tag+"/"+name);
             if(!expected.toString().equals(a.get("browser_download_url").getAsString()))continue;
-            if(name.equals(filename))asset=expected;
-            if(name.equals("SHA256SUMS.txt"))sums=expected;
+            if(name.equals(filename)){if(asset!=null)return Optional.empty();asset=expected;}
+            if(name.equals("SHA256SUMS.txt")){if(sums!=null)return Optional.empty();sums=expected;}
         }
         if(asset==null||sums==null)return Optional.empty();
         String notes=obj.has("body")&&!obj.get("body").isJsonNull()?obj.get("body").getAsString():"";
@@ -125,16 +125,36 @@ public final class AppUpdater {
         if(launcher.startsWith("Contents/"))return new Image(root,launcher,root.resolve("Contents/runtime/Contents/Home"),root.resolve("Contents/app/FrameEditor.jar"));
         return new Image(root,launcher,root.resolve(win?"runtime":"lib/runtime"),root.resolve(win?"app/FrameEditor.jar":"lib/app/FrameEditor.jar"));
     }
+    @FunctionalInterface interface Source {InputStream open(URI uri)throws Exception;}
     public static Staged stage(Release release,Image installed)throws Exception{
-        Version local=current();if(local==null||release.version().compareTo(local)<=0)throw new IOException("Update is not newer than this installation");
+        return stage(release,installed,current(),AppUpdater::request);
+    }
+    /** Transport boundary for deterministic full-package verification; production always uses the official HTTPS source. */
+    static Staged stage(Release release,Image installed,Version local,Source source)throws Exception{
+        if(local==null||release.version().compareTo(local)<=0)throw new IOException("Update is not newer than this installation");
+        String expectedName=assetName(System.getProperty("os.name").toLowerCase(Locale.ROOT),System.getProperty("os.arch").toLowerCase(Locale.ROOT));
+        if(expectedName==null||!expectedName.equals(release.filename())||!Version.parse(release.tag()).equals(release.version())
+                ||!URI.create(REPO+"download/"+release.tag()+"/"+expectedName).equals(release.asset())
+                ||!URI.create(REPO+"download/"+release.tag()+"/SHA256SUMS.txt").equals(release.sums()))
+            throw new IOException("Release metadata does not match the supported official package");
+        String expectedLauncher=expectedName.startsWith("FrameEditor-Windows")?"FrameEditor.exe":expectedName.startsWith("FrameEditor-macOS")?"Contents/MacOS/Frame Editor":"bin/FrameEditor";
+        if(!installed.launcher().equals(expectedLauncher)||!image(installed.root(),expectedLauncher).equals(installed)
+                ||!Files.isDirectory(installed.root(),LinkOption.NOFOLLOW_LINKS)||!Files.isRegularFile(installed.jar(),LinkOption.NOFOLLOW_LINKS)
+                ||!Files.isRegularFile(installed.root().resolve(expectedLauncher),LinkOption.NOFOLLOW_LINKS)
+                ||!embeddedVersion(installed.jar()).equals(local))
+            throw new IOException("The installed image does not match the current Frame Editor version");
         if(!Files.isWritable(installed.root().getParent()))throw new IOException("Installation folder is not writable; download manually.");
         Path dir=Files.createTempDirectory(installed.root().getParent(),".frame-update-");
         Files.writeString(dir.resolve("frame-update-owner"),installed.root().toString(),StandardOpenOption.CREATE_NEW);
         try {
         Path archive=dir.resolve(release.filename());
-        String expected=checksum(new String(fetch(release.sums(),1_000_000),java.nio.charset.StandardCharsets.UTF_8),release.filename());
+        String expected;
+        try(var in=source.open(release.sums())){
+            byte[] manifest=in.readNBytes(1_000_001);if(manifest.length>1_000_000)throw new IOException("Update checksum manifest too large");
+            expected=checksum(new String(manifest,java.nio.charset.StandardCharsets.UTF_8),release.filename());
+        }
         var hash=MessageDigest.getInstance("SHA-256");long bytes=0;
-        try(var in=request(release.asset());var out=Files.newOutputStream(archive,StandardOpenOption.CREATE_NEW)){
+        try(var in=source.open(release.asset());var out=Files.newOutputStream(archive,StandardOpenOption.CREATE_NEW)){
             byte[] buf=new byte[65536];for(int n;(n=in.read(buf))!=-1;){if(Thread.currentThread().isInterrupted())throw new InterruptedException();bytes+=n;if(bytes>LIMIT)throw new IOException("Update exceeds size limit");hash.update(buf,0,n);out.write(buf,0,n);}
         }
         if(!HexFormat.of().formatHex(hash.digest()).equals(expected))throw new IOException("Update checksum mismatch; no installation changed.");
@@ -159,7 +179,11 @@ public final class AppUpdater {
         Files.writeString(dir.resolve("release-notes.txt"),release.notes());
         Files.writeString(dir.resolve("release-tag.txt"),release.tag());
         return new Staged(installed,dir,release);
-        }catch(Exception ex){try{Files.writeString(dir.resolve("complete"),"staging failed");cleanupCompleted();}catch(Exception ignored){}throw ex;}
+        }catch(Exception ex){
+            try{Files.writeString(dir.resolve("complete"),"staging failed");deleteOwnedStage(installed,dir);}
+            catch(Exception cleanup){ex.addSuppressed(cleanup);}
+            throw ex;
+        }
     }
     static void unpackMac(Path archive,Path destination)throws Exception{
         Path bundle=destination.resolve("Frame Editor.app");
@@ -256,25 +280,46 @@ public final class AppUpdater {
         Process helper=new ProcessBuilder(java.toString(),"-cp",stage.resolve("helper/classes").toString(),UpdateInstaller.class.getName(),
                 image.root().toString(),stage.toString(),Long.toString(ProcessHandle.current().pid()),Long.toString(parent),image.launcher())
                 .directory(stage.toFile()).redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start();
-        close.run();
-        if(closed.getAsBoolean()){Files.writeString(stage.resolve("proceed"),"yes",StandardOpenOption.CREATE_NEW);System.exit(0);}
-        Files.writeString(stage.resolve("cancel"),"cancelled",StandardOpenOption.CREATE_NEW);
-        helper.onExit().thenRunAsync(AppUpdater::cleanupCompleted);
+        try{
+            close.run();
+            if(closed.getAsBoolean()){Files.writeString(stage.resolve("proceed"),"yes",StandardOpenOption.CREATE_NEW);System.exit(0);}
+        }finally{
+            // If the user declines closing or a callback fails, the helper must not wait
+            // indefinitely for a proceed marker and must never replace the current image.
+            if(!Files.exists(stage.resolve("proceed"),LinkOption.NOFOLLOW_LINKS)){
+                Files.writeString(stage.resolve("cancel"),"cancelled",StandardOpenOption.CREATE_NEW);
+                helper.onExit().thenRunAsync(()->{try{deleteOwnedStage(image,stage);}catch(IOException ignored){}});
+            }
+        }
     }
     public static void discard(Staged staged){
-        try{Path directory=staged.directory();if(Files.readString(directory.resolve("frame-update-owner")).equals(staged.image().root().toString())){
-            Files.writeString(directory.resolve("complete"),"cancelled");cleanupCompleted();}}catch(IOException ignored){}
+        try{
+            Path directory=staged.directory();
+            if(ownsStage(staged.image(),directory)){
+                Files.writeString(directory.resolve("complete"),"cancelled");deleteOwnedStage(staged.image(),directory);
+            }
+        }catch(IOException ignored){}
     }
     public static void cleanupCompleted(){
         var image=installed().orElse(null);if(image==null)return;
         try(var dirs=Files.newDirectoryStream(image.root().getParent(),".frame-update-*")){
-            for(Path dir:dirs){
-                Path owner=dir.resolve("frame-update-owner"),done=dir.resolve("complete");
-                if(!Files.isDirectory(dir,LinkOption.NOFOLLOW_LINKS)||!Files.isRegularFile(owner,LinkOption.NOFOLLOW_LINKS)||!Files.isRegularFile(done,LinkOption.NOFOLLOW_LINKS)||!Files.readString(owner).equals(image.root().toString()))continue;
-                try(var children=Files.newDirectoryStream(dir)){for(Path child:children){if(child.equals(owner)||child.equals(done))continue;deleteStageChild(child,dir);}}catch(IOException ex){continue;}
-                Files.deleteIfExists(done);Files.deleteIfExists(owner);Files.deleteIfExists(dir);
-            }
+            for(Path dir:dirs)try{deleteOwnedStage(image,dir);}catch(IOException ignored){}
         }catch(IOException ignored){}
+    }
+    private static boolean ownsStage(Image image,Path dir)throws IOException{
+        Path absolute=dir.toAbsolutePath().normalize(),root=image.root().toAbsolutePath().normalize();
+        if(absolute.getParent()==null||!absolute.getParent().equals(root.getParent())||!absolute.getFileName().toString().startsWith(".frame-update-")
+                ||!Files.isDirectory(absolute,LinkOption.NOFOLLOW_LINKS))return false;
+        Path owner=absolute.resolve("frame-update-owner");
+        return Files.isRegularFile(owner,LinkOption.NOFOLLOW_LINKS)&&Files.readString(owner).equals(image.root().toString());
+    }
+    private static void deleteOwnedStage(Image image,Path dir)throws IOException{
+        if(!ownsStage(image,dir)||!Files.isRegularFile(dir.resolve("complete"),LinkOption.NOFOLLOW_LINKS))return;
+        Path owner=dir.resolve("frame-update-owner"),done=dir.resolve("complete");
+        try(var children=Files.newDirectoryStream(dir)){
+            for(Path child:children)if(!child.equals(owner)&&!child.equals(done))deleteStageChild(child,dir);
+        }
+        Files.deleteIfExists(done);Files.deleteIfExists(owner);Files.deleteIfExists(dir);
     }
     private static void deleteStageChild(Path child,Path dir)throws IOException{
         if(!child.normalize().startsWith(dir)||child.equals(dir))throw new IOException("Unsafe staging cleanup");
@@ -283,15 +328,29 @@ public final class AppUpdater {
             @Override public FileVisitResult postVisitDirectory(Path folder,IOException error)throws IOException{if(error!=null)throw error;Files.delete(folder);return FileVisitResult.CONTINUE;}
         });
     }
+    private static boolean validHealthStage(Image image,Version version,Path marker)throws IOException{
+        if(image==null||version==null||marker.getParent()==null||marker.getFileName()==null||!marker.getFileName().toString().equals("healthy"))return false;
+        Path stage=marker.toAbsolutePath().normalize().getParent();Path tag=stage.resolve("release-tag.txt");
+        return ownsStage(image,stage)&&Files.isRegularFile(tag,LinkOption.NOFOLLOW_LINKS)
+                &&Version.parse(Files.readString(tag).strip()).equals(version);
+    }
+    /** Notes are only read from the verified transaction which confirmed this exact embedded build. */
+    public static Optional<String> startupNotes(){
+        String value=System.getenv("FRAME_UPDATE_HEALTH");if(value==null)return Optional.empty();
+        try{return startupNotes(installed().orElse(null),current(),Path.of(value));}
+        catch(Exception ignored){return Optional.empty();}
+    }
+    static Optional<String> startupNotes(Image image,Version version,Path marker)throws IOException{
+        if(!validHealthStage(image,version,marker)||!Files.isRegularFile(marker,LinkOption.NOFOLLOW_LINKS))return Optional.empty();
+        Path notes=marker.toAbsolutePath().normalize().getParent().resolve("release-notes.txt");
+        if(!Files.isRegularFile(notes,LinkOption.NOFOLLOW_LINKS)||Files.size(notes)>2_000_000)return Optional.empty();
+        try(var in=Files.newInputStream(notes)){byte[] bytes=in.readNBytes(2_000_001);return bytes.length>2_000_000?Optional.empty():Optional.of(new String(bytes,java.nio.charset.StandardCharsets.UTF_8));}
+    }
     public static void markHealthy(){
         String value=System.getenv("FRAME_UPDATE_HEALTH");if(value==null)return;
-        try{Path p=Path.of(value).toAbsolutePath().normalize();Path stage=p.getParent();
-            var image=installed().orElse(null);Version version=current();
-            if(image!=null&&version!=null&&p.getFileName().toString().equals("healthy")&&stage.getFileName().toString().startsWith(".frame-update-")
-                    &&stage.getParent().equals(image.root().getParent())&&Files.isDirectory(stage,LinkOption.NOFOLLOW_LINKS)
-                    &&Files.readString(stage.resolve("frame-update-owner")).equals(image.root().toString())
-                    &&Version.parse(Files.readString(stage.resolve("release-tag.txt"))).equals(version)
-                    &&!Files.exists(p,LinkOption.NOFOLLOW_LINKS))Files.writeString(p,"healthy",StandardOpenOption.CREATE_NEW);
+        try{Path marker=Path.of(value).toAbsolutePath().normalize();
+            if(validHealthStage(installed().orElse(null),current(),marker)&&!Files.exists(marker,LinkOption.NOFOLLOW_LINKS))
+                Files.writeString(marker,"healthy",StandardOpenOption.CREATE_NEW);
         }catch(Exception ignored){}
     }
 }

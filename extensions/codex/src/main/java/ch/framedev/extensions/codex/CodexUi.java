@@ -96,6 +96,96 @@ final class CodexUi {
         scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED);
         return scroll;
     }
+    /** Track the actual parent viewport, and scroll vertically instead of letting
+     * BorderLayout compress the transcript/composer to negative or clipped bounds. */
+    static final class DockBody extends JPanel implements Scrollable {
+        DockBody(LayoutManager layout){super(layout);setOpaque(false);}
+        @Override public Dimension getPreferredScrollableViewportSize(){return new Dimension(px(360),px(640));}
+        @Override public int getScrollableUnitIncrement(Rectangle visible,int orientation,int direction){return px(18);}
+        @Override public int getScrollableBlockIncrement(Rectangle visible,int orientation,int direction){return Math.max(px(18),visible.height-px(24));}
+        @Override public boolean getScrollableTracksViewportWidth(){return true;}
+        @Override public boolean getScrollableTracksViewportHeight(){
+            return getParent() instanceof JViewport v&&v.getExtentSize().height>=getPreferredSize().height;
+        }
+    }
+    static JScrollPane dockScroll(DockBody body){
+        var scroll=new JScrollPane(body,ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER){
+            private int laidOutWidth=-1;
+            @Override public void doLayout(){
+                super.doLayout();
+                // BorderLayout caches nested preferred sizes. Invalidate those
+                // caches only when the viewport width changes, then reserve the
+                // wrapped heights before laying out the actual scrollable body.
+                for(int pass=0;pass<2;pass++){
+                    int width=getViewport().getExtentSize().width;
+                    if(width==laidOutWidth)break;
+                    laidOutWidth=width;invalidateLayouts(body);
+                    getViewport().doLayout();super.doLayout();
+                }
+                getViewport().doLayout();
+            }
+        };
+        scroll.setBorder(BorderFactory.createEmptyBorder());
+        scroll.getViewport().addComponentListener(new ComponentAdapter(){@Override public void componentResized(ComponentEvent event){body.revalidate();}});
+        scroll.getVerticalScrollBar().setUnitIncrement(px(18));
+        return scroll;
+    }
+    private static void invalidateLayouts(Container container){
+        for(Component child:container.getComponents())if(child instanceof Container nested)invalidateLayouts(nested);
+        container.invalidate();
+    }
+    /** Full-width rows reserve every wrapped line at the actual viewport width. */
+    static JPanel wrap(Component... children){
+        var row=new JPanel(null){
+            private int heightFor(int width,boolean layout){
+                int gap=px(4),used=0,y=0,rowHeight=0,available=Math.max(1,width);
+                for(Component child:getComponents())if(child.isVisible()){
+                    Dimension d=child.getPreferredSize();int w=Math.min(available,d.width);
+                    if(used>0&&used+gap+w>available){y+=rowHeight+gap;used=0;rowHeight=0;}
+                    int x=used==0?0:used+gap;
+                    if(layout)child.setBounds(x,y,w,d.height);
+                    used=x+w;rowHeight=Math.max(rowHeight,d.height);
+                }
+                return y+rowHeight;
+            }
+            @Override public Dimension getPreferredSize(){
+                int natural=0;for(Component c:getComponents())if(c.isVisible())natural+=c.getPreferredSize().width+px(4);
+                int w=availableWidth(this,Math.max(1,natural-px(4)));
+                return new Dimension(Math.min(Math.max(1,natural-px(4)),w),heightFor(w,false));
+            }
+            @Override public Dimension getMinimumSize(){return new Dimension(0,getPreferredSize().height);}
+            @Override public Dimension getMaximumSize(){return new Dimension(Integer.MAX_VALUE,getPreferredSize().height);}
+            @Override public void doLayout(){heightFor(getWidth(),true);}
+        };
+        row.setOpaque(false);for(Component child:children)row.add(child);return row;
+    }
+    static int availableWidth(Component component,int fallback){
+        int padding=0;
+        for(Component parent=component;parent!=null;parent=parent.getParent()){
+            if(parent instanceof JViewport viewport){
+                int width=viewport.getExtentSize().width;
+                if(viewport.getParent() instanceof JScrollPane scroll&&scroll.getWidth()>0){
+                    Insets i=scroll.getInsets();int proposed=scroll.getWidth()-i.left-i.right-scroll.getVerticalScrollBar().getPreferredSize().width;
+                    if(proposed>0)width=width>0?Math.min(width,proposed):proposed;
+                }
+                if(width>0)return Math.max(1,width-padding);
+            }
+            if(parent!=component&&parent instanceof Container container){Insets i=container.getInsets();padding+=i.left+i.right;}
+        }
+        return component.getWidth()>0?component.getWidth():Math.max(1,fallback);
+    }
+    /** Standard focus navigation must also reveal a control below the fold. */
+    static void revealFocusedControls(Container parent){
+        for(Component c:parent.getComponents()){
+            if(c instanceof JComponent j&&(c instanceof AbstractButton||c instanceof JComboBox<?>||
+                    c instanceof javax.swing.text.JTextComponent t&&t.isEditable())){
+                j.addFocusListener(new FocusAdapter(){@Override public void focusGained(FocusEvent e){
+                    SwingUtilities.invokeLater(()->j.scrollRectToVisible(new Rectangle(0,0,j.getWidth(),Math.min(j.getHeight(),px(48)))));
+                }});
+            }
+            if(c instanceof Container child)revealFocusedControls(child);
+        }
+    }
     static JTextArea text(String content,int rows){
         var text=new JTextArea(content,rows,46);text.setName("codexDialogDetails");
         text.setEditable(false);text.setLineWrap(true);text.setWrapStyleWord(true);

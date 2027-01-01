@@ -101,6 +101,10 @@ final class ExplorerMenu {
         if (entry.directory)
             open.setText(tree.isExpanded(tree.getSelectionPath()) ? "Collapse" : "Expand");
         menu.add(open);
+        if (!entry.directory) {
+            var reload = editor.project.reloadItem(() -> entry.path);
+            if (reload.isVisible()) menu.add(reload);
+        }
         menu.addSeparator();
         if (!entry.isRoot()) {
             menu.add(item(tree, Command.CUT));

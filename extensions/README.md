@@ -73,7 +73,7 @@ Add the module name to `extensions/pom.xml` if you want it built with the full r
     <dependency>
       <groupId>ch.framedev</groupId>
       <artifactId>frame-editor</artifactId>
-      <version>1.0-SNAPSHOT</version>
+      <version>1.0.5</version>
       <scope>provided</scope>
     </dependency>
   </dependencies>

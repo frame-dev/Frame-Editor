@@ -75,6 +75,21 @@ class WorkbenchThemeTest {
                 saved.getMenuListeners()[0].menuSelected(new javax.swing.event.MenuEvent(saved));
                 assertEquals("Fixture JVM version", saved.getItem(0).getText());
                 saved.getItem(0).doClick();
+                // Run validation is asynchronous; let Swing process the validated launch callback.
+                // A bounded nested loop preserves the actual menu->terminal assertion without blocking the EDT.
+                if (e.terminals.getTabCount() == 0) {
+                    Editor editor = e;
+                    var loop = Toolkit.getDefaultToolkit().getSystemEventQueue().createSecondaryLoop();
+                    long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(12);
+                    Timer poll = new Timer(25, event -> {
+                        if (editor.terminals.getTabCount() > 0 || System.nanoTime() >= deadline) {
+                            ((Timer) event.getSource()).stop();
+                            loop.exit();
+                        }
+                    });
+                    poll.start();
+                    try { loop.enter(); } finally { poll.stop(); }
+                }
                 assertTrue(e.terminals.getTabCount() > 0, "Saved configuration should run directly from the menu");
             } catch(Throwable ex) { failure.set(ex); }
             finally { if(e != null) e.dispose(); }

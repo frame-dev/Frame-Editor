@@ -18,10 +18,15 @@ public final class UpdateInstaller {
         if (!stage.getParent().equals(installed.getParent()) || !stage.getFileName().toString().startsWith(".frame-update-")
                 || !(launcher.equals("FrameEditor.exe") || launcher.equals("bin/FrameEditor") || launcher.equals("Contents/MacOS/Frame Editor")))
             throw new IOException("Unsafe update transaction");
+        Path owner=stage.resolve("frame-update-owner");
+        if(!Files.isDirectory(stage,LinkOption.NOFOLLOW_LINKS)||!Files.isRegularFile(owner,LinkOption.NOFOLLOW_LINKS)
+                ||!canonicalLeaf(Path.of(Files.readString(owner))).equals(installed))throw new IOException("Stage owner does not match installation");
         Path ready=stage.resolve("proceed"), healthy=stage.resolve("healthy");
         long until=System.nanoTime()+TimeUnit.MINUTES.toNanos(3);
         while(!Files.exists(ready) && !Files.exists(stage.resolve("cancel")) && System.nanoTime()<until) Thread.sleep(100);
-        if(!Files.isRegularFile(ready,LinkOption.NOFOLLOW_LINKS)){Files.writeString(stage.resolve("complete"),"cancelled");return;}
+        if(Files.exists(stage.resolve("cancel"),LinkOption.NOFOLLOW_LINKS)||!Files.isRegularFile(ready,LinkOption.NOFOLLOW_LINKS)){
+            Files.writeString(stage.resolve("complete"),"cancelled");return;
+        }
         for(long process : new long[]{pid,parent}) {
             if(process<=0) continue;
             var handle=ProcessHandle.of(process);
@@ -61,9 +66,12 @@ public final class UpdateInstaller {
             long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(seconds);
             while(System.nanoTime()<until && child.isAlive() && !Files.isRegularFile(healthy,LinkOption.NOFOLLOW_LINKS))
                 Thread.sleep(100);
-            if(!Files.isRegularFile(healthy,LinkOption.NOFOLLOW_LINKS)) throw new IOException("New version did not confirm startup");
-            if(rotated) try { removeTree(older,stage); } catch(IOException ignored) {}
+            if(!Files.isRegularFile(healthy,LinkOption.NOFOLLOW_LINKS)||(!child.isAlive()&&child.exitValue()!=0))
+                throw new IOException("New version did not confirm successful startup");
+            // Commit before cleanup: a failure deleting the obsolete backup cannot turn a successful
+            // transaction into rollback after that backup has already been removed.
             Files.writeString(stage.resolve("complete"),"success");
+            if(rotated) try { removeTree(older,stage); } catch(IOException ignored) {}
             return true;
         } catch(Exception ex) {
             if(child!=null) stop(child);

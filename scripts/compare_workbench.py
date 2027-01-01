@@ -1,5 +1,6 @@
 """Short paired Frame Editor performance probes; no live accounts or real project data."""
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -8,7 +9,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-PROBES = ("WorkbenchPerformanceProbe", "OutlinePerformanceProbe")
+PROBES = ("WorkbenchPerformanceProbe", "OutlinePerformanceProbe", "ProjectFilesPerformanceProbe")
 KEY_VALUE = re.compile(r"([a-zA-Z0-9_]+)=(-?\d+(?:\.\d+)?)")
 
 
@@ -50,6 +51,13 @@ def invoke(command, label, directory, timeout):
     return result.stdout
 
 
+def sha256(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
 def run(args):
     jars = {"baseline": args.baseline.resolve(strict=True),
             "candidate": args.candidate.resolve(strict=True)}
@@ -88,7 +96,18 @@ def run(args):
                          label, workdir, 90)
             rows.append(dict(probe="outline", fixture=8000, profile="fresh", variant=variant,
                              pair=pair, metrics=metrics(out, "OUTLINE_PERF")))
+        for variant in variants:
+            cp = os.pathsep.join((str(classes), str(jars[variant])))
+            label = f"project-files-{pair}-{variant}"
+            fixture = workdir / (label + "-fixture")
+            out = invoke([java, "--enable-native-access=ALL-UNNAMED", "-Xmx1024m", "-cp", cp,
+                          "ch.framedev.ui.ProjectFilesPerformanceProbe", str(fixture)],
+                         label, workdir, 90)
+            rows.append(dict(probe="project-files", fixture=1500, profile="same-process-median",
+                             variant=variant, pair=pair, metrics=metrics(out, "PROJECT_FILES_PERF")))
     report = {"jvm_max_heap_mib": 1024, "synthetic_fixtures": True,
+              "jar_sha256": {variant: sha256(jar)
+                             for variant, jar in jars.items()},
               "samples": rows, "summary": summarize(rows)}
     (workdir / "comparison.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     lines = ["## Paired Frame Editor synthetic performance", "",

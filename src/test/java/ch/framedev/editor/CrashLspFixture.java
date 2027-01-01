@@ -39,6 +39,7 @@ public final class CrashLspFixture implements LanguageServer, TextDocumentServic
         capabilities.setTextDocumentSync(TextDocumentSyncKind.Full);
         capabilities.setCompletionProvider(new CompletionOptions());
         if(mode.equals("symbols"))capabilities.setDocumentSymbolProvider(true);
+        if(mode.equals("navigation")){capabilities.setWorkspaceSymbolProvider(true);capabilities.setCodeActionProvider(true);}
         if(mode.equals("diagnostics"))capabilities.setHoverProvider(true);
         return CompletableFuture.completedFuture(new InitializeResult(capabilities));
     }
@@ -65,6 +66,20 @@ public final class CrashLspFixture implements LanguageServer, TextDocumentServic
         var symbol=new DocumentSymbol(text,SymbolKind.Function,range,range);
         return CompletableFuture.completedFuture(List.of(Either.forRight(symbol)));
     }
+    @Override public CompletableFuture<Either<List<? extends SymbolInformation>,List<? extends WorkspaceSymbol>>> symbol(WorkspaceSymbolParams p){
+        if(!mode.equals("navigation"))return CompletableFuture.completedFuture(Either.forLeft(List.of()));
+        var results=new ArrayList<SymbolInformation>();
+        for(var uri:docs.keySet())if(p.getQuery().equals("Semantic")){
+            results.add(new SymbolInformation("SemanticResult",SymbolKind.Class,new Location(uri,new Range(new Position(0,0),new Position(0,1)))));
+        }
+        return CompletableFuture.completedFuture(Either.forLeft(results));
+    }
+    @Override public CompletableFuture<List<Either<Command,CodeAction>>> codeAction(CodeActionParams p){
+        if(!mode.equals("navigation"))return CompletableFuture.completedFuture(List.of());
+        var action=new CodeAction("Replace diagnostic token");
+        action.setEdit(new WorkspaceEdit(Map.of(p.getTextDocument().getUri(),List.of(new TextEdit(new Range(new Position(0,0),new Position(0,1)),"Z")))));
+        return CompletableFuture.completedFuture(List.of(Either.forRight(action)));
+    }
     private void diagnostic(String uri,String message,Integer version) {
         var issue=new Diagnostic(new Range(new Position(0,0),new Position(0,1)),message);
         client.publishDiagnostics(new PublishDiagnosticsParams(uri,List.of(issue),version));
@@ -82,6 +97,14 @@ public final class CrashLspFixture implements LanguageServer, TextDocumentServic
     }
     @Override public CompletableFuture<Either<List<CompletionItem>, CompletionList>> completion(CompletionParams p) {
         String text = docs.getOrDefault(p.getTextDocument().getUri(),"");
+        if(mode.equals("navigation")){
+            var uri=p.getTextDocument().getUri();
+            var a=new Diagnostic(new Range(new Position(0,0),new Position(0,1)),"fixture error");
+            a.setSeverity(DiagnosticSeverity.Error);a.setSource("fixture");
+            var b=new Diagnostic(new Range(new Position(0,1),new Position(0,2)),"fixture warning");
+            b.setSeverity(DiagnosticSeverity.Warning);b.setSource("fixture");
+            client.publishDiagnostics(new PublishDiagnosticsParams(uri,List.of(a,b)));
+        }
         if(mode.equals("diagnostics")&&text.equals("new")){
             String uri=p.getTextDocument().getUri();
             diagnostic(uri,"current",2);

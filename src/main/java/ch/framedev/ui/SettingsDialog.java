@@ -32,6 +32,7 @@ final class SettingsDialog extends JDialog {
     private final JTextField search = new JTextField();
     private final JLabel result = new JLabel();
     private final Map<String, Section> sections = new LinkedHashMap<>();
+    private final Map<String,Integer> visibleCounts=new LinkedHashMap<>();
     private final Map<Path, String> originals = new LinkedHashMap<>();
     private final Map<Path, String> advanced = new LinkedHashMap<>();
     private final List<JSpinner> spinners = new ArrayList<>();
@@ -139,7 +140,7 @@ final class SettingsDialog extends JDialog {
         row("Project run configurations", button("Run configurations…", () -> openManager("runConfig")), "run debug configuration java maven gradle");
 
         page("Completion & Syntax", "Local suggestions, snippets and custom syntax definitions.");
-        rawFiles("Completion vocabulary", "Configure keywords, snippets (| marks the caret) and member suggestions by language.", List.of(Yaml.HOME.resolve("completions.yml")));
+        rawFiles("Completion vocabulary", "Configure keywords, snippets and members by language. Legacy | marks the caret; structured body/format/indent supports numbered tab stops and relative indentation.", List.of(Yaml.HOME.resolve("completions.yml")));
         rawFiles("Syntax definitions", "Edit installed language rules. Invalid regular expressions or duplicate extensions are rejected.", Yaml.files("languages"));
 
         page("Themes & Icons", "Advanced YAML for installed themes, syntax colors and file icon mappings.");
@@ -149,7 +150,10 @@ final class SettingsDialog extends JDialog {
 
         row("Open configuration folder", button("Show configuration files…", () -> openManager("config")), "new custom syntax configurations file folder");
 
-        page("Extensions & Profiles", "Installed extensions are shared. Each profile controls which ones are enabled.");
+        page("Extensions & Profiles", "Installed extensions are shared. Each profile controls which ones are enabled and can opt in to its own editor settings and shortcuts.");
+        row("Active profile preferences",button("Edit profile preferences...",this::openProfilePreferences),
+                "profile specific settings theme keyboard shortcuts keybindings inheritance word wrap line numbers editor");
+        block(new JLabel("<html>Settings in this window are shared. A profile may override selected editor preferences and use a separate shortcut map.</html>"),"shared global profile settings");
         row("Manage extensions and profiles", button("Open Extensions…", () -> openManager("extensions")), "profile create rename select switch install enable disable remove");
 
         page("Shortcuts", Platform.LINUX
@@ -162,34 +166,43 @@ final class SettingsDialog extends JDialog {
             }
         });
 
-        var body = new JPanel(new BorderLayout(0, 13));
+        var body = new JPanel(new BorderLayout(0, px(13)));
         body.setBorder(BorderFactory.createEmptyBorder(px(17), px(18), px(14), px(18)));
-        var header = new JPanel(new BorderLayout(14, 0));
+        var header = new JPanel(new BorderLayout(px(14), 0));
         header.add(Workspace.label("Settings", 23, Font.BOLD), BorderLayout.WEST);
         search.putClientProperty("JTextField.placeholderText", "Search settings, commands and preferences…");
         search.getAccessibleContext().setAccessibleName("Search settings");
-        header.add(search);
+        var searchBox=new JPanel(new BorderLayout(px(5),0));
+        searchBox.add(search);
+        var clearSearch=button("Clear",()->{search.setText("");search.requestFocusInWindow();});
+        clearSearch.setName("settingsClearSearch");
+        clearSearch.setToolTipText("Clear settings search");
+        searchBox.add(clearSearch,BorderLayout.EAST);
+        header.add(searchBox);
         body.add(header, BorderLayout.NORTH);
+        categoryList.setName("settingsCategories");
         categoryList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         categoryList.setFixedCellHeight(px(36));
         categoryList.getAccessibleContext().setAccessibleName("Settings categories");
         categoryList.setCellRenderer(new DefaultListCellRenderer() {
             @Override public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean selected, boolean focus) {
                 super.getListCellRendererComponent(list, value, index, selected, focus);
+                if(value!=null&&!search.getText().isBlank())setText(value+" ("+visibleCounts.getOrDefault(value.toString(),0)+")");
                 setBorder(BorderFactory.createEmptyBorder(px(4), px(11), px(4), px(11)));
                 return this;
             }
         });
         var nav = new JScrollPane(categoryList);
         nav.setPreferredSize(new Dimension(px(185), px(400)));
-        nav.setBorder(null);
+        nav.setBorder(DockStyle.divider(0,0,0,1));
         var split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, nav, pages);
         split.setBorder(null);
-        split.setDividerLocation(185);
+        split.setDividerLocation(px(185));
         split.setResizeWeight(0);
         body.add(split);
 
         var buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        result.setName("settingsSearchResult");
         result.setForeground(UIManager.getColor("Frame.muted"));
         var cancel = button("Cancel", this::dispose);
         var save = button("Save changes", this::trySave);
@@ -202,7 +215,12 @@ final class SettingsDialog extends JDialog {
         setContentPane(body);
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         getRootPane().setDefaultButton(save);
-        getRootPane().registerKeyboardAction(e -> dispose(), KeyStroke.getKeyStroke("ESCAPE"), JComponent.WHEN_IN_FOCUSED_WINDOW);
+        getRootPane().registerKeyboardAction(e -> {
+            if(!search.getText().isBlank()){search.setText("");search.requestFocusInWindow();}
+            else dispose();
+        }, KeyStroke.getKeyStroke("ESCAPE"), JComponent.WHEN_IN_FOCUSED_WINDOW);
+        getRootPane().registerKeyboardAction(e->{search.requestFocusInWindow();search.selectAll();},
+                KeyStroke.getKeyStroke(KeyEvent.VK_F,Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx()),JComponent.WHEN_IN_FOCUSED_WINDOW);
         categoryList.addListSelectionListener(e -> {
             if (!e.getValueIsAdjusting() && categoryList.getSelectedValue() != null)
                 ((CardLayout) pages.getLayout()).show(pages, categoryList.getSelectedValue());
@@ -212,8 +230,8 @@ final class SettingsDialog extends JDialog {
             if (!categories.isEmpty()) categoryList.setSelectedIndex(0);
         });
         filter();
-        setSize(970, 690);
-        setMinimumSize(new Dimension(640, 420));
+        setSize(px(970), px(690));
+        setMinimumSize(new Dimension(px(640), px(420)));
         setLocationRelativeTo(editor);
     }
 
@@ -235,18 +253,23 @@ final class SettingsDialog extends JDialog {
         String query = search.getText().strip().toLowerCase(Locale.ROOT);
         String old = categoryList.getSelectedValue();
         categories.clear();
+        visibleCounts.clear();
         int matches = 0;
         for (var item : sections.values()) {
-            boolean wholeSection = matches(item.name + " " + item.description, query);
+            // Prefer exact row/category matches. A broad category description is only
+            // a fallback if none of its rows match, avoiding unrelated settings clutter.
+            boolean anyRow=item.entries.stream().anyMatch(entry->matches(item.name+" "+entry.search,query));
+            boolean wholeSection = !anyRow&&matches(item.name + " " + item.description, query);
             int shown = 0;
             for (var entry : item.entries) {
-                boolean visible = wholeSection || matches(entry.search, query);
+                boolean visible = wholeSection || matches(item.name+" "+entry.search, query);
                 entry.panel.setVisible(visible);
                 if (visible) shown++;
             }
             item.rows.revalidate();
             item.rows.repaint();
             if (shown > 0) {
+                visibleCounts.put(item.name,shown);
                 categories.addElement(item.name);
                 matches += shown;
             }
@@ -293,7 +316,11 @@ final class SettingsDialog extends JDialog {
         pages.add(scroll, title);
         if (sections.size() == 1) {
             var empty = new JPanel(new GridBagLayout());
-            empty.add(Workspace.label("No matching settings", 16, Font.PLAIN));
+            var message=new JPanel(new BorderLayout(0,px(8)));
+            message.add(Workspace.label("No matching settings", 16, Font.PLAIN),BorderLayout.NORTH);
+            message.add(new JLabel("Try theme, Java, shortcuts or profile."),BorderLayout.CENTER);
+            message.add(button("Clear search",()->{search.setText("");search.requestFocusInWindow();}),BorderLayout.SOUTH);
+            empty.add(message);
             pages.add(empty, "empty");
         }
     }
@@ -307,21 +334,25 @@ final class SettingsDialog extends JDialog {
     }
 
     private void row(String title, JComponent control, String... keywords) {
-        var row = new JPanel(new GridBagLayout());
-        var constraints = new GridBagConstraints();
-        constraints.gridy = 0;
-        constraints.insets = new Insets(px(0), px(0), px(0), px(10));
-        constraints.anchor = GridBagConstraints.LINE_START;
-        constraints.fill = GridBagConstraints.HORIZONTAL;
-        constraints.weightx = 0.52;
-        var label = new JLabel(title);
-        label.setLabelFor(control);
-        row.add(label, constraints);
-        constraints.gridx = 1;
-        constraints.insets = new Insets(px(0), px(0), px(0), px(0));
-        constraints.weightx = 0.48;
-        row.add(control, constraints);
-        addRow(row, title + " " + String.join(" ", keywords));
+        // Equal-width columns keep every spinner, dropdown and toggle aligned
+        // across the page, regardless of the individual label's preferred size.
+        var row=new JPanel(new GridLayout(1,2,px(14),0));
+        row.setOpaque(false);
+        var label=new JLabel(title);
+        label.setLabelFor(control);label.setToolTipText(title);
+        row.add(label);
+        var field=new JPanel(new BorderLayout());field.setOpaque(false);
+        if(control instanceof JCheckBox check){
+            check.setHorizontalAlignment(SwingConstants.LEADING);check.setOpaque(false);
+            field.add(check,BorderLayout.WEST);
+        }else if(control instanceof JButton button){
+            field.add(button,BorderLayout.WEST);
+        }else field.add(control,BorderLayout.CENTER);
+        row.add(field);
+        addRow(row, title+" "+String.join(" ",keywords));
+        row.setBorder(BorderFactory.createCompoundBorder(DockStyle.divider(0,0,1,0),
+                BorderFactory.createEmptyBorder(px(6),px(0),px(9),px(8))));
+        row.setMaximumSize(new Dimension(Integer.MAX_VALUE,row.getPreferredSize().height));
     }
 
     private void block(JComponent content, String keywords) {
@@ -408,6 +439,7 @@ final class SettingsDialog extends JDialog {
     private JTextField shortcut(String id) {
         var field = new JTextField(draft.keys.data().containsKey(id)
                 ? Workspace.shortcut(Platform.shortcut(draft.keys.str(id))) : "");
+        field.setName("sharedShortcut."+id);
         field.setEditable(false);
         field.putClientProperty("JTextField.placeholderText", "Unassigned");
         field.getAccessibleContext().setAccessibleName("Shortcut " + id);
@@ -439,6 +471,18 @@ final class SettingsDialog extends JDialog {
             }
         });
         return field;
+    }
+
+    private void openProfilePreferences(){
+        int answer=JOptionPane.showConfirmDialog(this,
+                "Save shared settings before editing this profile's separate preferences?",
+                "Profile preferences",JOptionPane.YES_NO_CANCEL_OPTION);
+        if(answer==JOptionPane.CANCEL_OPTION||answer==JOptionPane.CLOSED_OPTION)return;
+        if(answer==JOptionPane.YES_OPTION){if(!trySave())return;}else dispose();
+        SwingUtilities.invokeLater(()->{
+            try{new ProfilePreferencesDialog(editor).setVisible(true);}
+            catch(Exception error){editor.error(error);}
+        });
     }
 
     private void openManager(String id) {

@@ -1,6 +1,6 @@
 # Example: an extension-owned Lua runner
 
-This standalone Maven example targets **Frame Editor 1.0.3** and extension API version 1. It uses a provided Frame API dependency and requires JDK 25.
+This standalone Maven example requires **Frame Editor 1.0.3** and extension API version 1. It also runs on the 1.0.5 development host without requiring any of the new optional APIs; its minimum stays unchanged. It uses a provided Frame API dependency and requires JDK 25.
 
 ## Build and test
 

@@ -113,6 +113,24 @@ class DebuggerTest {
                     if ("adjustment".equals(variables.getValueAt(i,0))) adjustment = "2".equals(variables.getValueAt(i,2));
                 }
                 assertTrue(value && adjustment, "JDI locals and argument must be visible in the Variables table");
+                var filter=(JTextField)components.stream().filter(c->"debuggerVariableFilter".equals(c.getName())).findFirst().orElseThrow();
+                filter.setText("adjustment");
+                assertEquals(1,variables.getRowCount());
+                assertEquals("adjustment",variables.getValueAt(0,0));
+                filter.setText("");
+                var expression=(JTextField)components.stream().filter(c->"debuggerWatchExpression".equals(c.getName())).findFirst().orElseThrow();
+                var watch=(JTable)components.stream().filter(c->"debuggerWatches".equals(c.getName())).findFirst().orElseThrow();
+                expression.setText("value");expression.postActionEvent();
+                expression.setText("adjustment");expression.postActionEvent();
+                assertEquals(2,watch.getRowCount());
+                assertEquals("7",watch.getValueAt(0,2));assertEquals("2",watch.getValueAt(1,2));
+                expression.setText("value.toString()");expression.postActionEvent();
+                assertEquals(2,watch.getRowCount(),"No arbitrary evaluation or method invocation");
+                var points=(JList<?>)components.stream().filter(c->"Debug breakpoints".equals(c.getName())).findFirst().orElseThrow();
+                @SuppressWarnings("unchecked") var renderer=(ListCellRenderer<Object>)points.getCellRenderer();
+                var pointRendered=(JLabel)renderer.getListCellRendererComponent((JList<Object>)points,points.getModel().getElementAt(0),0,false,false);
+                assertTrue(pointRendered.getText().contains("Bound"),pointRendered.getText());
+
                 var original = editor.config.theme;
                 var light = editor.config.themes.get("Light");
                 editor.apply(light);
@@ -125,6 +143,8 @@ class DebuggerTest {
                 assertTrue(editor.actions.get("resume").isEnabled());
                 stack.setSelectedIndex(1);
                 assertEquals(entry.toRealPath(), editor.current().path);
+                assertEquals("Not captured in this frame",watch.getValueAt(0,2));
+                assertEquals("Not captured in this frame",watch.getValueAt(1,2));
                 stack.setSelectedIndex(0);
                 editor.actions.get("stepOut").actionPerformed(null);
                 return null;
@@ -136,6 +156,8 @@ class DebuggerTest {
                 // JDI STEP_OUT stops at the caller's return location; the line table may
                 // associate that location with the call or the following statement.
                 assertTrue(returnedLine == 3 || returnedLine == 4, "Unexpected return location: " + returnedLine);
+                var watch=(JTable)children(editor.debugger.debugPanel()).stream().filter(c->"debuggerWatches".equals(c.getName())).findFirst().orElseThrow();
+                assertEquals("Not captured in this frame",watch.getValueAt(0,2),"Watch refreshes on actual step");
                 System.out.println("JDI CROSS-CLASS BREAKPOINT, LOCALS, STACK AND STEP OUT VERIFIED (caller line " + (returnedLine + 1) + ")");
                 return null;
             });

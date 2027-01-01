@@ -38,6 +38,7 @@ final class TerminalDock extends JTabbedPane {
     final DockManager docks;
     private final java.util.Map<Component, Shell> runs = new java.util.IdentityHashMap<>();
     private final java.util.Map<Component, RunnerEvents> runnerEvents = new java.util.IdentityHashMap<>();
+    private final java.util.Set<Component> dependencyRefreshes = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
     private final java.util.Map<Component, java.util.concurrent.atomic.AtomicBoolean> pendingStarts = new java.util.IdentityHashMap<>();
     // A failed stop must retain ownership of any known surviving descendants so it can be retried.
     private final java.util.Map<Component, List<ProcessHandle>> incompleteStops = new java.util.IdentityHashMap<>();
@@ -167,11 +168,13 @@ final class TerminalDock extends JTabbedPane {
                 setTitleAt(i, title + (confirmed ? " | stopped (exit " + shell.process.exitValue() + ")" : " | stop incomplete"));
                 if (confirmed) {
                     runs.remove(tab);
+                    if(dependencyRefreshes.remove(tab))editor.projectStatus("Dependency refresh cancelled.", true);
                     incompleteStops.remove(tab);
                     RunnerEvents events=runnerEvents.remove(tab);if(events!=null)events.exited(shell.process.exitValue());
                     if(!(tab instanceof Session))close(tab);
                 } else {
                     incompleteStops.put(tab, remaining);
+                    if(dependencyRefreshes.contains(tab))editor.projectStatus("Dependency refresh stop incomplete; retry Stop.", false);
                 }
                 editor.status.setText(confirmed ? "Run stopped (exit " + shell.process.exitValue() + ")" : "Stop incomplete; retry Stop or check the terminal");
                 updateStop();
@@ -282,6 +285,7 @@ final class TerminalDock extends JTabbedPane {
         pendingStarts.put(pending,cancelled);
         if (run) automaticTabs.add(pending);
         if(observer!=null)runnerEvents.put(pending,observer);
+        if(onSuccess!=null)dependencyRefreshes.add(pending);
         setSelectedComponent(pending);
         editor.showTerminal(true);
         updateStop();
@@ -340,6 +344,7 @@ final class TerminalDock extends JTabbedPane {
                                     incompleteStops.put(pending,result.remaining());
                                     runs.put(pending,abandoned);
                                     pending.setText("Stop incomplete; retry Stop");
+                                    if(dependencyRefreshes.contains(pending))editor.projectStatus("Dependency refresh stop incomplete; retry Stop.", false);
                                     editor.status.setText("Stop incomplete; retry Stop or check the terminal");
                                     updateStop();
                                 }
@@ -349,6 +354,7 @@ final class TerminalDock extends JTabbedPane {
                     }
                     pendingStarts.remove(pending);
                     var session = new Session(editor);
+                    if(dependencyRefreshes.remove(pending))dependencyRefreshes.add(session);
                     runnerEvents.remove(pending);if(observer!=null){runnerEvents.put(session,observer);observer.started();}
                     session.setTtyConnector(connector);
                     if (run) {
@@ -361,6 +367,7 @@ final class TerminalDock extends JTabbedPane {
                                             int tab = indexOfComponent(session);
                                             // Stop owns completion until the whole captured tree has terminated.
                                             if (runs.containsKey(session) && !stopping.contains(session) && !incompleteStops.containsKey(session)) {
+                                                dependencyRefreshes.remove(session);
                                                 runnerEvents.remove(session);if(observer!=null)observer.exited(process.exitValue());
                                                 runs.remove(session);
                                                 updateStop();
@@ -398,6 +405,7 @@ final class TerminalDock extends JTabbedPane {
                         close(pending);
                         if(wasCancelled)return;
                         Throwable cause = ex instanceof ExecutionException ? ex.getCause() : ex;
+                        if(onSuccess!=null)editor.projectStatus("Dependency refresh could not start; see error.", true);
                         editor.status.setText((run ? "Cannot run: " : "Cannot start terminal: ") + cause.getMessage());
                         editor.error(
                                 new IOException(
@@ -448,6 +456,7 @@ final class TerminalDock extends JTabbedPane {
     private void close(Component tab) {
         if (indexOfComponent(tab) < 0) return;
         var starting=pendingStarts.remove(tab);if(starting!=null)starting.set(true);
+        if(dependencyRefreshes.remove(tab) && editor.isDisplayable()) editor.projectStatus("Dependency refresh cancelled.", true);
         var remaining=incompleteStops.remove(tab);
         var run = runs.remove(tab);
         if(run!=null && !stopping.contains(tab) && (run.process.isAlive() || remaining!=null))

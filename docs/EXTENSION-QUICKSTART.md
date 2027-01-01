@@ -44,7 +44,7 @@ Gehe im Terminal in den Ordner des Frame Editor-Projekts und führe einmal aus:
 mvn install
 ```
 
-Das kompiliert Frame Editor, führt die Tests aus und installiert das Artefakt `ch.framedev:frame-editor:1.0.4` in deinem lokalen Maven-Repository. Erst dadurch kann ein eigenständiges Extension-Projekt die Java-Schnittstellen verwenden. Ein lokales Maven-Repository ist kein öffentliches GitHub-Repository.
+Das kompiliert Frame Editor, führt die Tests aus und installiert das Artefakt `ch.framedev:frame-editor:1.0.5` in deinem lokalen Maven-Repository. Erst dadurch kann ein eigenständiges Extension-Projekt die Java-Schnittstellen verwenden. Ein lokales Maven-Repository ist kein öffentliches GitHub-Repository.
 
 ## 3. Erstelle deine erste Extension
 
@@ -90,7 +90,7 @@ Kopiere folgende Datei als `pom.xml` in deinen neuen Ordner:
         <dependency>
             <groupId>ch.framedev</groupId>
             <artifactId>frame-editor</artifactId>
-            <version>1.0.4</version>
+            <version>1.0.5</version>
             <scope>provided</scope>
         </dependency>
     </dependencies>

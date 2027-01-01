@@ -17,8 +17,17 @@ import javax.swing.*;
 
 final class Sessions {
     record Tab(String file, int caret, String syntax, String draft, long stamp, boolean second,
-               String fingerprint, String recoveryOrigin) {}
-    record State(String folder, List<String> recent, List<Tab> tabs, int selected, int orientation) {}
+               String fingerprint, String recoveryOrigin, boolean pinned) {
+        Tab(String file,int caret,String syntax,String draft,long stamp,boolean second,String fingerprint,String recoveryOrigin){
+            this(file,caret,syntax,draft,stamp,second,fingerprint,recoveryOrigin,false);
+        }
+    }
+    record State(String folder, List<String> recent, List<Tab> tabs, int selected, int orientation,
+                 double dividerRatio, int primarySelected, int secondarySelected) {
+        State(String folder,List<String> recent,List<Tab> tabs,int selected,int orientation){
+            this(folder,recent,tabs,selected,orientation,.5,-1,-1);
+        }
+    }
     private record Draft(int revision, String text) {}
 
     private final Editor e;
@@ -137,7 +146,8 @@ final class Sessions {
                 .filter(path -> validPath(path) != null).distinct().limit(12).toList();
         int orientation = state.orientation == JSplitPane.VERTICAL_SPLIT
                 ? JSplitPane.VERTICAL_SPLIT : JSplitPane.HORIZONTAL_SPLIT;
-        return new State(state.folder, recent, List.copyOf(state.tabs), state.selected, orientation);
+        return new State(state.folder, recent, List.copyOf(state.tabs), state.selected, orientation,
+                state.dividerRatio, state.primarySelected, state.secondarySelected);
     }
 
     private static Path validPath(String path) {
@@ -147,7 +157,7 @@ final class Sessions {
     }
 
     void restore(State s, boolean reopen) throws IOException {
-        DocumentTab selected = null;
+        DocumentTab selected = null, primarySelected = null, secondarySelected = null;
         for (int i = 0; i < s.tabs.size(); i++) {
             Tab t = s.tabs.get(i);
             if (!reopen && t.draft == null) continue;
@@ -190,12 +200,20 @@ final class Sessions {
                     d.recoveryOrigin = t.file != null ? t.file : t.recoveryOrigin;
                     var group = e.views.group(d);
                     int index = group.indexOfComponent(d.pane);
-                    group.setTitleAt(index, d.title());
+                    group.setTitleAt(index, e.views.tabTitle(d));
                     if (d.recoveryOrigin != null) group.setToolTipTextAt(index, "Recovered from " + d.recoveryOrigin);
                 }
             }
             d.area.setCaretPosition(Math.clamp(t.caret, 0, d.area.getDocument().getLength()));
+            if (reopen && t.pinned) e.views.setPinned(d,true);
             if (i == s.selected) selected = d;
+            if(reopen && i==s.primarySelected && e.views.group(d)==e.tabs)primarySelected=d;
+            if(reopen && i==s.secondarySelected && e.views.group(d)==e.views.other)secondarySelected=d;
+        }
+        if(reopen){
+            if(primarySelected!=null)e.tabs.setSelectedComponent(primarySelected.pane);
+            if(secondarySelected!=null)e.views.other.setSelectedComponent(secondarySelected.pane);
+            e.views.restoreDivider(s.dividerRatio);
         }
         if (selected != null) e.select(selected);
     }
@@ -203,13 +221,14 @@ final class Sessions {
     State capture(boolean clean) {
         drafts.keySet().removeIf(d -> !d.dirty || !e.documents.containsKey(d.pane));
         var tabs = new ArrayList<Tab>();
-        int current = 0;
+        int current = 0, primarySelected=-1, secondarySelected=-1;
         boolean recovery = !clean && e.config.settings.flag("autosave");
         for (var group : List.of(e.tabs, e.views.other))
             for (int i = 0; i < group.getTabCount(); i++) {
                 var d = e.documents.get(group.getComponentAt(i));
                 if (d == null || d.readOnly() || (clean && d.path == null && d.dirty)) continue;
                 if (d == e.current()) current = tabs.size();
+                if(group.getSelectedComponent()==d.pane){if(group==e.tabs)primarySelected=tabs.size();else secondarySelected=tabs.size();}
                 String text = null;
                 if (recovery && d.dirty) {
                     Draft cached = drafts.get(d);
@@ -221,11 +240,11 @@ final class Sessions {
                 } else drafts.remove(d);
                 tabs.add(new Tab(d.path == null ? null : d.path.toString(), d.area.getCaretPosition(),
                         d.override, text, d.stamp, group != e.tabs,
-                        text != null ? d.savedFingerprint() : null, d.recoveryOrigin));
+                        text != null ? d.savedFingerprint() : null, d.recoveryOrigin,e.views.pinned(d)));
             }
         Path folder = e.selectedProjectDirectory();
         return new State(folder == null ? null : folder.toString(), List.copyOf(recent),
-                List.copyOf(tabs), current, e.views.split.getOrientation());
+                List.copyOf(tabs), current, e.views.split.getOrientation(), e.views.splitRatio(), primarySelected, secondarySelected);
     }
 
     void snapshot(boolean clean) {

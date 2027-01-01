@@ -13,11 +13,14 @@ import java.util.stream.Collectors;
 /** Static discovery and test runner adapters. Discovery never executes project code. */
 final class TestDiscovery {
     enum Kind { MAVEN, GRADLE, PYTEST }
-    enum State { READY, RUNNING, PASSED, FAILED, SKIPPED, UNREPORTED, CANCELLED }
+    enum State { READY, RUNNING, PASSED, FAILED, SKIPPED, UNREPORTED, CANCELLED, ERROR, STALE }
     record Case(Kind kind, Path module, Path file, int line, String owner, String method, String selector) {}
     record Group(Kind kind, Path module) {}
-    record Result(State state, String detail) {}
-    record Invocation(Group group, Path buildRoot, List<Case> tests, List<String> arguments, Path report) {}
+    record Result(State state, String detail, long durationMillis, String trace, int executions) {
+        Result(State state, String detail) { this(state, detail, -1, "", 0); }
+        boolean hasDuration() { return durationMillis >= 0; }
+    }
+    record Invocation(Group group, Path buildRoot, List<Case> tests, List<String> arguments, Path report, String suffix) {}
     private static final Set<String> IGNORED = Set.of("venv", "node_modules", "target", "build", "out",
             "__pycache__", "dist", "vendor", "site-packages");
     private static final Pattern PACKAGE = Pattern.compile("\\bpackage\\s+([\\p{javaJavaIdentifierStart}][\\p{javaJavaIdentifierPart}.]*)\\s*;");
@@ -31,15 +34,20 @@ final class TestDiscovery {
         Path project = root.toAbsolutePath().normalize();
         var out = new ArrayList<Case>();
         int[] visited = {0};
+        boolean[] truncated = {false};
+        int[] unreadable = {0};
         Files.walkFileTree(project, EnumSet.noneOf(FileVisitOption.class), 24, new SimpleFileVisitor<>() {
             @Override public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-                if (++visited[0] > 20_000 || out.size() >= 10_000) return FileVisitResult.TERMINATE;
+                if (++visited[0] > 20_000 || out.size() >= 10_000) { truncated[0] = true; return FileVisitResult.TERMINATE; }
                 if (!dir.equals(project) && (IGNORED.contains(dir.getFileName().toString())
                         || dir.getFileName().toString().startsWith("."))) return FileVisitResult.SKIP_SUBTREE;
                 return FileVisitResult.CONTINUE;
             }
             @Override public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
-                if (++visited[0] > 20_000 || out.size() >= 10_000) return FileVisitResult.TERMINATE;
+                if (++visited[0] > 20_000 || out.size() >= 10_000) { truncated[0] = true; return FileVisitResult.TERMINATE; }
+                if (attrs.isDirectory() && !IGNORED.contains(file.getFileName().toString()) && !file.getFileName().toString().startsWith(".")) {
+                    truncated[0] = true; return FileVisitResult.TERMINATE;
+                }
                 if (!attrs.isRegularFile() || attrs.size() > 2_000_000) return FileVisitResult.CONTINUE;
                 String name = file.getFileName().toString();
                 try {
@@ -48,11 +56,13 @@ final class TestDiscovery {
                         if (group != null) out.addAll(javaTests(group, file, Files.readString(file)));
                     } else if ((name.startsWith("test_") || name.endsWith("_test.py")) && name.endsWith(".py"))
                         out.addAll(pythonTests(project, file, Files.readString(file)));
-                } catch (IOException ignored) { /* unreadable files do not stop discovery */ }
+                } catch (IOException ignored) { unreadable[0]++; }
                 return FileVisitResult.CONTINUE;
             }
-            @Override public FileVisitResult visitFileFailed(Path file, IOException exc) { return FileVisitResult.CONTINUE; }
+            @Override public FileVisitResult visitFileFailed(Path file, IOException exc) { unreadable[0]++; return FileVisitResult.CONTINUE; }
         });
+        if (truncated[0]) throw new IOException("Test discovery exceeded its 20,000-entry or 10,000-test limit; open a smaller project folder.");
+        if (unreadable[0] > 0) throw new IOException("Test discovery could not read " + unreadable[0] + " project entries; results unavailable until refreshed.");
         out.sort(Comparator.comparing(Case::kind).thenComparing(Case::module)
                 .thenComparing(Case::owner).thenComparingInt(Case::line));
         return List.copyOf(new LinkedHashSet<>(out));
@@ -185,7 +195,8 @@ final class TestDiscovery {
         return out;
     }
 
-    static List<Invocation> plan(Path root, List<Case> selection, Path reportDir) {
+    static List<Invocation> plan(Path root, List<Case> selection, Path reportDir) throws IOException {
+        Files.createDirectories(reportDir);
         var groups = new LinkedHashMap<Group, List<Case>>();
         for (Case c : new LinkedHashSet<>(selection))
             groups.computeIfAbsent(new Group(c.kind(), c.module()), key -> new ArrayList<>()).add(c);
@@ -199,18 +210,37 @@ final class TestDiscovery {
                 while (j < cases.size() && j - i < 50 && (j == i || size + cases.get(j).selector().length() < 3500))
                     size += cases.get(j++).selector().length() + 12;
                 List<Case> current = List.copyOf(cases.subList(i, j));
-                Path report = group.kind() == Kind.PYTEST ? reportDir.resolve("pytest-" + invocations.size() + ".xml") : null;
+                String suffix = "frame-" + UUID.randomUUID().toString().replace("-", "");
+                Path report = switch (group.kind()) {
+                    case PYTEST -> reportDir.resolve("pytest-" + suffix + ".xml");
+                    case GRADLE -> reportDir.resolve("gradle-" + suffix);
+                    case MAVEN -> null;
+                };
                 var args = new ArrayList<String>();
                 Path buildRoot = group.kind() == Kind.PYTEST ? group.module() : wrapperRoot(root, group.module(), group.kind() == Kind.GRADLE);
                 switch (group.kind()) {
                     case MAVEN -> {
                         args.addAll(ProjectTools.buildCommand(buildRoot, false, List.of()));
                         args.addAll(List.of("-B", "-f", group.module().resolve("pom.xml").toString(), "test", "-Dtest=" + current.stream().map(Case::selector)
-                                .collect(Collectors.joining(",")), "-Dsurefire.failIfNoSpecifiedTests=true"));
+                                .collect(Collectors.joining(",")), "-Dsurefire.failIfNoSpecifiedTests=true", "-Dsurefire.reportNameSuffix=" + suffix));
                     }
                     case GRADLE -> {
                         args.addAll(ProjectTools.buildCommand(buildRoot, true, List.of()));
-                        args.addAll(List.of("--console=plain", "-p", group.module().toString(), "test", "--rerun-tasks"));
+                        // Use a per-invocation report root, not the project's shared build/test-results.
+                        // Configure only standard Gradle Test tasks; never modify the user's build file.
+                        Path init = reportDir.resolve("gradle-" + suffix + ".gradle");
+                        String escaped = report.toAbsolutePath().toString().replace("\\", "\\\\").replace("'", "\\'");
+                        Files.writeString(init, """
+                                gradle.projectsEvaluated {
+                                    gradle.rootProject.allprojects { p ->
+                                        p.tasks.withType(org.gradle.api.tasks.testing.Test).configureEach { t ->
+                                            t.reports.junitXml.required.set(true)
+                                            t.reports.junitXml.outputLocation.set(new File('%s', t.path.replace(':','_')))
+                                        }
+                                    }
+                                }
+                                """.formatted(escaped));
+                        args.addAll(List.of("--console=plain", "--init-script", init.toString(), "-p", group.module().toString(), "test", "--rerun-tasks", "--no-build-cache"));
                         for (Case c : current) args.addAll(List.of("--tests", c.owner() + "." + c.method()));
                     }
                     case PYTEST -> {
@@ -219,7 +249,7 @@ final class TestDiscovery {
                         current.forEach(c -> args.add(c.selector()));
                     }
                 }
-                invocations.add(new Invocation(group, buildRoot, current, List.copyOf(args), report));
+                invocations.add(new Invocation(group, buildRoot, current, List.copyOf(args), report, suffix));
                 i = j;
             }
         }

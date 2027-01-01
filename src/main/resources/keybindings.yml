@@ -39,3 +39,13 @@ goLine: ctrl G
 duplicate: ctrl D
 back: alt LEFT
 forward: alt RIGHT
+workspaceSymbols: ctrl alt O
+recentLocations: ctrl alt R
+focusBreadcrumbs: ctrl alt B
+pinTab: ctrl alt P
+nextTab: ctrl PAGE_DOWN
+previousTab: ctrl PAGE_UP
+moveTabLeft: ctrl shift PAGE_UP
+moveTabRight: ctrl shift PAGE_DOWN
+focusOtherGroup: ctrl alt G
+moveOtherGroup: ctrl shift G

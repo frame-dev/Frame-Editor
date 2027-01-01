@@ -31,7 +31,10 @@ public final class CopilotExtension implements FrameExtension {
     }
     private void open(){
         context.showRightToolPanel("chat","Copilot",panel);
-        panel.checkStatus();
+        // A fresh panel must remain immediately usable and must not provision the CLI.
+        // Previously approved users can reconnect automatically without repeating sign-in.
+        try{if(context.readSetting("loginApproved").orElse("false").equals("true"))panel.checkStatus();}
+        catch(java.io.IOException ignored){}
     }
     @Override public void close(){
         if(inline!=null)inline.close();

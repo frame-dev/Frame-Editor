@@ -256,14 +256,14 @@ class ToolDockTest {
                 assertNotNull(dock);
                 dock.doClick();
                 var popup=selectedMenu();
-                ((JMenuItem)popup.getComponent(1)).doClick();popup.setVisible(false);
+                java.util.Arrays.stream(popup.getComponents()).filter(c->c instanceof JMenuItem item&&"Dock right".equals(item.getText())).map(JMenuItem.class::cast).findFirst().orElseThrow().doClick();popup.setVisible(false);
                 assertEquals(DockManager.Position.RIGHT,manager.position(structure));
                 assertTrue(editor.navigation.structureVisible());
                 assertTrue(SwingUtilities.isDescendingFrom(structure,editor.workspace));
                 // The same OutlineView instance restores to its original Explorer location.
                 dock.doClick();
                 popup=selectedMenu();
-                ((JMenuItem)popup.getComponent(4)).doClick();popup.setVisible(false);
+                java.util.Arrays.stream(popup.getComponents()).filter(c->c instanceof JMenuItem item&&"Return to Explorer".equals(item.getText())).map(JMenuItem.class::cast).findFirst().orElseThrow().doClick();popup.setVisible(false);
                 assertNull(manager.position(structure));
                 assertTrue(editor.navigation.structureVisible());
                 assertTrue(SwingUtilities.isDescendingFrom(structure,editor.workspace));

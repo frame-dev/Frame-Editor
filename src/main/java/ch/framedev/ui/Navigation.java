@@ -22,7 +22,8 @@ final class Navigation {
     private final Timer timer = new Timer(300, a -> populate());
     private final Deque<Place> back = new ArrayDeque<>(), forward = new ArrayDeque<>();
 
-    private record Place(DocumentTab tab, int offset) {}
+    private record Place(DocumentTab tab, java.nio.file.Path path, int offset, int line, int column, java.nio.file.Path project) {}
+    private java.nio.file.Path recentProject;
 
     private DocumentTab last;
     private boolean moving;
@@ -106,7 +107,20 @@ final class Navigation {
             });
             menu.add(move);
         }
-        var explorerItem=new JMenuItem("Return to Explorer");
+        var docks=e.terminals.docks;
+        for(var side:List.of(DockManager.Position.LEFT,DockManager.Position.RIGHT)){
+            int slot=docks.nextStackGroup(side);
+            var stack=new JMenuItem(side==DockManager.Position.LEFT?"Stack in new left group":"Stack in new right group");
+            stack.setEnabled(slot>0);
+            stack.addActionListener(event->{
+                if(docks.contains(structure))docks.moveToGroup(structure,side,slot);
+                else{
+                    docks.pinStack("Structure",side,slot);
+                    e.layoutPanels();showDockedStructure();
+                }
+            });
+            menu.add(stack);
+        }        var explorerItem=new JMenuItem("Return to Explorer");
         explorerItem.setEnabled(e.terminals.docks.hasPreference("Structure"));
         explorerItem.addActionListener(event->{
             e.terminals.docks.clearPreference("Structure");
@@ -124,6 +138,12 @@ final class Navigation {
                 "File structure",
                 this::toggleStructure);
         a.register("goLine", "Go to line…", this::line);
+        a.register("workspaceSymbols","Workspace symbols",()->{
+            var project=e.selectedProjectDirectory();
+            if(project==null){e.status.setText("Open a project first");return;}
+            new WorkspaceSymbols(e,project).show();
+        });
+        a.register("recentLocations","Recent locations",this::recentLocations);
         a.register("back", "Navigate back", () -> jump(back, forward));
         a.register("forward", "Navigate forward", () -> jump(forward, back));
         a.register("duplicate", "Duplicate line or selection", this::duplicate);
@@ -147,18 +167,56 @@ final class Navigation {
         }
         return false;
     }
+    private Place capture(DocumentTab tab){
+        int offset=tab.area.getCaretPosition();
+        return new Place(tab,tab.path,offset,tab.area.getCaretLineNumber(),offset-tab.area.getLineStartOffsetOfCurrentLine(),e.selectedProjectDirectory());
+    }
+    private void resetHistoryIfProjectChanged(){
+        var project=e.selectedProjectDirectory();
+        if(!Objects.equals(project,recentProject)){recentProject=project;back.clear();forward.clear();last=null;}
+    }
+    private void recentLocations(){
+        resetHistoryIfProjectChanged();
+        var list=ProjectTools.list();var rows=new ArrayList<ProjectTools.Item>();var seen=new HashSet<String>();
+        for(var place:back){
+            String label=Objects.toString(place.path,place.tab.title())+":"+(place.line+1)+":"+(place.column+1);
+            if(seen.add(label))rows.add(new ProjectTools.Item(label,()->{mark();visit(place);}));
+        }
+        var dialog=new JDialog(e,"Recent locations",Dialog.ModalityType.MODELESS);
+        var wrapped=rows.stream().map(row->new ProjectTools.Item(row.label(),()->{dialog.dispose();row.action().run();})).toArray(ProjectTools.Item[]::new);
+        list.setListData(wrapped);if(wrapped.length>0)list.setSelectedIndex(0);list.setName("recentLocations");
+        dialog.add(new JScrollPane(list));dialog.setSize(580,360);dialog.setLocationRelativeTo(e);
+        dialog.getRootPane().registerKeyboardAction(a->dialog.dispose(),KeyStroke.getKeyStroke("ESCAPE"),JComponent.WHEN_IN_FOCUSED_WINDOW);
+        dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);dialog.setVisible(true);list.requestFocusInWindow();
+    }
+    private boolean visit(Place place){
+        if(!Objects.equals(place.project,e.selectedProjectDirectory()))return false;
+        moving=true;
+        try{
+            if(e.documents.containsValue(place.tab) && Objects.equals(place.path,place.tab.path)){
+                e.select(place.tab);
+                place.tab.area.setCaretPosition(Math.min(place.offset,place.tab.area.getDocument().getLength()));
+                place.tab.area.requestFocusInWindow();return true;
+            }
+            if(place.path==null || !java.nio.file.Files.isRegularFile(place.path))return false;
+            e.project.go(place.path,place.line,place.column);
+            return e.current()!=null&&place.path.equals(e.current().path);
+        }finally{moving=false;}
+    }
     void mark() {
+        resetHistoryIfProjectChanged();
         if (e.current() == null || moving) return;
-        back.push(new Place(e.current(), e.current().area.getCaretPosition()));
+        back.push(capture(e.current()));
         while (back.size() > 80) back.removeLast();
         forward.clear();
     }
 
     void changed() {
+        resetHistoryIfProjectChanged();
         var d = e.current();
         if (last != d) {
             if (!moving && last != null && e.documents.containsKey(last.pane)) {
-                back.push(new Place(last, last.area.getCaretPosition()));
+                back.push(capture(last));
                 forward.clear();
                 while (back.size() > 80) back.removeLast();
             }
@@ -175,24 +233,12 @@ final class Navigation {
     }
 
     private void jump(Deque<Place> from, Deque<Place> to) {
-        while (!from.isEmpty()) {
-            Place place = from.pop();
-            if (!e.documents.containsKey(place.tab.pane)) continue;
-            if (e.current() != null)
-                to.push(new Place(e.current(), e.current().area.getCaretPosition()));
-            moving = true;
-            try {
-                e.select(place.tab);
-                place.tab.area.setCaretPosition(
-                        Math.min(place.offset, place.tab.area.getDocument().getLength()));
-                place.tab.area.requestFocusInWindow();
-            } finally {
-                moving = false;
-            }
-            break;
+        resetHistoryIfProjectChanged();
+        while(!from.isEmpty()){
+            var place=from.pop();var current=e.current()==null?null:capture(e.current());
+            if(visit(place)){if(current!=null)to.push(current);break;}
         }
     }
-
     private void line() {
         var d = e.current();
         if (d == null) return;
@@ -230,11 +276,20 @@ final class Navigation {
 
     JComponent rail() {
         var box = Box.createVerticalBox();
-        box.setBorder(BorderFactory.createEmptyBorder(px(5), px(4), px(5), px(4)));
+        box.setBorder(BorderFactory.createCompoundBorder(DockStyle.divider(0,0,0,1),BorderFactory.createEmptyBorder(px(5),px(4),px(5),px(4))));
         for (String id : e.config.layout.list("activityBar")) {
             if (id.equals("build")) box.add(Box.createVerticalGlue());
-            var b = new JToggleButton(e.actions.get(id));
+            var b = new JToggleButton(e.actions.get(id)){
+                @Override protected void paintComponent(Graphics graphics){
+                    super.paintComponent(graphics);
+                    if(isSelected()){
+                        graphics.setColor(ch.framedev.theme.ThemePalette.contrasting(Glyph.accent(),ch.framedev.theme.ThemePalette.surface(),3.0));
+                        graphics.fillRoundRect(0,px(5),px(3),Math.max(1,getHeight()-px(10)),px(3),px(3));
+                    }
+                }
+            };
             b.setHideActionText(true);
+            b.getAccessibleContext().setAccessibleName(String.valueOf(e.actions.get(id).getValue(Action.NAME)));
             b.setIcon(new Glyph(id, 19));
             b.setSelected((id.equals("explorer") && e.visible) || (id.equals("structure") && structureVisible));
             b.setToolTipText(
@@ -246,7 +301,7 @@ final class Navigation {
             b.setPreferredSize(new Dimension(px(34), px(33)));
             b.setMinimumSize(new Dimension(px(34), px(22)));
             b.setMargin(new Insets(px(3), px(3), px(3), px(3)));
-            b.setFocusable(false);
+            b.setFocusable(true);
             b.addActionListener(event -> b.setSelected(false));
             box.add(b);
             box.add(Box.createVerticalStrut(px(3)));
@@ -258,7 +313,7 @@ final class Navigation {
             int colon=name.indexOf(':');String shortName=colon>=0?name.substring(colon+1).strip():name;
             button.setText(button.getIcon()!=null?"":shortName.isEmpty()?"E":shortName.substring(0,Math.min(2,shortName.length())));
             button.setToolTipText(name);button.getAccessibleContext().setAccessibleName(name);
-            button.setPreferredSize(new Dimension(px(34), px(33)));button.setMaximumSize(new Dimension(px(34), px(33)));button.setFocusable(false);
+            button.setPreferredSize(new Dimension(px(34), px(33)));button.setMaximumSize(new Dimension(px(34), px(33)));button.setFocusable(true);
             button.putClientProperty("JButton.buttonType","toolBarButton");box.add(button);box.add(Box.createVerticalStrut(px(3)));
         });
         return box;

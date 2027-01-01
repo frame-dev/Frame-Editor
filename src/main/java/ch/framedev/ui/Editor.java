@@ -112,7 +112,7 @@ public class Editor extends JFrame {
         register();
         indentation.setName("editorIndentation");
         indentation.getAccessibleContext().setAccessibleName("Editor indentation");
-        indentation.setFocusable(false);
+        indentation.setFocusable(true);
         indentation.setToolTipText("Change indentation for this language");
         indentation.addActionListener(event -> indentationMenu());
         servers.listenFailures(f -> notifyUser("Language server: " + f.server(), f.detail() +
@@ -125,6 +125,7 @@ public class Editor extends JFrame {
         views.init(tabs);
         views.init(views.other);
         center.setMinimumSize(new Dimension(222, 0));
+        extensions.prepareProfiles();
         reload();
         installFrameIcons();
         // Measure the first tree with the configured look and feel already installed.
@@ -219,6 +220,7 @@ public class Editor extends JFrame {
         if(!available){
             cancelInteractiveOpens();
             selectedProject=null;
+            project.closeSearch();
             sessions.changed();
             extensions.workspaceChanged();
         }
@@ -242,6 +244,7 @@ public class Editor extends JFrame {
         actions.get("backToProject").setEnabled(false);
         explorer.showFolder(path, this::openInteractive);
         selectedProject=explorer.directory();
+        project.searchProjectChanged(selectedProject);
         tests.close();
         sessions.remember(selectedProject);
         servers.close();
@@ -408,14 +411,14 @@ public class Editor extends JFrame {
             Yaml.install();
             var candidate = new Config(actions.keySet(), false);
             candidate.backup();
-            config = candidate;
+            config = extensions.effectiveConfig(candidate);
         } catch (Exception e) {
             if (config != null) {
                 error(e);
                 return;
             }
             try {
-                config = Config.recover(actions.keySet());
+                config = extensions.effectiveConfig(Config.recover(actions.keySet()));
             } catch (IOException ex) {
                 throw new UncheckedIOException(ex);
             }
@@ -437,20 +440,7 @@ public class Editor extends JFrame {
                 || defaultHeight != previous.settings.number("height", 350, 10000)) {
             setSize(defaultWidth, defaultHeight);
         }
-        var keys = config.keys;
-        var input = getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW);
-        input.clear();
-        actions.forEach(
-                (id, action) -> {
-                    KeyStroke key =
-                            keys.data().containsKey(id) ? Platform.shortcut(keys.str(id)) : null;
-                    action.putValue(Action.ACCELERATOR_KEY, key);
-                    if (key != null) {
-                        input.put(key, id);
-                        getRootPane().getActionMap().put(id, action);
-                    }
-                });
-        refreshExtensionShortcuts();
+        installConfiguredShortcuts();
         views.settings();
         setJMenuBar(Workspace.header(actions, config.layout, this));
         if (documents.isEmpty()) startScreen();
@@ -480,9 +470,8 @@ public class Editor extends JFrame {
             var strip = new JPanel(new BorderLayout());
             strip.setBorder(
                     BorderFactory.createCompoundBorder(
-                            BorderFactory.createMatteBorder(
-                                    1, 0, 0, 0, UIManager.getColor("Component.borderColor")),
-                            BorderFactory.createEmptyBorder(px(3), px(0), px(3), px(0))));
+                            DockStyle.divider(1,0,0,0),
+                            BorderFactory.createEmptyBorder(px(2), px(5), px(2), px(5))));
             location.setBorder(BorderFactory.createEmptyBorder(px(0), px(14), px(0), px(0)));
             location.setIconTextGap(px(8));
             location.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, px(12)));
@@ -561,7 +550,7 @@ public class Editor extends JFrame {
         navigation.applyTheme(t);
         code.applyTheme(t);
         debugger.applyTheme(t);
-        views.theme();
+        views.theme(t);
         int p = t.padding();
         status.setBorder(BorderFactory.createEmptyBorder(px(p), px(12), px(p), px(12)));
         documents.values().forEach(d -> {
@@ -573,6 +562,26 @@ public class Editor extends JFrame {
         terminals.apply(t);
         tests.applyTheme(t);
         notifications.applyTheme();
+        // Installing a look-and-feel can replace the root pane's input map.
+        // Restore configured and extension shortcuts after the theme is installed.
+        installConfiguredShortcuts();
+    }
+
+    private void installConfiguredShortcuts() {
+        var keys = config.keys;
+        var input = getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW);
+        input.clear();
+        actions.forEach(
+                (id, action) -> {
+                    KeyStroke key =
+                            keys.data().containsKey(id) ? Platform.shortcut(keys.str(id)) : null;
+                    action.putValue(Action.ACCELERATOR_KEY, key);
+                    if (key != null) {
+                        input.put(key, id);
+                        getRootPane().getActionMap().put(id, action);
+                    }
+                });
+        refreshExtensionShortcuts();
     }
 
     private void bindShortcuts(DocumentTab d) {
@@ -710,10 +719,23 @@ public class Editor extends JFrame {
             item.addActionListener(event->changeIndentation(d,width,true));
             menu.add(item);
         }
+        int max=indentationWidthKey(d).equals("yamlTabSize")?9:16;
+        var more=new JMenu("More space widths");
+        for(int size=5;size<=max;size++){
+            int width=size;var item=new JMenuItem(size+" spaces");
+            item.addActionListener(event->changeIndentation(d,width,true));more.add(item);
+        }
+        menu.add(more);
         if (indentationSpacesKey(d)!=null) {
             menu.addSeparator();
             var tabsItem=new JMenuItem("Use tabs");
             tabsItem.addActionListener(event->changeIndentation(d,d.area.getTabSize(),false));menu.add(tabsItem);
+            var tabWidths=new JMenu("Tab width");
+            for(int size=1;size<=max;size++){
+                int width=size;var item=new JMenuItem(size+(size==1?" column":" columns"));
+                item.addActionListener(event->changeIndentation(d,width,false));tabWidths.add(item);
+            }
+            menu.add(tabWidths);
         }
         var advanced=new JMenuItem("More indentation settings...");
         advanced.addActionListener(event->actions.get("settings").actionPerformed(event));menu.add(advanced);
@@ -746,6 +768,7 @@ public class Editor extends JFrame {
         code.detach(d);
         d.completion.uninstall();
         views.group(d).remove(d.pane);
+        views.removed(d);
         boolean removed=documents.remove(d.pane)!=null;
         sessions.changed();
         views.collapse();
@@ -817,6 +840,12 @@ public class Editor extends JFrame {
             }
         }
         terminals.run(d.path, runner);
+    }
+
+    String profileName(){return extensions.activeProfileOrDefault();}
+    ch.framedev.config.ProfilePreferences profilePreferences(){return extensions.profilePreferences();}
+    void saveProfilePreferences(String profile,ch.framedev.config.ProfilePreferences original,ch.framedev.config.ProfilePreferences edited)throws IOException{
+        extensions.saveProfilePreferences(profile,original,edited);
     }
 
     void refreshExtensionShortcuts(){
@@ -1080,6 +1109,21 @@ public class Editor extends JFrame {
         }
     }
 
+    /** Materialize worker-preflighted search contents without reading another disk version on the EDT.
+     * The caller validates all target editor snapshots before and after opening and leaves edits unsaved. */
+    DocumentTab openReviewedSearchBuffer(DocumentTab.LoadedFile loaded) throws IOException {
+        if(!SwingUtilities.isEventDispatchThread()||disposed)throw new IOException("Editor unavailable for reviewed replacement");
+        if(loaded==null||documents.values().stream().anyMatch(tab->loaded.path().equals(tab.path)))
+            throw new IOException("Replacement target opened after review");
+        openIntent++;
+        var doc=DocumentTab.fromLoaded(loaded,event->{
+            if(config.settings.flag("zoomWithCtrl")&&zoom.adjust(event,config.theme.fontSize()))refreshZoom();
+        },config.languages);
+        installDocument(doc,views.active,false);
+        return doc;
+    }
+
+
     @FunctionalInterface
     interface OpenLoader { DocumentTab.LoadedFile load(Path file) throws IOException; }
 
@@ -1257,7 +1301,7 @@ public class Editor extends JFrame {
         sessions.changed();
         views.install(d);
         group.addTab(
-                d.title(),
+                views.tabTitle(d),
                 Glyph.file(d.title()),
                 d.pane,
                 d.readOnly() ? d.virtualUri : d.path == null ? null : d.path.toString());
@@ -1277,10 +1321,11 @@ public class Editor extends JFrame {
 
                             void mark() {
                                 if (d.readOnly()) return;
+                                if (!d.dirty) tests.sourceChanged(d.path);
                                 d.dirty = true;
-                                var group = views.group(d);
-                                if (group.indexOfComponent(d.pane) >= 0)
-                                    group.setTitleAt(group.indexOfComponent(d.pane), d.title());
+                                var currentGroup=views.group(d);
+                                if (currentGroup.indexOfComponent(d.pane) >= 0)
+                                    currentGroup.setTitleAt(currentGroup.indexOfComponent(d.pane), views.tabTitle(d));
                                 d.revision++;
                                 sessions.changed();
                                 code.changed(d);
@@ -1355,10 +1400,11 @@ public class Editor extends JFrame {
             d.save(target, expected);
             sessions.changed();
             if (newPath) updateTab(d);
-            else views.group(d).setTitleAt(views.group(d).indexOfComponent(d.pane), d.title());
+            else views.group(d).setTitleAt(views.group(d).indexOfComponent(d.pane), views.tabTitle(d));
             if (newPath) explorer.refresh(target);
             if (d.server != null) d.server.saved(d.area.getText());
             servers.fileSaved(d.path);
+            tests.sourceChanged(d.path);
             status();
             extensions.fileEvent(ch.framedev.extensions.ExtensionContext.WorkspaceEventType.FILE_SAVED,d.path);
             return true;
@@ -1395,11 +1441,11 @@ public class Editor extends JFrame {
                 for(var d:open){
                     if(!d.reloadAppliedText(expected,version))throw new IOException("Open buffer could not be refreshed");
                     var tabs=views.group(d);int tab=tabs.indexOfComponent(d.pane);
-                    if(tab>=0)tabs.setTitleAt(tab,d.title());
+                    if(tab>=0)tabs.setTitleAt(tab,views.tabTitle(d));
                     if(d.server!=null)d.server.saved(d.area.getText());
                     refreshed++;
                 }
-                servers.fileSaved(target);changed=true;
+                servers.fileSaved(target);tests.sourceChanged(target);changed=true;
                 extensions.fileEvent(ch.framedev.extensions.ExtensionContext.WorkspaceEventType.FILE_SAVED,target);
             }catch(Exception failure){if(relative!=null)skipped.add(relative);}
         }
@@ -1413,7 +1459,7 @@ public class Editor extends JFrame {
         tabs.setIconAt(index, Glyph.file(d.path == null ? "" : d.path.toString()));
         tabs.setToolTipTextAt(index, d.path == null ? null : d.path.toString());
         configure(d);
-        tabs.setTitleAt(index, d.title());
+        tabs.setTitleAt(index, views.tabTitle(d));
     }
 
     // Open documents use real paths. Moving a link itself leaves its target unchanged.
@@ -1473,6 +1519,7 @@ public class Editor extends JFrame {
             servers.close();
             configReturnFolder=null;
             selectedProject=null;
+            project.closeSearch();
             actions.get("backToProject").setEnabled(false);
             explorer.showFolder(Path.of(System.getProperty("user.home")), this::openInteractive);
             visible = false;
@@ -1498,6 +1545,7 @@ public class Editor extends JFrame {
     @Override
     public void dispose() {
         disposed = true;
+        project.closeSearch();
         cancelInteractiveOpens();
         if (Platform.LINUX) KeyboardFocusManager.getCurrentKeyboardFocusManager()
                 .removeKeyEventDispatcher(completionKeys);

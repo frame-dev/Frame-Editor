@@ -34,4 +34,14 @@ class SessionsTest {
         assertEquals(JSplitPane.HORIZONTAL_SPLIT, state.orientation());
         assertTrue(state.tabs().isEmpty());
     }
+    @Test void readsLegacyAndRoundTripsPinAndDivider(@TempDir Path root)throws Exception{
+        Path file=root.resolve("session.json");
+        Files.writeString(file,"{\"recent\":[],\"tabs\":[{\"file\":\"legacy.txt\",\"caret\":2,\"second\":false}],\"selected\":0,\"orientation\":1}");
+        var legacy=Sessions.readState(file);
+        assertFalse(legacy.tabs().getFirst().pinned());
+        var current=new Sessions.State(null,List.of(),List.of(new Sessions.Tab("a.txt",2,null,"draft",0,true,null,null,true)),0,
+                JSplitPane.VERTICAL_SPLIT,.62,-1,0);
+        Files.writeString(file,new Gson().toJson(current));
+        assertEquals(current,Sessions.readState(file));
+    }
 }

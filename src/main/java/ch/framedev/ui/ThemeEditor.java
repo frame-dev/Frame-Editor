@@ -19,7 +19,7 @@ class ThemeEditor extends JDialog {
     JPanel fields;
 
     void section(String title) {
-        fields = new JPanel(new GridLayout(0, 2, 12, 12));
+        fields = new JPanel(new GridLayout(0, 2, px(12), px(12)));
         fields.setBorder(BorderFactory.createEmptyBorder(px(18), px(12), px(12), px(12)));
         var page = new JPanel(new BorderLayout());
         page.add(fields, BorderLayout.NORTH);
@@ -36,9 +36,9 @@ class ThemeEditor extends JDialog {
     ThemeEditor(Editor owner) {
         super(owner, "Themes", true);
         editor = owner;
-        presets = new ThemePicker(owner.config);
+        presets = new ThemePicker(owner.config);presets.setName("themeEditorPresets");presets.getAccessibleContext().setAccessibleName("Theme preset");
         presets.addActionListener(e -> load(selected()));
-        var top = new JPanel(new GridLayout(0, 2, 6, 6));
+        var top = new JPanel(new GridLayout(0, 2, px(6), px(6)));
         top.add(presets);
         top.add(button("Reset", () -> load(selected())));
         top.add(
@@ -49,25 +49,25 @@ class ThemeEditor extends JDialog {
                             name.setText("My theme");
                         }));
         top.add(button("Duplicate", () -> name.setText(name.getText() + " copy")));
-        var bottom = new JPanel(new GridLayout(1, 4, 4, 4));
+        var bottom = new JPanel(new GridLayout(1, 4, px(4), px(4)));
         bottom.add(button("Import…", () -> transfer(true)));
         bottom.add(button("Export…", () -> transfer(false)));
         bottom.add(button("Cancel", this::dispose));
         var apply = button("Apply", this::save);
         getRootPane().setDefaultButton(apply);
         bottom.add(apply);
-        var panel = new JPanel(new BorderLayout(8, 8));
+        var panel = new JPanel(new BorderLayout(px(8), px(8)));
         panel.setBorder(BorderFactory.createEmptyBorder(px(12), px(12), px(12), px(12)));
-        panel.add(top, BorderLayout.NORTH);
+        var header=new JPanel(new BorderLayout(0,px(6)));header.add(Workspace.label("Theme editor",19,Font.BOLD),BorderLayout.NORTH);header.add(top,BorderLayout.CENTER);panel.add(header, BorderLayout.NORTH);
         panel.add(sections);
         panel.add(bottom, BorderLayout.SOUTH);
         setContentPane(panel);
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         load(selected());
         setSize(
-                480,
+                px(540),
                 Math.min(
-                        520,
+                        px(570),
                         GraphicsEnvironment.getLocalGraphicsEnvironment()
                                         .getMaximumWindowBounds()
                                         .height
@@ -120,7 +120,7 @@ class ThemeEditor extends JDialog {
                 var hex = new JTextField(y.str(key));
                 var pick = new JButton();
                 pick.setPreferredSize(new Dimension(px(42), px(28)));
-                pick.setToolTipText("Choose color");
+                pick.setToolTipText("Choose "+key+" color");pick.getAccessibleContext().setAccessibleName("Choose "+key+" color");hex.getAccessibleContext().setAccessibleName(key+" hex color");
                 pick.setBackground(t.color(key));
                 Runnable update =
                         () -> {

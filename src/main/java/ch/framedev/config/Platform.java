@@ -51,7 +51,7 @@ public final class Platform {
         if(cached!=null && now-pathChecked<10_000_000_000L)return cached;
         synchronized(Platform.class) {
             if(currentPath!=null && now-pathChecked<10_000_000_000L)return currentPath;
-            String inherited=System.getenv().getOrDefault("PATH","");
+            String inherited=Objects.requireNonNullElse(System.getenv("PATH"),"");
             if(WINDOWS) {
                 String machine=registryValue("HKLM/SYSTEM/CurrentControlSet/Control/Session Manager/Environment","Path");
                 String user=registryValue("HKCU/Environment","Path");

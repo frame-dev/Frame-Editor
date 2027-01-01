@@ -109,6 +109,8 @@ public final class ManagedLanguageServers {
             var explicit = Yaml.read(Yaml.HOME.resolve("executables.yml"));
             if (explicit.data().containsKey(declared.getFirst())) return declared;
         } catch (Exception ignored) {}
+        if(ch.framedev.editor.PropertiesLanguageServer.defaultCommand(id,declared))
+            return ch.framedev.editor.PropertiesLanguageServer.command();
         if(ManagedXmlLanguageServer.defaultCommand(id,declared)){
             var managed=ManagedXmlLanguageServer.command(directory(id));if(!managed.isEmpty())return managed;
         }

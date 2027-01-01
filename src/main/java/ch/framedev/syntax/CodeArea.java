@@ -291,34 +291,62 @@ public final class CodeArea extends RSyntaxTextArea {
             inlineHeaderPane.setColumnHeader(null);
         inlineHeaderPane=null;inlineHeader=null;
     }
-    private static String plainHtml(String value){
-        return value.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;");
-    }
-    /** Last resort is dedicated scroll-pane chrome, never a layer over source. */
+    /** Dedicated, fully readable scroll-pane chrome, never a layer over source. */
     private boolean installInlineHeader(String text){
         if(!(SwingUtilities.getAncestorOfClass(JScrollPane.class,this) instanceof JScrollPane pane)
-                ||pane.getColumnHeader()!=null||!pane.isShowing()||pane.getWidth()<150||pane.getHeight()<80)return false;
+                ||pane.getColumnHeader()!=null||!pane.isShowing()||pane.getWidth()<150||pane.getHeight()<100)return false;
         String[] rows=text.split("\n",-1);
-        String first=java.util.Arrays.stream(rows).filter(row->!row.isBlank()).findFirst().orElse("");
-        if(first.isEmpty())return false;
+        if(text.isBlank())return false;
         Font font=getFont();FontMetrics metrics=getFontMetrics(font);
-        String lead="Tab: "+rows.length+(rows.length==1?" line · ":" lines · ");
-        int available=pane.getWidth()-38-metrics.stringWidth(lead)-metrics.stringWidth("…");
-        if(available<metrics.charWidth('M')*2)return false;
-        StringBuilder summary=new StringBuilder();
-        for(int i=0;i<first.length();){
-            int cp=first.codePointAt(i);String part=new String(Character.toChars(cp));i+=part.length();
-            if(metrics.stringWidth(summary.toString()+part)>available)break;summary.append(part);
-        }
-        JLabel label=new JLabel(lead+summary+"…");
-        label.setFont(font);label.setOpaque(true);label.setBackground(mix(getBackground(),getForeground(),8));
-        label.setForeground(getForeground());label.setBorder(BorderFactory.createEmptyBorder(3,8,3,8));
-        label.setFocusable(false);label.setToolTipText("<html><pre>"+plainHtml(text)+"</pre></html>");
-        label.getAccessibleContext().setAccessibleDescription("Inline suggestion. Hover for entire insertion. Tab accepts; Escape dismisses.");
+        JPanel panel=new JPanel(new BorderLayout(0,3)){
+            @Override public Dimension getPreferredSize(){Dimension size=super.getPreferredSize();size.width=Math.max(1,pane.getViewport().getExtentSize().width);return size;}
+        };
+        Color bg=mix(getBackground(),getForeground(),8);
+        panel.setBackground(bg);panel.setBorder(BorderFactory.createEmptyBorder(4,8,4,8));panel.setFocusable(false);
+        JPanel top=new JPanel(new BorderLayout(5,0));top.setOpaque(false);
+        JLabel label=new JLabel(rows.length+(rows.length==1?" line":" lines")+" · Tab / Esc");
+        label.setToolTipText("Tab accepts the complete proposal; Escape dismisses.");
+        label.setForeground(getForeground());label.setFocusable(false);label.setFont(font.deriveFont(Math.max(10f,font.getSize2D()-1)));
+        label.getAccessibleContext().setAccessibleDescription("Full inline suggestion. Tab accepts; Escape dismisses.");
+        JButton copy=new JButton("Copy");copy.setFocusable(false);
+        copy.setMargin(new Insets(1,5,1,5));
+        copy.addActionListener(event->{
+            if(inlineText==null||inlineVisible==null||!inlineVisible.getAsBoolean())return;
+            try{Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new java.awt.datatransfer.StringSelection(text),null);}
+            catch(IllegalStateException|SecurityException unavailable){Toolkit.getDefaultToolkit().beep();}
+        });
+        top.add(label,BorderLayout.CENTER);top.add(copy,BorderLayout.EAST);panel.add(top,BorderLayout.NORTH);
+
+        RSyntaxTextArea preview=new RSyntaxTextArea();
+        preview.setSyntaxEditingStyle(getSyntaxEditingStyle());
+        preview.setFont(font);preview.setSyntaxScheme((org.fife.ui.rsyntaxtextarea.SyntaxScheme)getSyntaxScheme().clone());
+        preview.setForeground(getForeground());preview.setBackground(getBackground());
+        preview.setCaretColor(getCaretColor());preview.setTabSize(getTabSize());
+        preview.setLineWrap(true);preview.setWrapStyleWord(false);
+        preview.setHighlightCurrentLine(false);preview.setPaintTabLines(false);
+        preview.setEditable(false);preview.setFocusable(false);preview.setRequestFocusEnabled(false);
+        preview.setText(text);preview.setCaretPosition(0);preview.discardAllEdits();
+        preview.getAccessibleContext().setAccessibleName("Entire proposed code insertion");
+        JScrollPane detail=new JScrollPane(preview,ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        detail.setFocusable(false);detail.getVerticalScrollBar().setFocusable(false);
+        detail.setBorder(BorderFactory.createLineBorder(mix(getBackground(),getForeground(),24)));
+        detail.getViewport().setBackground(getBackground());
+        // Prefer all wrapped rows for reasonable insertions and bound oversized
+        // proposals to a third of the editor, with a real scrollbar for the rest.
+        int available=Math.max(48,pane.getViewport().getExtentSize().width-16);
+        int contentWidth=Math.max(24,available-detail.getVerticalScrollBar().getPreferredSize().width-12);
+        int wrapped=wrapPreview(text,metrics,contentWidth,Math.clamp(getTabSize(),1,16)).size();
+        int rowHeight=Math.max(getLineHeight(),Math.max(metrics.getHeight(),preview.getLineHeight()));
+        int maxHeight=Math.max(rowHeight*2,Math.min(280,pane.getHeight()/3));
+        preview.setSize(new Dimension(contentWidth,maxHeight));
+        int desired=Math.max(preview.getPreferredSize().height+6,wrapped*rowHeight+12);
+        int detailHeight=Math.min(maxHeight,Math.max(rowHeight+12,desired));
+        detail.setPreferredSize(new Dimension(available,detailHeight));
+        panel.add(detail,BorderLayout.CENTER);
         JViewport header=new JViewport(){
             @Override public void setViewPosition(Point p){super.setViewPosition(new Point(0,p.y));}
         };
-        header.setView(label);header.setFocusable(false);
+        header.setView(panel);header.setFocusable(false);
         inlineHeaderPane=pane;inlineHeader=header;
         pane.setColumnHeader(header);
         header.setVisible(inlineVisible!=null&&inlineVisible.getAsBoolean());pane.revalidate();
@@ -371,8 +399,6 @@ public final class CodeArea extends RSyntaxTextArea {
             if(caret==null||!visible.contains((int)caret.getX(),(int)caret.getY()))return null;
             var ghost=ghostLayout(offset,text,caret,visible);
             if(ghost!=null)return ghost;
-            var compact=compactGhostLayout(offset,text,caret,visible);
-            if(compact!=null)return compact;
             // A detached card is only a fallback over empty editor space. Never
             // hide real source bytes, and never approve a clipped insertion.
             if(visible.width<170||visible.height<90)return null;
@@ -477,56 +503,6 @@ public final class CodeArea extends RSyntaxTextArea {
         }
         return new PreviewLayout(new Rectangle(left,top,Math.max(1,right-left),rows.size()*lineHeight),null,
                 java.util.List.of(),java.util.List.of(),java.util.List.copyOf(rows));
-    }
-    /** Short preview of the whole insertion, using only free space after real text.
-     * An explicit continuation label prevents a clipped fragment looking complete. */
-    private PreviewLayout compactGhostLayout(int offset,String text,Rectangle2D caret,Rectangle visible)throws BadLocationException{
-        if(text.isBlank()||getLineHeight()<=0)return null;
-        int line=getLineOfOffset(offset),height=getLineHeight();
-        String[] inserted=text.split("\n",-1);
-        String first=inserted[0];int firstIndex=0;
-        while(first.isBlank()&&firstIndex+1<inserted.length)first=inserted[++firstIndex];
-        first=expandedTabs(first.stripLeading(),0,Math.clamp(getTabSize(),1,16));
-        FontMetrics metrics=getFontMetrics(getFont());
-        // Prefer exact insertion EOL; for a mid-line caret use trailing free space,
-        // explicitly labelled. Nearby free rows may be used only as a labelled cue.
-        for(int distance=0;distance<=5;distance++){
-            for(int side=0;side<(distance==0?1:2);side++){
-                int row=line+(side==0?distance:-distance);
-                if(row<0||row>=getLineCount())continue;
-                int end=contentEnd(row);
-                var actual=modelToView2D(end);
-                if(actual==null)continue;
-                int y=(int)actual.getY();
-                if(y<visible.y||y+height>visible.y+visible.height)continue;
-                boolean anchored=row==line&&offset==end&&Math.abs(caret.getY()-actual.getY())<=1;
-                int x=Math.max(visible.x,(int)Math.ceil(actual.getX())+(anchored?1:metrics.charWidth(' ')*2));
-                int available=visible.x+visible.width-3-x;
-                String lead=anchored?"":"Insert at caret: ";
-                String indicator=inserted.length>1?" … +"+(inserted.length-1)+" lines · Tab":" … · Tab";
-                int room=available-metrics.stringWidth(lead)-metrics.stringWidth(indicator);
-                if(room<metrics.charWidth('M')*2)continue;
-                StringBuilder fragment=new StringBuilder();
-                for(int i=0;i<first.length();){
-                    int cp=first.codePointAt(i),length=Character.charCount(cp);
-                    String piece=first.substring(i,i+length);
-                    if(metrics.stringWidth(fragment.toString()+piece)>room)break;
-                    fragment.append(piece);i+=length;
-                }
-                if(fragment.isEmpty())continue;
-                var parts=new ArrayList<GhostPart>();
-                if(!lead.isEmpty())parts.add(new GhostPart(lead,COMMENT_EOL));
-                parts.addAll(ghostTokens("",fragment.toString(),NULL,0,Math.clamp(getTabSize(),1,16)).parts());
-                // A complete single line fallback still identifies the anchor.
-                String tail=inserted.length==1&&fragment.length()==first.length()&&firstIndex==0?" · Tab":indicator;
-                parts.add(new GhostPart(tail,COMMENT_EOL));
-                int width=0;for(var part:parts)width+=metrics.stringWidth(part.text());
-                if(width>available)continue;
-                return new PreviewLayout(new Rectangle(x,y,width,height),null,java.util.List.of(),java.util.List.of(),
-                        java.util.List.of(new GhostRow(x,y,java.util.List.copyOf(parts))));
-            }
-        }
-        return null;
     }
     private boolean emptyCardBand(Rectangle card,Rectangle visible)throws BadLocationException{
         int firstOffset=viewToModel2D(new Point(visible.x,card.y)),lastOffset=viewToModel2D(new Point(visible.x,card.y+card.height-1));

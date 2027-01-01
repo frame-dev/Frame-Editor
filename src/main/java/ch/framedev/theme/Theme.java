@@ -80,6 +80,8 @@ public record Theme(Yaml yaml) {
     }
 
     public void install() {
+        var savedBindings=new java.util.ArrayList<LocalBindings>();
+        for(Window window:Window.getWindows())if(window.isDisplayable())captureBindings(window,savedBindings);
         int radius = yaml.group("components").number("cornerRadius", 0, 60);
         FlatLaf.setGlobalExtraDefaults(
                 java.util.Map.of(
@@ -110,16 +112,78 @@ public record Theme(Yaml yaml) {
         UIManager.put("Frame.canvas", new javax.swing.plaf.ColorUIResource(color("background")));
         UIManager.put("Frame.secondary", new javax.swing.plaf.ColorUIResource(color("keyword")));
         UIManager.put("Frame.number", new javax.swing.plaf.ColorUIResource(color("number")));
-        UIManager.put("Frame.muted", color("comment"));
-        // Tool panes may be constructed before FlatLaf is installed. Set explicit palette defaults.
-        for(String kind:List.of("Panel","ScrollPane","Viewport","List","Table","Tree","TextArea","TextPane","EditorPane")){
-            UIManager.put(kind+".background",new javax.swing.plaf.ColorUIResource(color("sidebar")));
-            UIManager.put(kind+".foreground",new javax.swing.plaf.ColorUIResource(color("foreground")));
+        Color sidebar=color("sidebar"),canvas=color("background"),accent=color("accent");
+        Color text=ThemePalette.readable(color("foreground"),sidebar);
+        Color selection=color("selection"),selectedText=ThemePalette.readable(color("foreground"),selection);
+        Color muted=ThemePalette.readable(color("comment"),sidebar);
+        Color button=ThemePalette.mix(sidebar,text,.055), hover=ThemePalette.mix(sidebar,accent,.12);
+        Color border=ThemePalette.mix(sidebar,text,.21);
+        ThemePalette.put("Frame.muted",muted);
+        ThemePalette.put("Frame.accentText",ThemePalette.readable(accent,sidebar));
+        ThemePalette.put("Frame.border",border);
+        ThemePalette.put("Frame.inputSurface",canvas);
+        ThemePalette.put("Frame.raisedSurface",button);
+        ThemePalette.put("Component.borderColor",border);
+        ThemePalette.put("Component.focusColor",ThemePalette.contrasting(accent,sidebar,3.0));
+        ThemePalette.put("Component.focusedBorderColor",ThemePalette.contrasting(accent,canvas,3.0));
+        ThemePalette.put("Separator.foreground",border);
+        // Keep all standard, detached extension tool surfaces in one semantic palette.
+        // Accent/source syntax are never changed in the theme itself.
+        for(String kind:List.of("Panel","ScrollPane","Viewport","List","Table","Tree","TextArea","TextPane","EditorPane",
+                "Label","MenuBar","Menu","MenuItem","CheckBoxMenuItem","RadioButtonMenuItem","PopupMenu",
+                "CheckBox","RadioButton","OptionPane","ToolTip","TableHeader","TabbedPane")){
+            ThemePalette.put(kind+".background",sidebar);
+            ThemePalette.put(kind+".foreground",text);
         }
-        for(String kind:List.of("List","Table","Tree")){
-            UIManager.put(kind+".selectionBackground",new javax.swing.plaf.ColorUIResource(color("selection")));
-            UIManager.put(kind+".selectionForeground",new javax.swing.plaf.ColorUIResource(color("foreground")));
+        for(String kind:List.of("Button","ToggleButton")){
+            ThemePalette.put(kind+".background",button);
+            ThemePalette.put(kind+".foreground",ThemePalette.readable(text,button));
+            ThemePalette.put(kind+".hoverBackground",hover);
+            ThemePalette.put(kind+".pressedBackground",selection);
+            ThemePalette.put(kind+".selectedBackground",selection);
+            ThemePalette.put(kind+".selectedForeground",selectedText);
+            ThemePalette.put(kind+".disabledText",ThemePalette.mix(text,sidebar,.44));
+            ThemePalette.put(kind+".toolbar.hoverBackground",hover);
+            ThemePalette.put(kind+".toolbar.pressedBackground",selection);
+            ThemePalette.put(kind+".toolbar.selectedBackground",selection);
         }
+        Color primaryText=ThemePalette.contrast(Color.WHITE,accent)>=ThemePalette.contrast(Color.BLACK,accent)?Color.WHITE:Color.BLACK;
+        Color primaryAway=primaryText.equals(Color.WHITE)?Color.BLACK:Color.WHITE;
+        ThemePalette.put("Button.default.background",accent);
+        ThemePalette.put("Button.default.foreground",primaryText);
+        ThemePalette.put("Button.default.hoverBackground",ThemePalette.mix(accent,primaryAway,.07));
+        ThemePalette.put("Button.default.pressedBackground",ThemePalette.mix(accent,primaryAway,.15));
+        ThemePalette.put("Button.default.focusedBackground",accent);
+        ThemePalette.put("Button.default.borderColor",ThemePalette.contrasting(accent,sidebar,3.0));
+        ThemePalette.put("Button.default.focusColor",ThemePalette.contrasting(accent,sidebar,3.0));
+        for(String kind:List.of("TextField","PasswordField","FormattedTextField","ComboBox","Spinner")){
+            ThemePalette.put(kind+".background",canvas);
+            ThemePalette.put(kind+".foreground",ThemePalette.readable(color("foreground"),canvas));
+            ThemePalette.put(kind+".inactiveBackground",sidebar);
+        }
+        for(String kind:List.of("List","Table","Tree","ComboBox","TextField","TextArea","TextPane","EditorPane","PasswordField","FormattedTextField",
+                "Menu","MenuItem","CheckBoxMenuItem","RadioButtonMenuItem")){
+            ThemePalette.put(kind+".selectionBackground",selection);
+            ThemePalette.put(kind+".selectionForeground",selectedText);
+            ThemePalette.put(kind+".selectionInactiveBackground",selection);
+            ThemePalette.put(kind+".selectionInactiveForeground",selectedText);
+        }
+        ThemePalette.put("TextField.placeholderForeground",ThemePalette.readable(color("comment"),canvas));
+        ThemePalette.put("TextArea.placeholderForeground",muted);
+        ThemePalette.put("MenuItem.acceleratorForeground",muted);
+        ThemePalette.put("MenuItem.acceleratorSelectionForeground",selectedText);
+        UIManager.put("MenuItem.minimumWidth", 112);
+        UIManager.put("MenuItem.minimumHeight", 26);
+        UIManager.put("Button.minimumWidth", 36);
+        UIManager.put("ComboBox.minimumWidth", 76);
+        UIManager.put("List.cellMargins",new javax.swing.plaf.InsetsUIResource(3,7,3,7));
+        UIManager.put("List.selectionArc",Math.min(radius,8));
+        UIManager.put("List.selectionInsets",new javax.swing.plaf.InsetsUIResource(1,3,1,3));
+        UIManager.put("Table.rowHeight",27);
+        UIManager.put("Component.focusWidth",2);
+        UIManager.put("Component.innerFocusWidth",0.5f);
+        UIManager.put("Button.margin",new javax.swing.plaf.InsetsUIResource(5,12,5,12));
+        UIManager.put("TextField.margin",new javax.swing.plaf.InsetsUIResource(5,8,5,8));
         UIManager.put("Tree.rowHeight", 28);
         UIManager.put("Tree.background", new javax.swing.plaf.ColorUIResource(color("sidebar")));
         UIManager.put(
@@ -127,14 +191,14 @@ public record Theme(Yaml yaml) {
                 new javax.swing.plaf.ColorUIResource(color("selection")));
         UIManager.put(
                 "Tree.selectionForeground",
-                new javax.swing.plaf.ColorUIResource(color("foreground")));
+                new javax.swing.plaf.ColorUIResource(selectedText));
         UIManager.put("Tree.selectionArc", 8);
-        UIManager.put("Tree.selectionInsets", "2,6,2,6");
+        UIManager.put("Tree.selectionInsets", new javax.swing.plaf.InsetsUIResource(2,6,2,6));
         UIManager.put("TabbedPane.tabHeight", 42);
         UIManager.put("TabbedPane.minimumTabWidth", 92);
         UIManager.put("TabbedPane.maximumTabWidth", 260);
-        UIManager.put("TabbedPane.tabAreaInsets", "6,8,0,8");
-        UIManager.put("TabbedPane.contentAreaInsets", "0,0,0,0");
+        UIManager.put("TabbedPane.tabAreaInsets", new javax.swing.plaf.InsetsUIResource(6,8,0,8));
+        UIManager.put("TabbedPane.contentAreaInsets", new javax.swing.plaf.InsetsUIResource(0,0,0,0));
         UIManager.put(
                 "TabbedPane.background", new javax.swing.plaf.ColorUIResource(color("sidebar")));
         UIManager.put(
@@ -147,9 +211,9 @@ public record Theme(Yaml yaml) {
                 "TabbedPane.underlineColor", new javax.swing.plaf.ColorUIResource(color("accent")));
         UIManager.put("TabbedPane.tabSelectionHeight", 3);
         UIManager.put("TabbedPane.closeArc", radius);
-        UIManager.put("TabbedPane.closeCrossColor", color("comment"));
+        ThemePalette.put("TabbedPane.closeCrossColor", muted);
         UIManager.put("TabbedPane.closeHoverBackground", alpha(color("accent"), 22));
-        UIManager.put("TabbedPane.closeHoverForeground", color("foreground"));
+        ThemePalette.put("TabbedPane.closeHoverForeground", text);
         UIManager.put("SplitPane.dividerSize", 3);
         UIManager.put("ScrollBar.width", 12);
         UIManager.put("ScrollBar.showButtons", false);
@@ -166,25 +230,83 @@ public record Theme(Yaml yaml) {
                 "defaultFont",
                 new javax.swing.plaf.FontUIResource(Font.SANS_SERIF, Font.PLAIN, ch.framedev.config.InterfaceScale.px(13)));
         FlatLaf.updateUI();
+        savedBindings.forEach(LocalBindings::restore);
         scrollbarGeneration++;
         for (Window window : Window.getWindows()) if (window.isDisplayable()) refreshScrollbars(window);
     }
 
+    /** LAF delegates may replace local InputMap/ActionMap on some platforms
+     * (notably a list's first Aqua-to-FlatLaf refresh). Preserve application
+     * bindings only, never copy inherited UI-resource actions from the old LAF. */
+    private record LocalBindings(JComponent component,java.util.Map<Object,Action> actions,
+                                 java.util.Map<Integer,java.util.Map<KeyStroke,Object>> inputs){
+        static LocalBindings capture(JComponent c){
+            var actions=new java.util.LinkedHashMap<Object,Action>();
+            var map=c.getActionMap();
+            if(!(map instanceof javax.swing.plaf.UIResource)&&map.keys()!=null)
+                for(Object key:map.keys()){Action value=map.get(key);if(value!=null)actions.put(key,value);}
+            var inputs=new java.util.LinkedHashMap<Integer,java.util.Map<KeyStroke,Object>>();
+            for(int condition:new int[]{JComponent.WHEN_FOCUSED,JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT,JComponent.WHEN_IN_FOCUSED_WINDOW}){
+                InputMap keys=c.getInputMap(condition);
+                if(keys instanceof javax.swing.plaf.UIResource||keys.keys()==null)continue;
+                var local=new java.util.LinkedHashMap<KeyStroke,Object>();
+                for(KeyStroke key:keys.keys()){Object value=keys.get(key);if(value!=null)local.put(key,value);}
+                if(!local.isEmpty())inputs.put(condition,local);
+            }
+            return new LocalBindings(c,actions,inputs);
+        }
+        void restore(){
+            var map=component.getActionMap();
+            actions.forEach(map::put);
+            inputs.forEach((condition,keys)->keys.forEach(component.getInputMap(condition)::put));
+        }
+    }
+    private static void captureBindings(Component component,java.util.List<LocalBindings> saved){
+        if(component instanceof JComponent c){
+            var local=LocalBindings.capture(c);
+            if(!local.actions().isEmpty()||!local.inputs().isEmpty())saved.add(local);
+        }
+        if(component instanceof Container parent)for(Component child:parent.getComponents())captureBindings(child,saved);
+    }
+    /** Refresh a whole reattached tool tree without dropping application keyboard actions. */
+    public static void refreshToolTree(Component root){
+        var saved=new java.util.ArrayList<LocalBindings>();captureBindings(root,saved);
+        SwingUtilities.updateComponentTreeUI(root);
+        saved.forEach(LocalBindings::restore);
+    }
+
     /** Apply the current palette to detached or reattached workbench tool components. */
     public void paintToolPanel(Component component) {
+        // Tools created before startup's FlatLaf installation may be detached
+        // from every window when FlatLaf.updateUI runs. Refresh those delegates
+        // once per theme generation, before interpreting their LAF-owned colors.
+        // Preserve custom code editors and explicitly styled tool components.
+        if(component instanceof JComponent swing && !component.isDisplayable()
+                && !(component instanceof RSyntaxTextArea)
+                && !java.util.Objects.equals(swing.getClientProperty("frame.toolPaletteGeneration"),scrollbarGeneration)){
+            var bindings=LocalBindings.capture(swing);
+            swing.updateUI();
+            bindings.restore();
+            swing.putClientProperty("frame.toolPaletteGeneration",scrollbarGeneration);
+        }
         var background=new javax.swing.plaf.ColorUIResource(color("sidebar"));
-        var foreground=new javax.swing.plaf.ColorUIResource(color("foreground"));
+        var foreground=new javax.swing.plaf.ColorUIResource(ThemePalette.readable(color("foreground"),background));
         var selected=new javax.swing.plaf.ColorUIResource(color("selection"));
+        var selectedForeground=new javax.swing.plaf.ColorUIResource(ThemePalette.readable(color("foreground"),selected));
         if(component instanceof JPanel || component instanceof JScrollPane || component instanceof JViewport
                 || component instanceof JList<?> || component instanceof JTable || component instanceof JTree
                 || component instanceof JTextArea || component instanceof JTextPane) {
-            component.setBackground(background);
-            component.setForeground(foreground);
+            // Respect explicit custom colors (e.g. a diff preview or branded
+            // extension panel). Generic LAF-owned colors remain theme-aware.
+            if(!(component instanceof RSyntaxTextArea)){
+                if(component.getBackground()==null||component.getBackground() instanceof javax.swing.plaf.UIResource)component.setBackground(background);
+                if(component.getForeground()==null||component.getForeground() instanceof javax.swing.plaf.UIResource)component.setForeground(foreground);
+            }
         }
-        if(component instanceof JList<?> list){list.setSelectionBackground(selected);list.setSelectionForeground(foreground);}
-        if(component instanceof JTable table){table.setSelectionBackground(selected);table.setSelectionForeground(foreground);}
+        if(component instanceof JList<?> list){list.setSelectionBackground(selected);list.setSelectionForeground(selectedForeground);}
+        if(component instanceof JTable table){table.setSelectionBackground(selected);table.setSelectionForeground(selectedForeground);}
         if(component instanceof javax.swing.text.JTextComponent text && !(component instanceof RSyntaxTextArea)){
-            text.setCaretColor(color("caret"));text.setSelectionColor(selected);text.setSelectedTextColor(foreground);
+            text.setCaretColor(color("caret"));text.setSelectionColor(selected);text.setSelectedTextColor(selectedForeground);
         }
         if (component instanceof JScrollBar bar) styleScrollbar(bar);
         if(component instanceof Container container)for(Component child:container.getComponents())paintToolPanel(child);

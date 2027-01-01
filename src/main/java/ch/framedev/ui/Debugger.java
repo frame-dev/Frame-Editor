@@ -30,7 +30,9 @@ final class Debugger {
     private final Editor e;
     private final Map<Breakpoint, Gutter> breakpoints =
             new java.util.concurrent.ConcurrentHashMap<>();
+    private final Set<Breakpoint> boundBreakpoints=java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final JTextArea output = new JTextArea();
+    private final JTextField outputSearch=new JTextField();
     private final BufferedConsole console = new BufferedConsole(output);
     private volatile long outputGeneration;
     private final JPanel panel = new JPanel(new BorderLayout());
@@ -43,6 +45,16 @@ final class Debugger {
         @Override public boolean isCellEditable(int r, int c) { return false; }
     };
     private final JTable variables = new JTable(variablesModel);
+    private final JTextField variableFilter=new JTextField();
+    private final JTextField watchExpression=new JTextField();
+    private final LinkedHashSet<String> watches=new LinkedHashSet<>();
+    private final DefaultTableModel watchModel=new DefaultTableModel(new Object[]{"Expression","Type","Value"},0) {
+        @Override public boolean isCellEditable(int row,int column){return false;}
+    };
+    private final JTable watchTable=new JTable(watchModel);
+    private final JTabbedPane variableTabs=new JTabbedPane();
+    private final JLabel watchInfo=new JLabel("Read-only snapshot watches; no method calls or arbitrary evaluation.");
+    private JButton removeWatch;
     private final JLabel sessionStatus = new JLabel("Ready to debug");
     private final JPanel header = new JPanel(new BorderLayout(5, 0));
     private final JLabel heading = DockStyle.label("DEBUGGER", "debug");
@@ -98,6 +110,8 @@ final class Debugger {
             };
     private volatile VirtualMachine vm;
     private volatile Process debugProcess;
+    private volatile OwnedProcessTree debugTree;
+    private volatile boolean debugStopIncomplete;
     private volatile ThreadReference suspended;
     private final AtomicBoolean stopping = new AtomicBoolean();
     private SwingWorker<Void, String> worker;
@@ -157,6 +171,13 @@ final class Debugger {
         variables.getTableHeader().setForeground(DockStyle.muted(value.color("sidebar")));
         variables.setGridColor(DockStyle.color("Component.borderColor", value.color("selection")));
         variables.setSelectionForeground(DockStyle.readable(value.color("foreground"), value.color("selection")));
+        watchTable.setBackground(value.color("sidebar"));
+        watchTable.setForeground(DockStyle.readable(value.color("foreground"),value.color("sidebar")));
+        watchTable.setSelectionForeground(DockStyle.readable(value.color("foreground"),value.color("selection")));
+        watchTable.setSelectionBackground(value.color("selection"));
+        watchTable.getTableHeader().setBackground(value.color("sidebar"));
+        watchTable.getTableHeader().setForeground(DockStyle.muted(value.color("sidebar")));
+        watchInfo.setForeground(DockStyle.muted(value.color("sidebar")));
         stack.setSelectionForeground(DockStyle.readable(value.color("foreground"), value.color("selection")));
         points.setSelectionForeground(DockStyle.readable(value.color("foreground"), value.color("selection")));
         compactTabs(compactTabs);
@@ -209,7 +230,8 @@ final class Debugger {
                 if (value instanceof FrameView frame) {
                     int dot = frame.method.lastIndexOf('.');
                     int owner = dot <= 0 ? -1 : frame.method.lastIndexOf('.', dot - 1);
-                    setText(frame.method.substring(owner + 1) + "   " + frame.source + ":" + frame.line);
+                    setText((index==0?"#0  ":"#"+index+"  ")+frame.method.substring(owner + 1) + "   " + frame.source + ":" + frame.line);
+                    if(frame.path==null)setText(getText()+" (source unavailable)");
                     setIcon(new Glyph("code", 14));
                     setToolTipText(frame.method + "  (" + (frame.path == null ? frame.source : frame.path) + ":" + frame.line + ")");
                 }
@@ -222,9 +244,10 @@ final class Debugger {
                     boolean selected, boolean focus) {
                 super.getListCellRendererComponent(list, value, index, selected, focus);
                 if (value instanceof Breakpoint point) {
-                    setText(point.toString());
+                    String state=vm==null?"Saved":boundBreakpoints.contains(point)?"Bound":"Pending (no matching executable location yet)";
+                    setText(point.toString()+"  |  "+(vm==null?"Saved":boundBreakpoints.contains(point)?"Bound":"Pending"));
                     setIcon(DOT);
-                    setToolTipText("Breakpoint: " + point.file + ":" + point.line);
+                    setToolTipText("Breakpoint: " + point.file + ":" + point.line+" | "+state);
                 }
                 configureListRow(this, list, selected);
                 return this;
@@ -236,14 +259,9 @@ final class Debugger {
         stack.addListSelectionListener(ev -> {
             if (ev.getValueIsAdjusting()) return;
             FrameView selected = stack.getSelectedValue();
-            variablesModel.setRowCount(0);
-            if (selected != null) {
-                for (VariableView value : selected.variables)
-                    variablesModel.addRow(new Object[] {value.name, value.type, value.value});
-                if (selected.path != null && selected.line > 0)
-                    e.project.go(selected.path, selected.line - 1, 0);
-            }
-            updateInspectionCards();
+            refreshVariables();
+            if (selected != null && selected.path != null && selected.line > 0)
+                e.project.go(selected.path, selected.line - 1, 0);
         });
         points.addMouseListener(new java.awt.event.MouseAdapter() {
             @Override public void mouseClicked(java.awt.event.MouseEvent ev) {
@@ -283,9 +301,24 @@ final class Debugger {
         pointsPane.add(pointsHeader, BorderLayout.NORTH);
         pointsPane.add(pointsContent);
         variablesPane.add(variablesTitle, BorderLayout.NORTH);
-        variablesPane.add(variablesContent);
-        outputPane.add(outputTitle, BorderLayout.NORTH);
+        buildVariableTabs();
+        variablesPane.add(variableTabs);
+        var outputHeader=new JPanel(new BorderLayout(px(4),0));
+        outputHeader.add(outputTitle,BorderLayout.WEST);
+        outputSearch.setName("debuggerOutputSearch");outputSearch.putClientProperty("JTextField.placeholderText","Find in console");
+        outputSearch.getAccessibleContext().setAccessibleName("Search debug console");
+        outputSearch.addActionListener(event->findOutput());
+        outputHeader.add(outputSearch,BorderLayout.CENTER);
+        var outputButtons=new JPanel(new FlowLayout(FlowLayout.RIGHT,px(2),0));
+        outputButtons.add(DockStyle.tool("Find next","search",false,this::findOutput));
+        outputButtons.add(DockStyle.tool("Follow latest output","arrowDown",false,()->output.setCaretPosition(output.getDocument().getLength())));
+        outputHeader.add(outputButtons,BorderLayout.EAST);
+        outputPane.add(outputHeader, BorderLayout.NORTH);
         outputPane.add(outputScroll);
+        var consoleMenu=new JPopupMenu();
+        JMenuItem copy=new JMenuItem("Copy selected output");copy.addActionListener(event->output.copy());
+        JMenuItem all=new JMenuItem("Select all");all.addActionListener(event->output.selectAll());
+        consoleMenu.add(copy);consoleMenu.add(all);output.setComponentPopupMenu(consoleMenu);
         for (JPanel section : java.util.List.of(stackPane, pointsPane, variablesPane, outputPane))
             section.setMinimumSize(new Dimension(px(100), px(30)));
 
@@ -326,7 +359,8 @@ final class Debugger {
     private void updateInspectionCards() {
         ((CardLayout) stackContent.getLayout()).show(stackContent, stackModel.isEmpty() ? "empty" : "content");
         ((CardLayout) pointsContent.getLayout()).show(pointsContent, pointModel.isEmpty() ? "empty" : "content");
-        variablesEmpty.setText(stackModel.isEmpty() ? "Pause execution to inspect variables." : "No local variables in this frame.");
+        variablesEmpty.setText(stackModel.isEmpty() ? "Pause execution to inspect variables." :
+                variableFilter.getText().isBlank()?"No local variables in this frame.":"No matching variables.");
         ((CardLayout) variablesContent.getLayout()).show(variablesContent,
                 variablesModel.getRowCount() == 0 ? "empty" : "content");
     }
@@ -390,12 +424,12 @@ final class Debugger {
         variables.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         variables.setAutoResizeMode(JTable.AUTO_RESIZE_LAST_COLUMN);
         var columns = variables.getColumnModel();
-        columns.getColumn(0).setPreferredWidth(104);
-        columns.getColumn(0).setMinWidth(55);
-        columns.getColumn(1).setPreferredWidth(100);
-        columns.getColumn(1).setMinWidth(55);
-        columns.getColumn(2).setPreferredWidth(155);
-        columns.getColumn(2).setMinWidth(60);
+        columns.getColumn(0).setPreferredWidth(px(104));
+        columns.getColumn(0).setMinWidth(px(55));
+        columns.getColumn(1).setPreferredWidth(px(100));
+        columns.getColumn(1).setMinWidth(px(55));
+        columns.getColumn(2).setPreferredWidth(px(155));
+        columns.getColumn(2).setMinWidth(px(60));
         variables.getTableHeader().setReorderingAllowed(false);
         variables.getTableHeader().setPreferredSize(new Dimension(px(0), px(24)));
         variables.getTableHeader().getAccessibleContext().setAccessibleName("Variable name, type and value");
@@ -417,6 +451,117 @@ final class Debugger {
             }
         };
         variables.setDefaultRenderer(Object.class, renderer);
+        watchTable.setDefaultRenderer(Object.class,renderer);
+        watchTable.setRowHeight(px(25));
+        watchTable.setFillsViewportHeight(true);
+        watchTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        watchTable.getTableHeader().setReorderingAllowed(false);
+    }
+
+    private void buildVariableTabs() {
+        variableFilter.setName("debuggerVariableFilter");
+        variableFilter.putClientProperty("JTextField.placeholderText","Filter variable name or type");
+        variableFilter.getAccessibleContext().setAccessibleName("Filter variables in selected stack frame");
+        variableFilter.getDocument().addDocumentListener(new javax.swing.event.DocumentListener(){
+            public void insertUpdate(javax.swing.event.DocumentEvent e){refreshVariables();}
+            public void removeUpdate(javax.swing.event.DocumentEvent e){refreshVariables();}
+            public void changedUpdate(javax.swing.event.DocumentEvent e){refreshVariables();}
+        });
+        var locals=new JPanel(new BorderLayout());
+        locals.add(variableFilter,BorderLayout.NORTH);
+        locals.add(variablesContent);
+        var watchPanel=new JPanel(new BorderLayout());
+        watchTable.setName("debuggerWatches");
+        watchTable.getAccessibleContext().setAccessibleName("Read-only snapshot watch expressions");
+        watchExpression.setName("debuggerWatchExpression");
+        watchExpression.putClientProperty("JTextField.placeholderText","Local, field or array item");
+        watchExpression.setToolTipText("Exact name from the selected frame's captured variables, e.g. counter or items[0]. No code execution.");
+        watchExpression.getAccessibleContext().setAccessibleName("Snapshot watch expression");
+        var add=DockStyle.tool("Add watch","add",false,this::addWatch);
+        add.setName("debuggerAddWatch");
+        watchExpression.addActionListener(event->addWatch());
+        removeWatch=DockStyle.tool("Remove watch","delete",false,()->{
+            int row=watchTable.getSelectedRow();
+            if(row>=0){watches.remove(Objects.toString(watchModel.getValueAt(row,0)));refreshWatches();}
+        });
+        removeWatch.setEnabled(false);
+        watchTable.getSelectionModel().addListSelectionListener(event->removeWatch.setEnabled(watchTable.getSelectedRow()>=0));
+        var entry=new JPanel(new BorderLayout(px(3),0));
+        var controls=new JPanel(new FlowLayout(FlowLayout.RIGHT,px(2),0));
+        controls.add(add);controls.add(removeWatch);
+        entry.add(watchExpression);entry.add(controls,BorderLayout.EAST);
+        watchPanel.add(entry,BorderLayout.NORTH);
+        watchPanel.add(new JScrollPane(watchTable));
+        watchInfo.setToolTipText(watchInfo.getText());
+        watchPanel.add(watchInfo,BorderLayout.SOUTH);
+        var menu=new JPopupMenu();
+        JMenuItem watch=new JMenuItem("Watch selected variable");
+        watch.addActionListener(event->{
+            int row=variables.getSelectedRow();
+            if(row>=0){watchExpression.setText(Objects.toString(variablesModel.getValueAt(row,0)));addWatch();variableTabs.setSelectedIndex(1);}
+        });
+        menu.add(watch);
+        variables.setComponentPopupMenu(menu);
+        variableTabs.setName("debuggerVariableTabs");
+        compactTabs(variableTabs);
+        variableTabs.addTab("Locals",locals);
+        variableTabs.addTab("Watches",watchPanel);
+        refreshWatches();
+    }
+
+    private void addWatch(){
+        String expression=watchExpression.getText().strip();
+        if(expression.isEmpty())return;
+        // Only look up paths that can exist in the immutable paused snapshot.
+        // Never execute debuggee expressions or invoke methods to obtain a value.
+        if(expression.length()>200||!expression.matches("[\\p{javaJavaIdentifierStart}][\\p{javaJavaIdentifierPart}]*(?:(?:\\.[\\p{javaJavaIdentifierStart}][\\p{javaJavaIdentifierPart}]*)|(?:\\[\\d+\\]))*")){
+            watchInfo.setText("Unsupported expression: use a captured local, field or array item.");
+            return;
+        }
+        if(watches.size()>=100&&!watches.contains(expression)){watchInfo.setText("Watch limit reached (100).");return;}
+        watches.add(expression);
+        watchExpression.setText("");
+        watchInfo.setText("Read-only snapshot watches; no method calls or arbitrary evaluation.");
+        refreshWatches();
+    }
+
+    private void refreshVariables() {
+        variablesModel.setRowCount(0);
+        FrameView selected=stack.getSelectedValue();
+        String filter=variableFilter.getText().strip().toLowerCase(Locale.ROOT);
+        if(selected!=null)for(VariableView value:selected.variables)
+            if(filter.isEmpty()||(value.name+" "+value.type).toLowerCase(Locale.ROOT).contains(filter))
+                variablesModel.addRow(new Object[]{value.name,value.type,value.value});
+        refreshWatches();
+        updateInspectionCards();
+    }
+
+    static VariableView capturedWatch(FrameView frame,String expression){
+        if(frame==null)return new VariableView(expression,"","Not paused");
+        return frame.variables.stream().filter(v->v.name.equals(expression)).findFirst()
+                .orElse(new VariableView(expression,"","Not captured in this frame"));
+    }
+
+    private void refreshWatches(){
+        watchModel.setRowCount(0);
+        FrameView frame=stack.getSelectedValue();
+        for(String name:watches){
+            VariableView value=capturedWatch(frame,name);
+            watchModel.addRow(new Object[]{name,value.type,value.value});
+        }
+    }
+
+    private void findOutput(){
+        String needle=outputSearch.getText(),text=output.getText();
+        if(needle.isEmpty())return;
+        int selected=output.getSelectionEnd(),found=-1;
+        for(int pass=0;pass<2&&found<0;pass++){
+            int start=pass==0?Math.min(selected,text.length()):0;
+            for(int i=start;i<=text.length()-needle.length();i++)
+                if(text.regionMatches(true,i,needle,0,needle.length())){found=i;break;}
+        }
+        if(found>=0){output.requestFocusInWindow();output.select(found,found+needle.length());}
+        else Toolkit.getDefaultToolkit().beep();
     }
 
     private void openPoint() {
@@ -609,6 +754,7 @@ final class Debugger {
         var old = breakpoints.remove(point);
         if (old == null) return;
         if (old.tab != null) old.tab.pane.getGutter().removeTrackingIcon(old.mark);
+        boundBreakpoints.remove(point);
         removeBreakpointRequests(point);
         refreshPoints();
         e.status.setText("Breakpoint removed at line " + point.line);
@@ -667,31 +813,27 @@ final class Debugger {
 
     void stop() {
         if(worker==null && e.projectRunners.stopDebug())return;
-        if (worker == null && (debugProcess == null || !debugProcess.isAlive())) return;
+        if (worker == null && !debugProcessesAlive()) return;
         stopping.set(true);
         suspended = null;
         pausedEvents = null;
         clearInspection("Stopping...");
         var current = vm;
         var process = debugProcess;
+        var tree=debugTree;
         updateControls();
         e.status.setText("Debugger stopping...");
         log("Stop requested.");
         Thread.startVirtualThread(() -> {
-            if (current != null) try { current.exit(0); }
-            catch (VMDisconnectedException ignored) {}
-            if (process != null && process.isAlive()) {
-                process.destroy();
-                try {
-                    if (!process.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) {
-                        process.destroyForcibly();
-                        process.waitFor(3, java.util.concurrent.TimeUnit.SECONDS);
-                    }
-                } catch (InterruptedException ex) { Thread.currentThread().interrupt(); }
-            }
+            // Stop exact owned process handles first. A disconnected/unresponsive JDI
+            // transport cannot prevent the bounded process cleanup.
+            if(tree!=null){if(!tree.stop().complete())debugStopIncomplete=true;}
+            else if(process!=null&&process.isAlive()){
+                try(var temporary=new OwnedProcessTree(process)){if(!temporary.stop().complete())debugStopIncomplete=true;}
+            }else if(current!=null)try{current.exit(0);}catch(VMDisconnectedException ignored){}
             SwingUtilities.invokeLater(() -> {
                 if (worker == null) {
-                    boolean ended = process == null || !process.isAlive();
+                    boolean ended = !debugProcessesAlive()&&!debugStopIncomplete;
                     e.status.setText(ended ? "Debugger stopped" : "Debugger stop incomplete");
                     log(ended ? "Debugger stopped." : "Debugger still running.");
                     updateControls();
@@ -708,7 +850,7 @@ final class Debugger {
             e.error(new IOException("Open a saved Java source file to debug"));
             return;
         }
-        if (worker != null && !worker.isDone()) return;
+        if (worker != null && !worker.isDone() || debugProcessesAlive()) return;
         if (d.dirty && !e.save(d, false)) return;
         var source = d.path.toAbsolutePath().normalize();
         var projectRoot = e.projectDirectory();
@@ -745,6 +887,8 @@ final class Debugger {
         e.documents.values().forEach(this::reconcilePoints);
         stopping.set(false);
         debugProcess = null;
+        debugTree=null;
+        debugStopIncomplete=false;
         long runEpoch = ++outputGeneration;
         console.reset(runEpoch, "");
         clearInspection(project == null ? "Launching..."
@@ -830,11 +974,11 @@ final class Debugger {
                                 } catch (VMDisconnectedException ignored) {
                                 }
                             Process process = debugProcess;
-                            if (process != null && process.isAlive()) {
-                                if (!process.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) {
-                                    process.destroyForcibly();
-                                    process.waitFor(3, java.util.concurrent.TimeUnit.SECONDS);
-                                }
+                            var tree=debugTree;
+                            if(tree!=null){
+                                if(process!=null&&process.isAlive()||stopping.get()&&tree.hasLiveProcesses())
+                                    if(!tree.stop().complete())debugStopIncomplete=true;
+                                tree.close();
                             }
                             if (temp != null && (process == null || !process.isAlive()))
                                 try (var paths = Files.walk(temp)) {
@@ -856,10 +1000,12 @@ final class Debugger {
                         vm = null;
                         suspended = null;
                         pausedEvents = null;
+                        boundBreakpoints.clear();
+                        points.repaint();
                         clearInspection("Debug session ended");
                         revealConsole();
                         Process process = debugProcess;
-                        boolean ended = process == null || !process.isAlive();
+                        boolean ended = !debugProcessesAlive()&&!debugStopIncomplete;
                         if (stopping.get()) {
                             e.status.setText(ended ? "Debugger stopped" : "Debugger stop incomplete");
                             log(ended ? "Debugger stopped." : "Debugger still running.");
@@ -894,7 +1040,9 @@ final class Debugger {
             throw new IOException(ex.getMessage(), ex);
         }
         vm = launched;
-        debugProcess = launched.process();
+        Process launchedProcess=launched.process();
+        debugTree=new OwnedProcessTree(launchedProcess);
+        debugProcess = launchedProcess;
         if (stopping.get()) {
             launched.exit(0);
             return;
@@ -926,6 +1074,7 @@ final class Debugger {
             command.add(1, "-agentlib:jdwp=transport=dt_socket,server=n,suspend=y,address=127.0.0.1:" + port);
             if (stopping.get()) return;
             var process = new ProcessBuilder(command).directory(plan.directory().toFile()).start();
+            debugTree=new OwnedProcessTree(process);
             debugProcess = process;
             streamOutput(process);
             // Listener timeouts let Stop work even when a JVM exits before connecting.
@@ -1084,11 +1233,15 @@ final class Debugger {
                 try {
                     for (Location location : type.locationsOfLine(point.line)) {
                         if (manager.breakpointRequests().stream().anyMatch(r ->
-                                point.equals(r.getProperty("source")) && location.equals(r.location()))) continue;
+                                point.equals(r.getProperty("source")) && location.equals(r.location()))) {
+                            if(boundBreakpoints.add(point))SwingUtilities.invokeLater(points::repaint);
+                            continue;
+                        }
                         var request = manager.createBreakpointRequest(location);
                         request.setSuspendPolicy(EventRequest.SUSPEND_ALL);
                         request.putProperty("source", point);
                         request.enable();
+                        if(boundBreakpoints.add(point))SwingUtilities.invokeLater(points::repaint);
                     }
                 } catch (AbsentInformationException ignored) {
                     log("No line information for " + point.file.getFileName());
@@ -1151,13 +1304,14 @@ final class Debugger {
         var frames = new ArrayList<FrameView>();
         for (StackFrame frame : thread.frames(0, Math.min(40, thread.frameCount()))) frames.add(snapshot(frame));
         log("Stopped at " + location.declaringType().name() + ":" + location.lineNumber());
+        String pausedThreadName=threadName(thread);
         SwingUtilities.invokeLater(() -> {
             if (vm != machine || stopping.get()) return;
             pausedEvents = set;
             suspended = thread;
             stackModel.clear();
             frames.forEach(stackModel::addElement);
-            sessionStatus.setText("Paused - " + threadName(thread));
+            sessionStatus.setText("Paused - " + pausedThreadName);
             if (!stackModel.isEmpty()) stack.setSelectedIndex(0);
             if (Boolean.FALSE.equals(wideLayout) && compactTabs.getSelectedComponent() == outputPane)
                 compactTabs.setSelectedComponent(variablesPane);
@@ -1174,6 +1328,7 @@ final class Debugger {
     private void clearInspection(String text) {
         stackModel.clear();
         variablesModel.setRowCount(0);
+        refreshWatches();
         sessionStatus.setText(text);
         updateInspectionCards();
     }
@@ -1212,14 +1367,19 @@ final class Debugger {
         }
     }
 
+    private boolean debugProcessesAlive(){
+        var tree=debugTree;
+        return tree!=null?tree.hasLiveProcesses():debugProcess!=null&&debugProcess.isAlive();
+    }
+
     void updateControls() {
         boolean alive = worker != null && !worker.isDone();
         for (String action : java.util.List.of("resume", "step", "stepInto", "stepOut"))
             e.actions.get(action).setEnabled(alive && suspended != null && pausedEvents != null);
-        e.actions.get("stopDebug").setEnabled(e.projectRunners.debugActive() || (alive && !stopping.get()) || (debugProcess != null && debugProcess.isAlive()));
+        e.actions.get("stopDebug").setEnabled(e.projectRunners.debugActive() || (alive && !stopping.get()) || debugProcessesAlive());
         boolean java = e.current() != null && !e.current().readOnly()
                 && "text/java".equals(e.current().area.getSyntaxEditingStyle());
-        e.actions.get("debug").setEnabled((java || e.projectRunners.supports(ch.framedev.extensions.ProjectRunner.Mode.DEBUG,e.current())) && !e.projectRunners.debugActive() && !alive && (debugProcess == null || !debugProcess.isAlive()));
+        e.actions.get("debug").setEnabled((java || e.projectRunners.supports(ch.framedev.extensions.ProjectRunner.Mode.DEBUG,e.current())) && !e.projectRunners.debugActive() && !alive && !debugProcessesAlive());
         e.actions.get("breakpoint").setEnabled(java);
         e.actions.get("clearBreakpoints").setEnabled(!breakpoints.isEmpty());
     }

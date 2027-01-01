@@ -249,6 +249,14 @@ class ExtensionAutomaticInlineSuggestionTest {
             });
             await(()->count()==11&&edt(javaArea::inlinePreviewVisible),"dense full-width header fallback");
             assertTrue(edt(javaArea::isFocusOwner));assertNotNull(edt(javaTab.pane::getColumnHeader));
+            edt(()->{
+                JPanel header=(JPanel)javaTab.pane.getColumnHeader().getView();
+                JScrollPane detail=(JScrollPane)((BorderLayout)header.getLayout()).getLayoutComponent(BorderLayout.CENTER);
+                var preview=(org.fife.ui.rsyntaxtextarea.RSyntaxTextArea)detail.getViewport().getView();
+                assertEquals(proposal,preview.getText(),"all lines shown in expanded preview before accepting");
+                assertFalse(preview.isFocusable());assertFalse(preview.isEditable());
+                return null;
+            });
             int fullOffset=edt(javaArea::getCaretPosition);String fullBefore=edt(javaArea::getText);
             edt(()->{assertTrue(press(javaArea,KeyEvent.VK_TAB,'\t'));return null;});
             assertEquals(fullBefore.substring(0,fullOffset)+proposal+fullBefore.substring(fullOffset),edt(javaArea::getText));

@@ -1,6 +1,33 @@
 # Changelog
 
-## Current development build (1.0.4)
+## Current development build (1.0.5)
+
+Changes for Frame Editor 1.0.5. Local native validation and integrated preview acceptance are complete.
+
+### Editor and workbench
+- Add project-wide text search/replace with reviewed matches, before/after previews and revision-checked safe application; keep unsaved documents and independent changes protected.
+- Improve Quick Open, command discovery, workspace symbols, breadcrumbs, navigation history, grouped Problems filters and reviewed quick fixes.
+- Extend Git diff/hunk navigation and review, Run/Debug/Test Explorer workflows, profile-specific settings/shortcuts, and extension-browser search, compatibility status and rollback.
+- Add structured local snippets with tab stops, language-aware indentation and missing Help-menu action recovery. Preserve established shortcuts and user-configured layouts.
+- Modernize menus, controls, settings, profile preferences and tool windows across the bundled light and dark themes. Support stacked, pinned groups alongside tab groups on either side, with persisted layout.
+- Dock Find and Replace in Project alongside other tools. Add contextual Code, Preview and Side by side controls to Markdown and web documents; render CommonMark/GFM tables, fenced code, task lists and footnotes.
+- Add an explicit embedded website session for HTML, linked CSS and JavaScript. Keep the existing preview open across HTML/CSS/JS/TS editor tabs, preserve page state, follow local links and reload only on relevant changes. Local execution requires consent; external resources are restricted. TypeScript requires transpilation.
+- Add Reload Maven Project and Reload Gradle Project to build-file context menus. Refresh real JDT dependencies and preserve unsaved buffers.
+- Defer unused hidden preview construction on Windows/macOS to reduce measured start time; Linux keeps eager preparation to avoid first-preview delay.
+
+### Extensions and assistants
+- Keep public extension API 1 compatible while adding optional syntax registration, selection/profile snapshots, custom configuration pages and revision-checked inline insertion previews, including consent-gated automatic typing callbacks, bounded stable-caret retries and Tab/Escape.
+- Codex 1.4.0 and Copilot 1.3.0 require Frame 1.0.5. Add local conversation history, clearer model and context selection, improved Markdown/table/code rendering, review navigation and actual change summaries. Codex Full Access remains a deliberately confirmed per-turn option, not a default sandbox fallback.
+- Codex automatic inline suggestions use bounded approved context, isolated read-only model turns, short typing debounce, quiet routine editor invalidation, supported low reasoning effort when available, and stale-result rejection. Provider response latency depends on the connected service.
+- Add a bundled offline Java Properties server for completion, symbols and duplicate/escape diagnostics.
+- Install & Enable official language extensions with one explicit trust review and background provisioning of every supported managed language descriptor. Existing verified packages are reused; failures are retryable and missing external SDK prerequisites are reported.
+- C# 1.2.1 selects the verified Windows-specific NetCoreDbg 3.1.2 compatibility pin; real .NET 10 and 11 debugging verified. Preserve explicit executable overrides and the macOS/Linux pins; native macOS debugger limits remain documented.
+- Linux portable packages include a branded Frame desktop entry/icon installer.
+
+### Development verification
+- Preserve published 1.0.4 Build 27; measured performance results and known native/account-dependent limitations are recorded in the 1.0.5 roadmap.
+
+## Frame Editor 1.0.4 (Build 27)
 
 ### Performance and stability
 - Read and decode interactively opened files off the Swing event thread using a bounded worker; reject stale project-switch/close results, duplicate opens and dirty-buffer replacement. Swing document materialization remains on the event thread.

@@ -1,6 +1,6 @@
 # Frame Editor 1.0.3 — Custom Extension Developer Handbook
 
-This handbook describes the public Java extension contract implemented in Frame Editor 1.0.3, independently of the application's native packaging. It distinguishes supported extension contributions from editor features and from unsupported internal APIs. The reference implementation, working examples and current API are in [frame-dev/Frame-Editor](https://github.com/frame-dev/Frame-Editor).
+This handbook describes the public Java extension contract implemented in the upcoming 1.0.5 source tree, independently of native packaging. Methods marked 1.0.5 are not in the published 1.0.4 Build 27. API 1 is preserved; the local development Maven coordinate is now 1.0.5, not a published release. It distinguishes supported extension contributions from editor features and from unsupported internal APIs. The reference implementation, working examples and current API are in [frame-dev/Frame-Editor](https://github.com/frame-dev/Frame-Editor).
 
 ## 1. What you can build
 
@@ -10,11 +10,12 @@ This handbook describes the public Java extension contract implemented in Frame 
 | Custom editor workflow accessible from toolbar, menu, activity bar or editor context menu | Workbench actions, optional group, small icon and shortcut |
 | Project explorer supplement, assistant chat, database viewer, custom tool window | Extension-owned Swing panel in the workbench |
 | Build output viewer, tool console, interactive line input | ExtensionConsole, explicit process launch and Stop |
-| Language integration | Standard stdio LSP adapter; local language YAML for new file types |
+| Language integration | Standard stdio LSP adapter; local language YAML or activation-owned syntax registration (1.0.5) |
 | Formatting engine | Formatter callback, optional independently managed tool |
 | Custom project Build/Run/Debug | ProjectRunner and immutable host-executed command plans |
-| Settings form and preferences | Typed ExtensionSetting schema or private legacy key/value store |
-| Respond to file/project changes | Workspace event subscription and document APIs |
+| Settings form and preferences | Typed ExtensionSetting schema, custom configuration page (1.0.5), or private key/value store |
+| Respond to file/project changes | Workspace event subscription, document/selection snapshots and active profile (selection/profile: 1.0.5) |
+| Local or asynchronous inline insertion | Consent-aware typing callback, revision-checked ghost preview, Tab/Escape (1.0.5) |
 | Optional dependency installation | Managed native tools, npm language servers, provisioners |
 | Themes | Validated Frame YAML theme registration |
 | User guidance | Status-bar messages and actionable notifications |
@@ -45,7 +46,7 @@ Create a separate Maven project whose name and version belong to your extension.
     <dependency>
       <groupId>ch.framedev</groupId>
       <artifactId>frame-editor</artifactId>
-      <version>1.0.4</version>
+      <version>1.0.5</version>
       <scope>provided</scope>
     </dependency>
   </dependencies>
@@ -93,7 +94,7 @@ minApiVersion=1
 maxApiVersion=2
 ```
 
-`apiVersion()` defaults to 1. The ID must remain stable and match the provider; the metadata's own semantic version is independent of Frame's version. Both minimums are inclusive, both maximums exclusive. An extension using methods introduced in 1.0.3 must declare minFrameVersion=1.0.3 even if API 1 remains unchanged. Compatible existing 1.0.2 extensions and legacy manifestless API-1 JARs are handled by the compatibility/trust mechanism; don't artificially raise a minimum for older code.
+`apiVersion()` defaults to 1. The ID must remain stable and match the provider; the metadata's own semantic version is independent of Frame's version. Both minimums are inclusive, both maximums exclusive. An extension requiring methods introduced in 1.0.3 must declare minFrameVersion=1.0.3 even if API 1 remains unchanged. For the eventual 1.0.5 release, use minFrameVersion=1.0.5 when a new method is required; optional guarded features need not raise the baseline. The local development coordinates are now 1.0.5; release publication remains separate. See [1.0.5 compatibility plan](EXTENSION-COMPATIBILITY-1.0.5.md). Compatible existing 1.0.2 extensions and legacy manifestless API-1 JARs are handled by the compatibility/trust mechanism; don't artificially raise a minimum for older code.
 
 Run `mvn clean package`; inspect `jar tf target/hello-frame-1.0.0.jar`. In Frame choose **View > Extensions > Install JAR**, review trust, then explicitly enable it in the desired profile. Find **Hello Frame: Insert greeting** in the Command Palette. Disable it to remove owned contributions; re-enable to activate again. For updates, increment the extension's version in the POM and metadata, rebuild and explicitly install the replacement with the same ID. Incompatible metadata leaves an extension installed but inactive rather than loading unsuitable code.
 
@@ -241,18 +242,17 @@ The factory runs on the EDT on demand and returns a new unparented component. Fr
 
 ### Inline code suggestion preview (Frame 1.0.5)
 
-An extension can offer a local or asynchronous code insertion through an explicit user command. Call `beginInlineSuggestion(onCancel)` on the EDT to capture the active writable document and caret, then `showInlineSuggestion(request, insertion)` on the EDT when the result is ready. The host shows a themed, bounded inline preview without modifying the buffer. **Ctrl+Alt+Enter** accepts the insertion as one undoable edit and **Escape** dismisses it; normal Tab and LSP completion bindings remain unchanged.
-
-Example local provider:
+An extension can provide a local or asynchronous insertion via an explicit command or an independently enabled automatic provider. Capture a current editable caret with `beginInlineSuggestion(onCancel)` on the EDT, compute off the EDT, then display using `showInlineSuggestion(request, insertion)` on the EDT. The invalidation callback may receive a source-free cancellation enum. The host does not transmit any source, nor apply suggestions automatically. **Tab** or **Ctrl+Alt+Enter** accepts only a visible current preview as an undoable edit; **Escape** dismisses it. Explicit normal completion or snippets take precedence; ordinary Tab works when no valid ghost is visible.
 
 ```java
 context.registerCommand("suggest", "Suggest code", () ->
-    context.beginInlineSuggestion(() -> {}).ifPresent(request ->
+    context.beginInlineSuggestion(reason -> {}).ifPresent(request ->
         context.showInlineSuggestion(request, " // example insertion")));
 ```
 
-Cancellation occurs on caret/selection/edit, document/project switch, superseded request, explicit cancellation, profile unload, disable or uninstall. Late results cannot alter the document; a visible LSP completion popup has priority. Only explicit requests are supported, not automatic source transmission on keystrokes. Remote providers must disclose and obtain confirmation for the exact bounded context being sent, work off the EDT, and respect the extension's enable/disable setting. Return results with `runOnUiThread`; `cancelInlineSuggestion(request)` invalidates a request. See the API reference for limits and acceptance requirements.
+Register `onInlineSuggestionTrigger(Runnable)` or `onInlineSuggestionTriggerRetry(BooleanSupplier)` during activation for a source-free typing-pause callback. The retry variant returns false when briefly blocked by cancellation or rate limiting, true when consumed or skipped. The host checks the unchanged anchor and stops retrying after its bounded deadline. Only call begin once your provider has explicit informed opt-in to any remote sharing. State the destination/account, bounded context and usage implications, screen sensitive text and provide an independent disable option. Do not treat a document snapshot as permission to upload it. Cancelling/disable/project or caret changes reject stale results; call `runOnUiThread` when ready and `cancelInlineSuggestion` when revoking.
 
+`activeSelection()` and `activeProfileName()` offer immutable selection and current profile context on the EDT. The data directory is still shared across profiles; code that stores histories/profile preferences must scope them deliberately. New methods are additive: guard optional capabilities for older hosts or set the eventual released JAR's minimum Frame version to 1.0.5. See the [API reference](EXTENSION-API.md).
 ## 8. Language support, custom syntax and themes
 
 Frame 1.0.5 provides an activation-only `registerSyntax(String yaml)` API for automatic custom syntax highlighting. The same schema can also be configured manually using Frame's local language YAML, placed in `languages/` in the configuration folder (View > Show Configuration Folder, then Back to Project). For example `example.yml`:

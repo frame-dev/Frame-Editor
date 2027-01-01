@@ -19,8 +19,9 @@ import javax.swing.event.DocumentListener;
 final class RunConfigurations {
     private RunConfigurations() {}
 
-    static Path workingDirectory(Path root, String value) {
-        String expanded = Platform.expandEnvironment(value.isBlank() ? "." : value.strip()).replace("{project}",root.toString());
+    static Path workingDirectory(Path root, String value) { return workingDirectory(root,value,Map.of()); }
+    private static Path workingDirectory(Path root,String value,Map<String,String> environment) {
+        String expanded = expand(value.isBlank() ? "." : value.strip(),environment).replace("{project}",root.toString());
         if(expanded.equals("~"))expanded=System.getProperty("user.home");
         else if(expanded.startsWith("~/") || expanded.startsWith("~"+(char)92)) expanded=System.getProperty("user.home")+expanded.substring(1);
         return root.resolve(expanded).toAbsolutePath().normalize();
@@ -47,17 +48,65 @@ final class RunConfigurations {
         return new ProjectTools.Profile(kind,cmd,args,"",".");
     }
 
+    record Effective(Path directory,List<String> arguments,Map<String,String> environment) {
+        Effective { arguments=List.copyOf(arguments);environment=Map.copyOf(environment); }
+        String description(){
+            return "Executable: "+arguments.getFirst()+"\nWorking directory: "+directory+
+                    "\nArguments (one per line):\n"+String.join("\n",arguments.subList(1,arguments.size()))+
+                    "\n\nEnvironment overrides (names only): "+(environment.isEmpty()?"None":
+                    String.join(", ",environment.keySet().stream().sorted().toList()));
+        }
+    }
+
     static List<String> resolved(ProjectTools.Profile profile, Path root, Path active) throws IOException {
-        Path dir=workingDirectory(root,profile.directory());
+        return effective(profile,root,active).arguments();
+    }
+
+    static Effective effective(ProjectTools.Profile profile, Path root, Path active) throws IOException {
+        if(root==null||!Files.isDirectory(root))throw new IOException("Open a project folder first.");
+        if(profile==null||profile.command()==null||profile.arguments()==null||profile.env()==null||profile.directory()==null)
+            throw new IOException("Incomplete configuration.");
+        var environment=profile.environment();
+        Path dir=workingDirectory(root,profile.directory(),environment);
         if(!Files.isDirectory(dir))throw new IOException("Working directory does not exist: "+dir);
-        String command=Platform.expandEnvironment(profile.command().strip()).replace("{project}",root.toString());
+        if(profile.arguments().contains("{file}")&&(active==null||!Files.isRegularFile(active)))
+            throw new IOException("Open a saved file first.");
+        String command=expand(profile.command().strip(),environment).replace("{project}",root.toString());
         if(command.isBlank())throw new IOException("Enter an executable.");
         Path path=Path.of(command);
         if(!path.isAbsolute() && path.getParent()!=null)command=dir.resolve(path).normalize().toString();
+        String javaHome=override(environment,"JAVA_HOME");
+        // An explicitly selected JAVA_HOME must identify a valid JDK/runtime. Explicit PATH
+        // remains authoritative for bare commands; do not silently bypass an overridden PATH.
+        if(javaHome!=null){
+            Path home=Path.of(javaHome);
+            if(!home.isAbsolute())throw new IOException("JAVA_HOME must be an absolute directory.");
+            Path java=ch.framedev.config.JdkHomes.javaExecutable(home);
+            if(!Files.isRegularFile(java)||!Files.isExecutable(java))throw new IOException("JAVA_HOME does not contain an executable Java runtime.");
+            if(command.equals("java")&&override(environment,"PATH")==null)command=java.toString();
+        }
         var args=new ArrayList<>(profile.args(root,active));
-        args.set(0,Runners.executable(command,profile.environment()).toString());
-        for(int i=1;i<args.size();i++)args.set(i,Platform.expandEnvironment(args.get(i)));
-        return args;
+        args.set(0,Runners.executable(command,environment).toString());
+        for(int i=1;i<args.size();i++)args.set(i,expand(args.get(i),environment));
+        return new Effective(dir,args,environment);
+    }
+
+    private static String override(Map<String,String> env,String key){
+        boolean windows=java.io.File.separatorChar=='\\';
+        for(var entry:env.entrySet())if(windows?entry.getKey().equalsIgnoreCase(key):entry.getKey().equals(key))return entry.getValue();
+        return null;
+    }
+
+    private static String expand(String value,Map<String,String> environment){
+        var matcher=java.util.regex.Pattern.compile("%([A-Za-z0-9_()]+)%|[$][{]([A-Za-z0-9_]+)[}]").matcher(value);
+        var result=new StringBuffer();
+        while(matcher.find()){
+            String key=matcher.group(1)!=null?matcher.group(1):matcher.group(2);
+            String replacement=override(environment,key);
+            if(replacement==null)replacement=System.getenv(key);
+            matcher.appendReplacement(result,java.util.regex.Matcher.quoteReplacement(replacement==null?matcher.group():replacement));
+        }
+        return matcher.appendTail(result).toString();
     }
 
     private static Path profilesFile(Path root) {
@@ -72,6 +121,10 @@ final class RunConfigurations {
                 menu.removeAll();
                 var root = editor.projectDirectory();
                 try {
+                    if(root==null||!Files.isDirectory(root)) {
+                        var none=new JMenuItem("Open a project folder first");
+                        none.setEnabled(false);menu.add(none);return;
+                    }
                     var file = profilesFile(root);
                     if (Files.isRegularFile(file) && Files.size(file) <= 1_000_000) {
                         var saved = new GsonBuilder().create().fromJson(Files.readString(file), ProjectTools.Profile[].class);
@@ -100,13 +153,22 @@ final class RunConfigurations {
             if (!Objects.equals(root, editor.projectDirectory())) throw new IOException("Project changed; choose the configuration again.");
             var active = editor.current();
             if (active != null && active.dirty && !editor.save(active, false)) return;
-            var args = resolved(profile, root, active == null ? null : active.path);
-            editor.terminals.execute(workingDirectory(root, profile.directory()), profile.name(), args, profile.environment());
+            Path activePath=active==null?null:active.path;
+            Thread.startVirtualThread(()->{
+                try {
+                    var effective=effective(profile,root,activePath);
+                    SwingUtilities.invokeLater(()->{
+                        if(!Objects.equals(root,editor.projectDirectory()))return;
+                        editor.terminals.execute(effective.directory(),profile.name(),effective.arguments(),effective.environment());
+                    });
+                }catch(Exception ex){SwingUtilities.invokeLater(()->editor.error(ex));}
+            });
         } catch (Exception ex) { editor.error(ex); }
     }
 
     static void show(Editor editor) {
         Path root=editor.projectDirectory();
+        if(root==null||!Files.isDirectory(root)){editor.error(new IOException("Open a project folder first."));return;}
         Path file=profilesFile(root);
         var gson=new GsonBuilder().setPrettyPrinting().create();
         var profiles=new LinkedHashMap<String,ProjectTools.Profile>();
@@ -188,20 +250,36 @@ final class RunConfigurations {
         g.weighty=1;g.fill=GridBagConstraints.BOTH;form.add(Box.createGlue(),g);
         var split=new JSplitPane(JSplitPane.HORIZONTAL_SPLIT,left,new JScrollPane(form));split.setResizeWeight(0.25);split.setDividerLocation(225);
         var header=new JPanel(new BorderLayout());var title=new JLabel("Run configurations");title.setFont(title.getFont().deriveFont(Font.BOLD,px(23f)));header.add(title,BorderLayout.NORTH);header.add(new JLabel("Project: "+root),BorderLayout.SOUTH);
-        var save=new JButton("Save");var run=new JButton("Save & Run");run.putClientProperty("JButton.buttonType","roundRect");run.setBackground(Glyph.accent());run.setForeground(new Color(0x201835));var check=new JButton("Check executable");var close=new JButton("Close");
+        var save=new JButton("Save");var run=DockStyle.primary("Save & Run");var check=new JButton("Validate configuration");var close=new JButton("Close");
         java.util.function.Consumer<Boolean> commit=execute->{
             try{
                 var p=fields.get();if(p.name().isBlank()||p.command().isBlank())throw new IOException("Enter a configuration name and command.");
                 p.environment();if(profiles.containsKey(p.name())&&!Objects.equals(p.name(),selected[0]))if(JOptionPane.showConfirmDialog(dialog,"Replace profile "+p.name()+"?","Run configurations",JOptionPane.YES_NO_OPTION)!=JOptionPane.YES_OPTION)return;
                 var active=editor.current();if(execute&&active!=null&&active.dirty&&!editor.save(active,false))return;
-                var args=execute?resolved(p,root,active==null?null:active.path):List.<String>of();
+                var effective=execute?effective(p,root,active==null?null:active.path):null;
                 var next=new LinkedHashMap<>(profiles);if(selected[0]!=null&&!selected[0].equals(p.name()))next.remove(selected[0]);next.put(p.name(),p);
                 Sessions.write(file,gson.toJson(next.values()));profiles.clear();profiles.putAll(next);selected[0]=p.name();refresh.run();status.setText("Saved "+p.name());
-                if(execute){dialog.dispose();editor.terminals.execute(workingDirectory(root,p.directory()),p.name(),args,p.environment());}
+                if(execute){dialog.dispose();editor.terminals.execute(effective.directory(),p.name(),effective.arguments(),effective.environment());}
             }catch(Exception ex){status.setText(ex.getMessage()==null?ex.toString():ex.getMessage());}
         };
         save.addActionListener(e->commit.accept(false));run.addActionListener(e->commit.accept(true));
-        check.addActionListener(e->{try{var active=editor.current();var args=resolved(fields.get(),root,active==null?null:active.path);status.setText("Found: "+args.getFirst());preview.setText(String.join("\n",args));tabs.setSelectedIndex(2);}catch(Exception ex){status.setText(ex.getMessage());}});
+        check.addActionListener(e->{
+            var p=fields.get();var active=editor.current();Path activePath=active==null?null:active.path;
+            check.setEnabled(false);status.setText("Validating effective configuration...");
+            Thread.startVirtualThread(()->{
+                try{
+                    var effective=effective(p,root,activePath);
+                    SwingUtilities.invokeLater(()->{
+                        if(!dialog.isDisplayable())return;check.setEnabled(true);
+                        if(!p.equals(fields.get())){status.setText("Configuration changed; validate again.");return;}
+                        status.setText("Validated executable, arguments and working directory.");preview.setText(effective.description());tabs.setSelectedIndex(2);
+                    });
+                }catch(Exception ex){SwingUtilities.invokeLater(()->{
+                    if(!dialog.isDisplayable())return;check.setEnabled(true);
+                    status.setText(p.equals(fields.get())?Objects.toString(ex.getMessage(),ex.getClass().getSimpleName()):"Configuration changed; validate again.");
+                });}
+            });
+        });
         close.addActionListener(e->{if(discard.getAsBoolean())dialog.dispose();});
         dialog.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);dialog.addWindowListener(new java.awt.event.WindowAdapter(){public void windowClosing(java.awt.event.WindowEvent e){close.doClick();}});
         var buttons=new JPanel(new FlowLayout(FlowLayout.RIGHT));buttons.add(check);buttons.add(save);buttons.add(run);buttons.add(close);var footer=new JPanel(new BorderLayout());footer.add(status,BorderLayout.CENTER);footer.add(buttons,BorderLayout.SOUTH);

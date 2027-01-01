@@ -31,14 +31,7 @@ public final class UpdateUi {
         if(current.build()>0){
             String tag="v"+current;
             try{
-                var props=read(); String notes=bundledNotes();
-                String health=System.getenv("FRAME_UPDATE_HEALTH");
-                if(health!=null){
-                    Path stage=Path.of(health).toAbsolutePath().normalize().getParent();
-                    if(stage.getFileName().toString().startsWith(".frame-update-")
-                            &&tag.equals(Files.readString(stage.resolve("release-tag.txt")).strip()))
-                        notes=Files.readString(stage.resolve("release-notes.txt"));
-                }
+                var props=read(); String notes=AppUpdater.startupNotes().orElseGet(UpdateUi::bundledNotes);
                 if(!Boolean.parseBoolean(props.getProperty("seen."+tag,"false"))&&!tag.equals(props.getProperty("seen"))){
                     props.setProperty("seen."+tag,"true");props.setProperty("seen",tag);props.setProperty("notes."+tag,notes);write(props);
                     SwingUtilities.invokeLater(()->{if(editor.isDisplayable())whatsNew(editor);});
@@ -96,12 +89,23 @@ public final class UpdateUi {
     private static String bundledNotes(){
         try(var in=UpdateUi.class.getResourceAsStream("/META-INF/frame-editor/CHANGELOG.md")){
             if(in==null)return "";
-            String all=new String(in.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
-            int start=all.indexOf("## Current development build");
-            if(start<0)return all;
-            start=all.indexOf('\n',start);int next=all.indexOf("\n## ",start+1);
-            return (next<0?all.substring(start):all.substring(start,next)).strip();
+            byte[] raw=in.readNBytes(2_000_001);if(raw.length>2_000_000)return "";
+            return notesForVersion(new String(raw,java.nio.charset.StandardCharsets.UTF_8),AppUpdater.current());
         }catch(Exception ex){return "";}
+    }
+    /** Prefer the exact published build; a matching development section is the package-time fallback. */
+    static String notesForVersion(String changelog,AppUpdater.Version version){
+        String text=changelog.replace("\r\n","\n");
+        var headings=java.util.regex.Pattern.compile("(?m)^## ([^\\n]+)$").matcher(text);
+        var starts=new java.util.ArrayList<Integer>();var ends=new java.util.ArrayList<Integer>();var labels=new java.util.ArrayList<String>();
+        while(headings.find()){starts.add(headings.start());ends.add(headings.end());labels.add(headings.group(1).strip());}
+        if(labels.isEmpty())return version==null?text.strip():"";
+        String semantic=version==null?"":version.major()+"."+version.minor()+"."+version.patch();
+        int selected=-1;
+        if(version!=null&&version.build()>0)selected=labels.indexOf("Frame Editor "+semantic+" (Build "+version.build()+")");
+        if(selected<0)selected=version==null?0:labels.indexOf("Current development build ("+semantic+")");
+        if(selected<0)return "";
+        return text.substring(ends.get(selected),selected+1<labels.size()?starts.get(selected+1):text.length()).strip();
     }
     public static void whatsNew(Editor editor){
         var current=AppUpdater.current();String notes=current==null?bundledNotes():read().getProperty("notes.v"+current,bundledNotes());

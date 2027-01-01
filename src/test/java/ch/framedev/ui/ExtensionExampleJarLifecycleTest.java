@@ -1,0 +1,160 @@
+package ch.framedev.ui;
+
+import ch.framedev.config.Yaml;
+import ch.framedev.extensions.ProjectRunner;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.io.TempDir;
+import javax.swing.SwingUtilities;
+import javax.tools.ToolProvider;
+import java.awt.GraphicsEnvironment;
+import java.nio.file.*;
+import java.util.*;
+import java.util.concurrent.FutureTask;
+import java.util.jar.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+/** Compile the actual third-party example source/resources, load ServiceLoader JARs with the real host. */
+class ExtensionExampleJarLifecycleTest {
+    @TempDir static Path home;
+    private static String originalHome;
+    @BeforeAll static void configure() throws Exception {
+        originalHome=System.getProperty("user.home");
+        try{
+            System.setProperty("user.home",home.toString());
+            assertEquals(home.resolve(".framedev/editor").toAbsolutePath().normalize(),Yaml.HOME.toAbsolutePath().normalize(),
+                    "Refuse any editor setup outside the test-owned temporary profile");
+            Yaml.install();
+            Path settings=Yaml.HOME.resolve("settings.yml");
+            Files.writeString(settings,Files.readString(settings)
+                    .replace("autoUpdateLanguageServers: true","autoUpdateLanguageServers: false")
+                    .replace("languageServers: true","languageServers: false")
+                    .replace("autoUpdateExtensions: true","autoUpdateExtensions: false"));
+        }catch(Throwable failure){System.setProperty("user.home",originalHome);throw failure;}
+    }
+    @AfterAll static void restoreHome(){if(originalHome!=null)System.setProperty("user.home",originalHome);}
+
+    @Test void actualHelloAndLuaExampleJarsEnableDisableAndSwitchProfile(@TempDir Path work)throws Exception{
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        Assumptions.assumeTrue(ToolProvider.getSystemJavaCompiler()!=null);
+        Path directory=Files.createDirectories(Yaml.HOME.resolve("extensions"));
+        Path hello=compileExample(work,"hello-extension",directory.resolve("example-hello.jar"));
+        Path runner=compileExample(work,"runner-extension",directory.resolve("example-runner.jar"));
+        Path file=Files.writeString(work.resolve("example.hello"),"greet");
+        FutureTask<Void> task=new FutureTask<>(()->{
+            var editor=new Editor(new String[0]);
+            try{
+                var field=Editor.class.getDeclaredField("extensions");field.setAccessible(true);var host=(ExtensionHost)field.get(editor);
+                editor.open(file);String baseline=editor.current().language;
+                host.enableExtension(hello.getFileName().toString());host.enableExtension(runner.getFileName().toString());
+                assertEquals("Enabled",host.extensionStatus(hello.getFileName().toString()));
+                assertEquals("Enabled",host.extensionStatus(runner.getFileName().toString()));
+                assertEquals("HelloScript",editor.current().language);
+                var lua=editor.extensionRunners("lua");
+                assertEquals(1,lua.size());assertEquals("Sample Lua Runner",lua.getFirst().title());
+                assertEquals(Set.of(ProjectRunner.Mode.RUN,ProjectRunner.Mode.BUILD),lua.getFirst().modes());
+                assertEquals("lua-project",lua.getFirst().runner().descriptor().projectTypes().getFirst().id());
+                String action="extension.demo.hello.hello";
+                editor.current().area.setCaretPosition(editor.current().area.getText().length());
+                editor.actions.get(action).actionPerformed(null);
+                assertTrue(editor.current().area.getText().contains("Hello from a Frame extension!"));
+                editor.actions.get("extension.demo.hello.panel").actionPerformed(null);
+                editor.actions.get("extension.demo.hello.console").actionPerformed(null);
+                String dirty=editor.current().area.getText();
+                host.createProfile("No example JARs",false);
+                assertFalse(editor.actions.containsKey(action));assertTrue(editor.extensionRunners("lua").isEmpty());
+                assertEquals(baseline,editor.current().language);assertEquals(dirty,editor.current().area.getText());
+                assertTrue(editor.current().dirty);
+                host.selectProfile("Default");
+                assertEquals("HelloScript",editor.current().language);assertTrue(editor.actions.containsKey(action));
+                assertEquals(1,editor.extensionRunners("lua").size());
+                host.disableExtension(hello.getFileName().toString());host.disableExtension(runner.getFileName().toString());
+                assertFalse(editor.actions.containsKey(action));assertTrue(editor.extensionRunners("lua").isEmpty());
+                assertEquals(baseline,editor.current().language);assertEquals(dirty,editor.current().area.getText());
+                host.enableExtension(hello.getFileName().toString());
+                assertTrue(editor.actions.containsKey(action));assertEquals("HelloScript",editor.current().language);
+                host.uninstallExtension(hello.getFileName().toString());host.uninstallExtension(runner.getFileName().toString());
+                assertFalse(Files.exists(hello));assertFalse(Files.exists(runner));
+                assertFalse(editor.actions.containsKey(action));assertTrue(editor.extensionRunners("lua").isEmpty());
+                assertEquals(dirty,editor.current().area.getText());
+            }finally{editor.dispose();}
+            return null;
+        });
+        SwingUtilities.invokeAndWait(task);task.get();
+    }
+    @Test void providerCompiledAgainstLegacyApiSubsetLinksToCurrentHost(@TempDir Path work)throws Exception{
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        Assumptions.assumeTrue(ToolProvider.getSystemJavaCompiler()!=null);
+        Path source=Files.createDirectories(work.resolve("legacy")),classes=Files.createDirectory(work.resolve("classes"));
+        Path context=Files.writeString(source.resolve("ExtensionContext.java"),"""
+                package ch.framedev.extensions;
+                public interface ExtensionContext {
+                    void registerCommand(String id,String title,Runnable action);
+                    void replaceSelection(String text);
+                    void status(String text);
+                }
+                """);
+        Path contract=Files.writeString(source.resolve("FrameExtension.java"),"""
+                package ch.framedev.extensions;
+                public interface FrameExtension extends AutoCloseable {
+                    String id(); String name();
+                    default int apiVersion(){return 1;}
+                    void activate(ExtensionContext context) throws Exception;
+                    default void close() throws Exception {}
+                }
+                """);
+        Path provider=Files.writeString(source.resolve("LegacyProvider.java"),"""
+                package legacy;
+                import ch.framedev.extensions.*;
+                public class LegacyProvider implements FrameExtension {
+                    public String id(){return "fixture.legacy-api";}
+                    public String name(){return "Legacy API example";}
+                    public void activate(ExtensionContext context){
+                        context.registerCommand("insert","Insert legacy text",()->context.replaceSelection("legacy binary"));
+                    }
+                }
+                """);
+        // Compile against a minimal old API-1 contract, rather than today's SDK.
+        assertEquals(0,ToolProvider.getSystemJavaCompiler().run(null,null,null,"--release","25","-classpath",source.toString(),
+                "-d",classes.toString(),context.toString(),contract.toString(),provider.toString()));
+        Path jar=Files.createDirectories(Yaml.HOME.resolve("extensions")).resolve("legacy-example.jar");
+        try(var archive=new JarOutputStream(Files.newOutputStream(jar))){
+            // Ship only the provider, never the SDK stubs.
+            archive.putNextEntry(new JarEntry("legacy/LegacyProvider.class"));Files.copy(classes.resolve("legacy/LegacyProvider.class"),archive);archive.closeEntry();
+            archive.putNextEntry(new JarEntry("META-INF/services/ch.framedev.extensions.FrameExtension"));archive.write("legacy.LegacyProvider".getBytes(java.nio.charset.StandardCharsets.UTF_8));archive.closeEntry();
+            archive.putNextEntry(new JarEntry("META-INF/frame-editor/extension.properties"));
+            archive.write(("id=fixture.legacy-api\nversion=1.0.0\nauthor=Fixture\nminFrameVersion=1.0.3\nmaxFrameVersion=2.0.0\nminApiVersion=1\nmaxApiVersion=2\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));archive.closeEntry();
+        }
+        FutureTask<Void> task=new FutureTask<>(()->{
+            var editor=new Editor(new String[0]);
+            try {
+                var field=Editor.class.getDeclaredField("extensions");field.setAccessible(true);var host=(ExtensionHost)field.get(editor);
+                editor.open(null);host.enableExtension(jar.getFileName().toString());
+                assertEquals("Enabled",host.extensionStatus(jar.getFileName().toString()));
+                String action="extension.fixture.legacy-api.insert";editor.actions.get(action).actionPerformed(null);
+                assertEquals("legacy binary",editor.current().area.getText());
+                host.disableExtension(jar.getFileName().toString());assertFalse(editor.actions.containsKey(action));
+                host.uninstallExtension(jar.getFileName().toString());assertFalse(Files.exists(jar));
+            }finally{editor.dispose();}
+            return null;
+        });
+        SwingUtilities.invokeAndWait(task);task.get();
+    }
+    private static Path compileExample(Path work,String module,Path jar)throws Exception{
+        Path base=Path.of("examples",module,"src/main"),classes=Files.createDirectory(work.resolve(module+"-classes"));
+        assertTrue(Files.isDirectory(base.resolve("java")),"Example source must be present");
+        var args=new ArrayList<>(List.of("--release","25","-cp",System.getProperty("java.class.path"),"-d",classes.toString()));
+        try(var sources=Files.walk(base.resolve("java"))){
+            sources.filter(p->p.toString().endsWith(".java")).map(Path::toString).forEach(args::add);
+        }
+        assertEquals(0,ToolProvider.getSystemJavaCompiler().run(null,null,null,args.toArray(String[]::new)));
+        try(var out=new JarOutputStream(Files.newOutputStream(jar))){
+            for(Path folder:List.of(classes,base.resolve("resources")))try(var files=Files.walk(folder)){
+                for(Path file:files.filter(Files::isRegularFile).toList()){
+                    out.putNextEntry(new JarEntry(folder.relativize(file).toString().replace('\\','/')));
+                    Files.copy(file,out);out.closeEntry();
+                }
+            }
+        }
+        return jar;
+    }
+}

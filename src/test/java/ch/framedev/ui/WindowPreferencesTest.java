@@ -92,6 +92,14 @@ class WindowPreferencesTest {
         assertFalse(WindowPreferences.nativeCascade(saved, new Rectangle(3821, 490, 850, 620)));
         assertFalse(WindowPreferences.nativeCascade(saved, new Rectangle(3780, 433, 850, 620)));
     }
+    @Test void kdeWaylandDetectionDoesNotEnableOtherCompositors() {
+        assertTrue(WindowPreferences.isKdeWayland("KDE", "wayland"));
+        assertTrue(WindowPreferences.isKdeWayland("Plasma:KDE", "WAYLAND"));
+        assertFalse(WindowPreferences.isKdeWayland("KDE", "x11"));
+        assertFalse(WindowPreferences.isKdeWayland("GNOME", "wayland"));
+        assertFalse(WindowPreferences.isKdeWayland(null, "wayland"));
+        assertFalse(WindowPreferences.isKdeWayland("KDE", null));
+    }
     @Test void atomicPreferencesAndCorruptionFallback() throws Exception {
         Path file = temporary.resolve(WindowPreferences.FILE);
         var first = state(new Rectangle(-1450, 120, 900, 600), true, 6, -4, 300, LEFT);
@@ -244,6 +252,24 @@ class WindowPreferencesTest {
                 Thread.sleep(40);
             } while (System.nanoTime() < deadline);
             assertEquals(normal.get(), actual.get());
+            // First equality can be AWT's tentative bounds before the window
+            // manager completes its asynchronous initial native transition.
+            Thread.sleep(350);
+            SwingUtilities.invokeAndWait(() -> actual.set(reopened.get().getBounds()));
+            assertEquals(normal.get(), actual.get(), "settled native restore must preserve saved bounds");
+            // A later normal resize must not get overridden by startup restore.
+            Dimension laterSize = new Dimension(normal.get().width - 70, normal.get().height - 40);
+            SwingUtilities.invokeAndWait(() -> reopened.get().setSize(laterSize));
+            deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            do {
+                SwingUtilities.invokeAndWait(() -> actual.set(reopened.get().getBounds()));
+                if (laterSize.equals(actual.get().getSize())) break;
+                Thread.sleep(40);
+            } while (System.nanoTime() < deadline);
+            assertEquals(laterSize, actual.get().getSize());
+            Thread.sleep(650);
+            SwingUtilities.invokeAndWait(() -> actual.set(reopened.get().getBounds()));
+            assertEquals(laterSize, actual.get().getSize(), "startup repair must not force later resizes");
             // Explicit edits to configured default dimensions still take effect;
             // routine theme/reload above must not accidentally apply them.
             int chosenWidth = Math.min(900, work.width);

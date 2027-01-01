@@ -15,7 +15,7 @@ Optional native language servers and SDKs downloaded into the local tools direct
 Optional CPython 3.13.18 builds from Astral python-build-standalone, release 20261215: https://github.com/astral-sh/python-build-standalone/releases/tag/20261215
 Python Software Foundation License and original dependency notices are retained in the downloaded runtime. Not bundled in Frame Editor or installed globally.
 
-CommonMark Java 0.24.0 and CommonMark Java GFM Tables (commonmark-ext-gfm-tables 0.24.0): BSD 2-Clause License.
+CommonMark Java 0.24.0 and CommonMark Java extensions (GFM tables, GFM strikethrough, task-list items, autolink, footnotes; all 0.24.0): BSD 2-Clause License.
 Official source: https://github.com/commonmark/commonmark-java
 
 Copyright (c) 2015, Atlassian Pty Ltd
@@ -41,3 +41,33 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+org.nibor.autolink:autolink 0.11.0: MIT License.
+Official source: https://github.com/robinst/autolink-java
+
+The MIT License (MIT)
+
+Copyright (c) 2015 Robin Stocker
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Optional active website preview embeds OpenJFX 25.0.5.1 (GPL version 2 with the Classpath Exception; individual bundled native libraries retain their original licenses). Unmodified upstream license and third-party notice texts from the official 25.0.5.1 SDK are included at META-INF/frame-editor/openjfx-legal/ in the Frame Editor JAR.
+Corresponding upstream source: https://github.com/openjdk/jfx25u/tree/66692302df426ed26782d7f2afacf21dcda71316
+SDK notice source: https://download2.gluonhq.com/openjfx/25.0.5.1/openjfx-25.0.5.1_windows-x64_bin-sdk.zip
+SDK SHA256: 155946983c989d427a32f5cb026f74f777dd3f573a14e8a3232a2d4954bcc021

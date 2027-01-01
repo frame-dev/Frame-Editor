@@ -98,14 +98,14 @@ class CoreFormatterEditorTest {
             Path java=Files.writeString(project.resolve("Main.java"),"class Main {}");
             Path text=Files.writeString(project.resolve("notes.txt"),"text");
             DocumentTab one=edt(()->{editor.open(y1);assertEquals("Spaces: 2",editor.indentation.getText());return editor.current();});
-            DocumentTab two=edt(()->{editor.open(y2);chooseWidth(editor,"1 space");assertEquals("Spaces: 1",editor.indentation.getText());
+            DocumentTab two=edt(()->{editor.open(y2);chooseWidth(editor,"7 spaces");assertEquals("Spaces: 7",editor.indentation.getText());assertTrue(editor.current().area.getTabsEmulated());assertEquals(7,one.area.getTabSize());chooseWidth(editor,"1 space");assertEquals("Spaces: 1",editor.indentation.getText());
                 assertEquals(1,one.area.getTabSize());assertEquals(1,editor.current().area.getTabSize());return editor.current();});
             try (var result = new FormatObservation(editor,false)) {
                 edt(()->{editor.select(one);editor.actions.get("format").actionPerformed(null);return null;});
                 await(()->one.dirty&&result.saw("Formatted"),"One-space YAML format failed");
             }
             String formattedYaml=edt(one.area::getText); assertTrue(formattedYaml.contains("\n nested:\n  enabled: true"),formattedYaml);
-            edt(()->{editor.open(xml);assertEquals("Spaces: 2",editor.indentation.getText());chooseWidth(editor,"3 spaces");assertEquals("Spaces: 3",editor.indentation.getText());return null;});
+            edt(()->{editor.open(xml);assertEquals("Spaces: 2",editor.indentation.getText());chooseWidth(editor,"8 columns");assertEquals("Tabs: 8",editor.indentation.getText());assertFalse(editor.current().area.getTabsEmulated());chooseWidth(editor,"3 spaces");assertEquals("Spaces: 3",editor.indentation.getText());return null;});
             DocumentTab xmlTab=edt(editor::current);
             try (var result = new FormatObservation(editor,false)) {
                 edt(()->{editor.actions.get("format").actionPerformed(null);return null;});
@@ -128,6 +128,9 @@ class CoreFormatterEditorTest {
         var path=MenuSelectionManager.defaultManager().getSelectedPath();
         assertTrue(path.length>0,"Indentation popup did not open");
         var menu=(JPopupMenu)path[0].getComponent();
+        for(var component:menu.getComponents())if(component instanceof JMenu sub){
+            for(var nested:sub.getMenuComponents())if(nested instanceof JMenuItem item&&label.equals(item.getText())){item.doClick();menu.setVisible(false);return;}
+        }
         for(var component:menu.getComponents())if(component instanceof JMenuItem item&&label.equals(item.getText())){
             item.doClick();menu.setVisible(false);return;
         }

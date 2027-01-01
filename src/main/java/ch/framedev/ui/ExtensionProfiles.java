@@ -1,6 +1,7 @@
 package ch.framedev.ui;
 
 import ch.framedev.editor.TextFileIO;
+import ch.framedev.config.ProfilePreferences;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -23,13 +24,15 @@ final class ExtensionProfiles {
     private final Path file;
     private String active;
     private Map<String, Map<String, String>> profiles;
+    private Map<String,ProfilePreferences> preferences;
     private TextFileIO.Version expected;
 
     private ExtensionProfiles(Path file, String active, Map<String, Map<String, String>> profiles,
-                              TextFileIO.Version expected) {
+                              TextFileIO.Version expected, Map<String,ProfilePreferences> preferences) {
         this.file = file;
         this.active = active;
         this.profiles = profiles;
+        this.preferences = new LinkedHashMap<>(preferences);
         this.expected = expected;
     }
 
@@ -74,7 +77,15 @@ final class ExtensionProfiles {
                     profiles.put(name, map);
                 }
                 if (!profiles.containsKey(active)) throw new IllegalArgumentException("Missing active profile");
-                return new ExtensionProfiles(file, active, profiles, expected);
+                var preferences=new LinkedHashMap<String,ProfilePreferences>();
+                if(root.has("workbenchPreferences")){
+                    for(var entry:root.getAsJsonObject("workbenchPreferences").entrySet()){
+                        if(!profiles.containsKey(entry.getKey()))throw new IllegalArgumentException("Preferences for missing profile");
+                        var value=ProfilePreferences.fromJson(entry.getValue().getAsJsonObject());
+                        if(!value.isEmpty())preferences.put(entry.getKey(),value);
+                    }
+                }
+                return new ExtensionProfiles(file, active, profiles, expected,preferences);
             } catch (RuntimeException ex) {
                 throw new IOException("Invalid extension profiles.json; restore or repair it before enabling extensions.", ex);
             }
@@ -90,7 +101,7 @@ final class ExtensionProfiles {
         }
         var profiles = new LinkedHashMap<String, Map<String, String>>();
         profiles.put(DEFAULT, legacy);
-        var result = new ExtensionProfiles(file, DEFAULT, profiles, expected);
+        var result = new ExtensionProfiles(file, DEFAULT, profiles, expected,Map.of());
         result.commit(DEFAULT, profiles);
         return result;
     }
@@ -101,6 +112,21 @@ final class ExtensionProfiles {
     Map<String, String> enabled(String profile) {
         if (!profiles.containsKey(profile)) throw new IllegalArgumentException("Unknown profile: " + profile);
         return Collections.unmodifiableMap(profiles.get(profile));
+    }
+
+    ProfilePreferences preferences() { return preferences.getOrDefault(active,ProfilePreferences.EMPTY); }
+    ProfilePreferences preferences(String profile) {
+        if(!profiles.containsKey(profile))throw new IllegalArgumentException("Unknown profile: "+profile);
+        return preferences.getOrDefault(profile,ProfilePreferences.EMPTY);
+    }
+
+    void savePreferences(String expectedActive,ProfilePreferences expectedValue,ProfilePreferences edited)throws IOException {
+        if(!active.equals(expectedActive)||!preferences().equals(expectedValue))
+            throw new IOException("Active profile or its preferences changed; reopen Profile Preferences.");
+        var next=new LinkedHashMap<>(preferences);
+        if(edited.isEmpty())next.remove(active);else next.put(active,edited);
+        // Same short version-checked transaction as trust records; no extension enablement changes.
+        commit(active,copy(),next);
     }
 
     private LinkedHashMap<String, Map<String, String>> copy() {
@@ -115,7 +141,9 @@ final class ExtensionProfiles {
             throw new IllegalArgumentException("A profile with that name exists.");
         var next = copy();
         next.put(name, copyActive ? new LinkedHashMap<>(enabled()) : new LinkedHashMap<>());
-        commit(name, next);
+        var nextPreferences=new LinkedHashMap<>(preferences);
+        if(copyActive&&!preferences().isEmpty())nextPreferences.put(name,preferences());
+        commit(name,next,nextPreferences);
     }
 
     void rename(String name) throws IOException {
@@ -126,14 +154,19 @@ final class ExtensionProfiles {
             throw new IllegalArgumentException("A profile with that name exists.");
         var next = new LinkedHashMap<String, Map<String, String>>();
         profiles.forEach((p, enabled) -> next.put(p.equals(active) ? newName : p, new LinkedHashMap<>(enabled)));
-        commit(newName, next);
+        var nextPreferences=new LinkedHashMap<>(preferences);
+        ProfilePreferences renamed=nextPreferences.remove(active);
+        if(renamed!=null)nextPreferences.put(newName,renamed);
+        commit(newName,next,nextPreferences);
     }
 
     void deleteActive() throws IOException {
         if (profiles.size() == 1) throw new IllegalArgumentException("Keep at least one extension profile.");
         var next = copy();
         next.remove(active);
-        commit(next.keySet().iterator().next(), next);
+        var nextPreferences=new LinkedHashMap<>(preferences);
+        nextPreferences.remove(active);
+        commit(next.keySet().iterator().next(),next,nextPreferences);
     }
 
     void select(String name) throws IOException {
@@ -173,6 +206,10 @@ final class ExtensionProfiles {
     }
 
     private void commit(String newActive, Map<String, Map<String, String>> next) throws IOException {
+        commit(newActive,next,new LinkedHashMap<>(preferences));
+    }
+
+    private void commit(String newActive, Map<String, Map<String, String>> next,Map<String,ProfilePreferences> nextPreferences) throws IOException {
         var root = new JsonObject();
         root.addProperty("schema", 1);
         root.addProperty("active", newActive);
@@ -183,6 +220,11 @@ final class ExtensionProfiles {
             manifests.add(name, manifest);
         });
         root.add("profiles", manifests);
+        if(!nextPreferences.isEmpty()){
+            var workbench=new JsonObject();
+            nextPreferences.forEach((name,value)->workbench.add(name,value.toJson()));
+            root.add("workbenchPreferences",workbench);
+        }
         String manifest = new GsonBuilder().setPrettyPrinting().create().toJson(root) + "\n";
         // Serialize only the short commit across Frame windows/processes. A simple
         // version comparison alone has a race between rechecking and replacing the
@@ -207,6 +249,7 @@ final class ExtensionProfiles {
                 expected = written;
                 active = newActive;
                 profiles = next;
+                preferences = nextPreferences;
             }
         }
     }

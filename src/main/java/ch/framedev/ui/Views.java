@@ -3,13 +3,11 @@ package ch.framedev.ui;
 import static ch.framedev.config.InterfaceScale.px;
 
 import ch.framedev.config.Yaml;
+import ch.framedev.config.Platform;
 import ch.framedev.editor.DocumentTab;
 import ch.framedev.syntax.CodeArea;
 
-import org.commonmark.parser.Parser;
-import org.commonmark.renderer.html.HtmlRenderer;
-import org.jsoup.Jsoup;
-import org.jsoup.safety.Safelist;
+import ch.framedev.syntax.Formats;
 
 import java.awt.*;
 import java.awt.event.*;
@@ -27,8 +25,22 @@ final class Views {
     final JPanel container = new JPanel(new BorderLayout());
     final JSplitPane split = new JSplitPane();
     private final JPanel crumbs = new JPanel(new FlowLayout(FlowLayout.LEFT, 2, 2));
+    private final JPanel editorHeader = new JPanel(new BorderLayout(px(4),0));
+    private final JPanel previewModes = new JPanel(new FlowLayout(FlowLayout.TRAILING,px(2),0));
+    private final Map<PreviewMode,JToggleButton> modeButtons = new EnumMap<>(PreviewMode.class);
+    private final Map<DocumentTab,PreviewMode> documentModes = new IdentityHashMap<>();
+    private final JPanel previewCard = new JPanel(new BorderLayout());
+    private final JLabel previewTitle = new JLabel("Live preview");
+    private final JButton activeWebsite=new JButton("Run website (JS)");
+    private JScrollPane previewScroll;
+    private ActiveWebPreview web;
+    private Path approvedWebsiteRoot,approvedProjectRoot;
+    private final Timer websiteRefresh=new Timer(240,event->refreshWebsite());
+    enum PreviewMode { CODE, PREVIEW, SIDE }
+    private PreviewMode activeMode=PreviewMode.CODE;
     private final MiniMap map = new MiniMap();
-    private final JEditorPane html = new JEditorPane("text/html", "");
+    private MarkdownPreview.Pane html;
+    private ch.framedev.theme.Theme previewTheme;
     private final JSplitPane preview = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT);
     private final JPanel stages = new JPanel(new BorderLayout());
     private final Timer refresh = new Timer(240, a -> render());
@@ -40,6 +52,71 @@ final class Views {
     private Component dragging;
     private Point pressed;
     private long epoch;
+    private final Set<DocumentTab> pinned=Collections.newSetFromMap(new IdentityHashMap<>());
+    private boolean movingTabs;
+    private double dividerRatio=.5;
+    private Double pendingDivider;
+    boolean pinned(DocumentTab d){return pinned.contains(d);}
+    String tabTitle(DocumentTab d){return (pinned(d)?"[Pinned] ":"")+d.title();}
+    void removed(DocumentTab d){pinned.remove(d);documentModes.remove(d);if(web!=null&&web.watches(d.path))websiteRefresh.restart();}
+    double splitRatio(){return dividerRatio;}
+    void restoreDivider(double ratio){
+        dividerRatio=Double.isFinite(ratio)&&ratio>=.1&&ratio<=.9?ratio:.5;
+        pendingDivider=dividerRatio;
+        SwingUtilities.invokeLater(this::applyPendingDivider);
+    }
+    private void applyPendingDivider(){
+        if(pendingDivider==null||split.getParent()==null||!split.isShowing())return;
+        int size=split.getOrientation()==JSplitPane.HORIZONTAL_SPLIT?split.getWidth():split.getHeight();
+        if(size<=split.getDividerSize())return;
+        double requested=pendingDivider;
+        split.setDividerLocation(requested);
+        // Ignore the intermediate automatic divider updates during split creation.
+        dividerRatio=requested;
+        pendingDivider=null;
+    }    private int pinnedCount(JTabbedPane group){
+        int count=0;
+        while(count<group.getTabCount() && pinned(e.documents.get(group.getComponentAt(count))))count++;
+        return count;
+    }
+    void setPinned(DocumentTab d,boolean value){
+        if(d==null||!e.documents.containsValue(d)||pinned(d)==value)return;
+        var group=group(d);
+        if(value)pinned.add(d);else pinned.remove(d);
+        // Move the changed tab to the partition boundary while preserving all other order.
+        int index=0;
+        for(int i=0;i<group.getTabCount();i++){
+            var tab=e.documents.get(group.getComponentAt(i));
+            if(tab!=d && pinned(tab))index++;
+        }
+        move(d,group,index);
+        e.sessions.changed();
+    }
+    private void selectAdjacent(int delta){
+        if(active.getTabCount()==0)return;
+        active.setSelectedIndex(Math.floorMod(active.getSelectedIndex()+delta,active.getTabCount()));
+        var d=e.current();if(d!=null)d.area.requestFocusInWindow();
+    }
+    private void moveAdjacent(int delta){
+        var d=e.current();if(d==null)return;
+        var group=group(d);int position=group.indexOfComponent(d.pane),next=position+delta;
+        if(next<0||next>=group.getTabCount())return;
+        if(pinned(d)!=pinned(e.documents.get(group.getComponentAt(next))))return;
+        move(d,group,next);
+    }
+    private void focusOtherGroup(){
+        var target=active==e.tabs?other:e.tabs;
+        if(target.getTabCount()==0)return;
+        var d=e.documents.get(target.getSelectedComponent());if(d!=null){e.select(d);d.area.requestFocusInWindow();}
+    }
+    private void moveOtherGroup(){
+        var d=e.current();if(d==null)return;
+        if(split.getParent()==null){
+            if(active.getTabCount()<2){e.status.setText("Open another file before moving to a new group");return;}
+            split(JSplitPane.HORIZONTAL_SPLIT,true);return;
+        }
+        move(d,active==e.tabs?other:e.tabs,-1);collapse();
+    }
 
     Views(Editor e) {
         this.e = e;
@@ -47,9 +124,18 @@ final class Views {
         refresh.setRepeats(false);
         minimapRefresh.setRepeats(false);
         split.setResizeWeight(.5);
+        split.addComponentListener(new ComponentAdapter(){
+            @Override public void componentResized(ComponentEvent event){SwingUtilities.invokeLater(Views.this::applyPendingDivider);}
+            @Override public void componentShown(ComponentEvent event){SwingUtilities.invokeLater(Views.this::applyPendingDivider);}
+        });
+        split.addPropertyChangeListener(JSplitPane.DIVIDER_LOCATION_PROPERTY,event->{
+            if(pendingDivider!=null||split.getParent()==null||!split.isShowing())return;
+            int available=(split.getOrientation()==JSplitPane.HORIZONTAL_SPLIT?split.getWidth():split.getHeight())-split.getDividerSize();
+            if(available<=0)return;
+            double ratio=(double)split.getDividerLocation()/available;
+            if(ratio>=.1&&ratio<=.9){dividerRatio=ratio;e.sessions.changed();}
+        });
         preview.setResizeWeight(.55);
-        html.setEditable(false);
-        html.putClientProperty(JEditorPane.HONOR_DISPLAY_PROPERTIES, true);
         container.addComponentListener(
                 new ComponentAdapter() {
                     public void componentResized(ComponentEvent ev) {
@@ -57,11 +143,24 @@ final class Views {
                     }
                 });
         crumbs.setBorder(BorderFactory.createEmptyBorder(px(3), px(8), px(3), px(8)));
-        preview.setRightComponent(new JScrollPane(html));
+        var buttons = new ButtonGroup();
+        for (var mode : PreviewMode.values()) {
+            String title=switch(mode){case CODE->"Code";case PREVIEW->"Preview";case SIDE->"Side by side";};
+            var button=new JToggleButton(title);button.setName("editorPreviewMode"+mode.name());
+            button.putClientProperty("JButton.buttonType","roundRect");button.setMargin(new Insets(px(2),px(6),px(2),px(6)));
+            button.getAccessibleContext().setAccessibleName(switch(mode){case CODE->"Code only";case PREVIEW->"Preview only";case SIDE->"Code and preview side by side";});
+            button.addActionListener(event->setMode(mode));buttons.add(button);previewModes.add(button);modeButtons.put(mode,button);
+        }
+        modeButtons.get(PreviewMode.CODE).setSelected(true);previewModes.setVisible(false);
+        previewTitle.setName("editorLivePreviewTitle");previewTitle.setBorder(BorderFactory.createEmptyBorder(px(5),px(9),px(5),px(9)));
+        previewTitle.getAccessibleContext().setAccessibleName("Live preview title");
+        var previewHeader=new JPanel(new BorderLayout());previewHeader.add(previewTitle);activeWebsite.setName("runActiveWebsitePreview");activeWebsite.setVisible(false);activeWebsite.addActionListener(event->toggleActiveWebsite());previewHeader.add(activeWebsite,BorderLayout.EAST);
+        previewCard.add(previewHeader,BorderLayout.NORTH);
+        if(!deferHiddenPreview(Platform.MAC,java.io.File.separatorChar))ensurePreviewPane();
         stages.add(e.tabs);
-        container.add(crumbs, BorderLayout.NORTH);
+        editorHeader.add(crumbs);editorHeader.add(previewModes,BorderLayout.EAST);container.add(editorHeader,BorderLayout.NORTH);
         container.add(stages);
-        container.add(map, BorderLayout.EAST);
+        container.add(map, BorderLayout.EAST);websiteRefresh.setRepeats(false);
     }
 
     void register() {
@@ -69,32 +168,20 @@ final class Views {
         a.register("splitRight", "Split right", () -> split(JSplitPane.HORIZONTAL_SPLIT, true));
         a.register("splitDown", "Split below", () -> split(JSplitPane.VERTICAL_SPLIT, true));
         a.register("unsplit", "Merge editor groups", this::merge);
-        a.register(
-                "preview",
-                "Toggle live preview",
-                () -> {
-                    showing = !showing;
-                    epoch++;
-                    if (!showing) refresh.stop();
-                    if (showing) {
-                        preview.setLeftComponent(stages);
-                        container.add(preview);
-                        SwingUtilities.invokeLater(() -> preview.setDividerLocation(.55));
-                        render();
-                    } else {
-                        preview.setLeftComponent(null);
-                        container.remove(preview);
-                        container.add(stages);
-                    }
-                    fit();
-                    container.revalidate();
-                    container.repaint();
-                });
+        a.register("pinTab","Pin / unpin current tab",()->{var d=e.current();if(d!=null)setPinned(d,!pinned(d));});
+        a.register("nextTab","Next editor tab",()->selectAdjacent(1));
+        a.register("previousTab","Previous editor tab",()->selectAdjacent(-1));
+        a.register("moveTabLeft","Move tab left",()->moveAdjacent(-1));
+        a.register("moveTabRight","Move tab right",()->moveAdjacent(1));
+        a.register("focusOtherGroup","Focus other editor group",this::focusOtherGroup);
+        a.register("moveOtherGroup","Move current tab to other group",this::moveOtherGroup);
+        a.register("preview", "Toggle live preview", () -> setMode(activeMode==PreviewMode.CODE?PreviewMode.SIDE:PreviewMode.CODE));
         a.register("icons", "File icons…", this::icons);
         a.register(
                 "clearCarets",
                 "Clear extra cursors",
                 () -> ((CodeArea) e.current().area).clearCarets());
+        a.register("focusBreadcrumbs","Focus file breadcrumbs",()->{if(crumbs.isShowing())for(var c:crumbs.getComponents())if(c instanceof JButton b){b.requestFocusInWindow();break;}});
         toggle("rainbow", "Rainbow brackets");
         toggle("guides", "Indent guides");
         toggle("minimap", "Minimap");
@@ -114,16 +201,32 @@ final class Views {
                 });
     }
 
-    void theme() {
+    void theme(ch.framedev.theme.Theme theme) {
         map.invalidateImage();
         SwingUtilities.updateComponentTreeUI(container);
         if (preview.getParent() == null) SwingUtilities.updateComponentTreeUI(preview);
         if (other.getParent() == null) SwingUtilities.updateComponentTreeUI(other);
+        if(previewCard.getParent()==null)SwingUtilities.updateComponentTreeUI(previewCard);
         var bg = UIManager.getColor("Frame.canvas");
-        crumbs.setBackground(bg);
-        html.setBackground(bg);
-        html.setForeground(UIManager.getColor("Label.foreground"));
-        html.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, px(15)));
+        crumbs.setBackground(bg);editorHeader.setBackground(bg);previewModes.setBackground(bg);
+        previewTheme=theme;
+        if(html!=null)html.palette(theme);
+        updatePreviewControls(e.current());
+    }
+
+    // Paired measurements confirmed a startup benefit on Windows/macOS; Linux
+    // first use regressed without a reliable startup win, so retain eager readiness.
+    static boolean deferHiddenPreview(boolean mac,char separator) {return mac||separator=='\\';}
+
+    /** The hidden preview does not parse HTML/style sheets until explicitly opened on measured platforms. */
+    private void ensurePreviewPane() {
+        if(html!=null)return;
+        html=new MarkdownPreview.Pane();
+        var theme=previewTheme!=null?previewTheme:e.config==null?null:e.config.theme;
+        if(theme!=null)html.palette(theme);
+        previewScroll=new JScrollPane(html);previewScroll.setName("editorLivePreviewScroll");
+        previewScroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED);
+        previewCard.add(previewScroll,BorderLayout.CENTER);
     }
 
     private void fit() {
@@ -137,7 +240,7 @@ final class Views {
         for (String key : List.of("minimap", "breadcrumbs", "guides", "rainbow"))
             e.actions.get(key).putValue(Action.SELECTED_KEY, prefs.flag(key));
         fit();
-        crumbs.setVisible(prefs.flag("breadcrumbs"));
+        crumbs.setVisible(prefs.flag("breadcrumbs"));updatePreviewControls(e.current());
         Glyph.custom = e.config.icons;
         for (var d : e.documents.values())
             group(d).setIconAt(
@@ -191,13 +294,16 @@ final class Views {
                 "JTabbedPane.tabCloseCallback",
                 (java.util.function.IntConsumer)
                         i -> {
+                            if(i<0||i>=group.getTabCount())return;
+                            var tab=e.documents.get(group.getComponentAt(i));
+                            if(pinned(tab)){e.status.setText("Pinned tab: unpin it or choose Close explicitly");return;}
                             active = group;
                             group.setSelectedIndex(i);
                             e.actions.get("close").actionPerformed(null);
                         });
         group.addChangeListener(
                 a -> {
-                    if (e.backgroundInteractiveOpen()) return;
+                    if (e.backgroundInteractiveOpen() || movingTabs) return;
                     if (group.getSelectedIndex() >= 0) active = group;
                     e.status();
                 });
@@ -237,6 +343,23 @@ final class Views {
                         }
                     }
                 };
+        group.addMouseListener(new MouseAdapter(){
+            private void menu(MouseEvent event){
+                if(!event.isPopupTrigger())return;
+                int i=group.indexAtLocation(event.getX(),event.getY());
+                if(i<0)return;
+                var d=e.documents.get(group.getComponentAt(i));if(d==null)return;
+                e.select(d);
+                var popup=new JPopupMenu();
+                var pin=new JMenuItem(pinned(d)?"Unpin tab":"Pin tab");
+                pin.addActionListener(a->setPinned(d,!pinned(d)));popup.add(pin);
+                for(String id:List.of("moveTabLeft","moveTabRight","moveOtherGroup","focusOtherGroup","close"))
+                    popup.add(new JMenuItem(e.actions.get(id)));
+                popup.show(group,event.getX(),event.getY());
+            }
+            public void mousePressed(MouseEvent e){menu(e);}
+            public void mouseReleased(MouseEvent e){menu(e);}
+        });
         group.addMouseListener(drag);
         group.addMouseMotionListener(drag);
     }
@@ -255,21 +378,20 @@ final class Views {
     }
 
     void move(DocumentTab d, JTabbedPane dest, int index) {
-        var from = group(d);
-        int old = from.indexOfComponent(d.pane);
-        var icon = from.getIconAt(old);
-        var tip = from.getToolTipTextAt(old);
-        from.remove(d.pane);
-        dest.insertTab(
-                d.title(),
-                icon,
-                d.pane,
-                tip,
-                index < 0 ? dest.getTabCount() : Math.min(index, dest.getTabCount()));
-        e.select(d);
-        d.area.requestFocusInWindow();
+        if(d==null)return;
+        var from=group(d);int old=from.indexOfComponent(d.pane);if(old<0)return;
+        var icon=from.getIconAt(old);var tip=from.getToolTipTextAt(old);
+        movingTabs=true;
+        try{
+            from.remove(d.pane);
+            int boundary=pinnedCount(dest);
+            int desired=index<0?dest.getTabCount():Math.clamp(index,0,dest.getTabCount());
+            desired=pinned(d)?Math.min(desired,boundary):Math.max(desired,boundary);
+            dest.insertTab(tabTitle(d),icon,d.pane,tip,desired);
+            dest.setSelectedComponent(d.pane);
+        }finally{movingTabs=false;}
+        e.select(d);d.area.requestFocusInWindow();e.sessions.changed();
     }
-
     void split(int orientation, boolean relocate) {
         split.setOrientation(orientation);
         if (split.getParent() == null) {
@@ -280,7 +402,8 @@ final class Views {
         }
         stages.revalidate();
         stages.repaint();
-        SwingUtilities.invokeLater(() -> split.setDividerLocation(.5));
+        restoreDivider(dividerRatio);
+        e.sessions.changed();
         if (!relocate) {
             active = other;
             return;
@@ -310,21 +433,26 @@ final class Views {
         }
         active = e.tabs;
         if (current != null) e.select(current);
+        e.sessions.changed();
     }
 
     void refresh() {
         var d = e.current();
+        if(web!=null&&!Objects.equals(approvedProjectRoot,e.selectedProjectDirectory()))stopActiveWebsite();
+        updatePreviewControls(d);
         if (d == null) {
-            visible = null;
+            visible = null;path=null;crumbs.removeAll();applyMode(web!=null?activeMode:PreviewMode.CODE,false);
             return;
         }
-        if (visible == d && Objects.equals(path, d.path)) return;
+        var wanted=web!=null?activeMode:supportsPreview(d)?documentModes.getOrDefault(d,PreviewMode.CODE):PreviewMode.CODE;
+        boolean selectionChanged=visible!=d||!Objects.equals(path,d.path);
+        if(!selectionChanged){if(wanted!=activeMode)applyMode(wanted,true);return;}
         visible = d;
         path = d.path;
         crumbs.removeAll();
         if (path != null) {
             Path root = e.explorer.directory();
-            if (!path.startsWith(root)) root = path.getParent();
+            if (root==null || !path.startsWith(root)) root = path.getParent();
             Path cursor = root;
             crumb(root);
             for (Path part : root.relativize(path)) {
@@ -335,7 +463,110 @@ final class Views {
         }
         crumbs.revalidate();
         crumbs.repaint();
-        changed(d);
+        epoch++;if(map.isShowing()&&!minimapRefresh.isRunning())minimapRefresh.start();applyMode(wanted,true);
+    }
+
+    static boolean markdown(DocumentTab d){
+        if(d==null)return false;
+        String ext=d.path==null?"":Formats.extension(d.path.getFileName().toString());
+        return "MARKDOWN".equalsIgnoreCase(d.language)||Set.of("md","markdown","mkd","mdown").contains(ext);
+    }
+    private boolean supportsPreview(DocumentTab d){
+        if(d==null)return false;
+        String ext=d.path==null?"":Formats.extension(d.path.getFileName().toString());
+        return web!=null||markdown(d)||websiteDocument(d)!=null;
+    }
+    private static String extension(DocumentTab d){return d==null||d.path==null?"":Formats.extension(d.path.getFileName().toString());}
+    private static boolean websiteHtml(DocumentTab tab){return tab!=null&&tab.path!=null&&Set.of("html","htm","xhtml").contains(extension(tab));}
+    private DocumentTab websiteDocument(DocumentTab d){
+        if(websiteHtml(d))return d;
+        if(d==null||d.path==null||!Set.of("css","js","mjs").contains(extension(d)))return null;
+        Path target=d.path.toAbsolutePath().normalize();
+        for(var tab:e.documents.values())if(websiteHtml(tab)&&tab.area.getDocument().getLength()<=500_000){
+            try{for(var link:org.jsoup.Jsoup.parse(tab.area.getText()).select("link[href],script[src]")){
+                var uri=java.net.URI.create(link.hasAttr("href")?link.attr("href"):link.attr("src"));
+                if(!uri.isAbsolute()&&uri.getAuthority()==null&&uri.getPath()!=null&&!uri.getPath().isBlank()&&!Path.of(uri.getPath()).isAbsolute()&&target.equals(tab.path.toAbsolutePath().getParent().resolve(uri.getPath()).normalize()))return tab;
+            }}catch(RuntimeException ignored){}
+        }return null;
+    }
+    void stopActiveWebsite(){
+        websiteRefresh.stop();
+        if(web!=null){epoch++;web.close();previewCard.remove(web);web=null;if(previewScroll!=null)previewCard.add(previewScroll,BorderLayout.CENTER);}
+        approvedWebsiteRoot=null;approvedProjectRoot=null;activeWebsite.setText("Run website (JS)");updatePreviewControls(e.current());previewCard.revalidate();previewCard.repaint();
+        if(!disposed&&showing){var document=e.current();if(!supportsPreview(document))applyMode(PreviewMode.CODE,true);else{previewTitle.setText("Live preview: "+document.title());render();}}
+    }
+    private void toggleActiveWebsite(){
+        if(web!=null){stopActiveWebsite();return;}
+        var document=websiteDocument(e.current());if(document==null)return;
+        Path root=e.selectedProjectDirectory();if(root==null)root=document.path.toAbsolutePath().getParent();
+        if(JOptionPane.showConfirmDialog(container,"Run HTML, CSS and JavaScript from this trusted website root?\n"+root+"\n\nOnly allowlisted local site files will be served. JavaScript may attempt network requests; this is not a guaranteed network sandbox. Never run untrusted sites. Approval lasts only for this preview session.","Run trusted local website",JOptionPane.OK_CANCEL_OPTION,JOptionPane.WARNING_MESSAGE)!=JOptionPane.OK_OPTION)return;
+        startActiveWebsite(root,document);
+    }
+    /** Called after explicit Run consent; synthetic integration tests use this hook. */
+    void startActiveWebsite(Path root,DocumentTab document){
+        if(web!=null||document==null||!websiteHtml(document))return;
+        try{
+            epoch++;web=new ActiveWebPreview(root);var opened=web;
+            opened.engine().whenComplete((engine,failure)->{if(failure!=null)SwingUtilities.invokeLater(()->{if(web==opened){stopActiveWebsite();e.status.setText("Active website engine failed to start.");}});});
+            approvedWebsiteRoot=root.toAbsolutePath().normalize();approvedProjectRoot=e.selectedProjectDirectory();
+            if(previewScroll!=null)previewCard.remove(previewScroll);previewCard.add(web,BorderLayout.CENTER);activeWebsite.setText("Stop website (JS)");
+            previewTitle.setText("Active website (JavaScript on)");
+            updatePreviewControls(e.current());previewCard.revalidate();previewCard.repaint();
+            web.load(document.path,websiteBuffers());
+        }catch(Exception|LinkageError failure){stopActiveWebsite();e.status.setText("Active website preview is unavailable: "+failure.getClass().getSimpleName());}
+    }
+    private Map<Path,String> websiteBuffers(){
+        Map<Path,String> buffers=new LinkedHashMap<>();
+        for(var tab:e.documents.values())if(tab.path!=null&&Set.of("html","htm","xhtml","css","js","mjs").contains(extension(tab))&&tab.area.getDocument().getLength()<=ActiveWebSite.MAX_TEXT&&buffers.size()<ActiveWebSite.MAX_BUFFERS)buffers.put(tab.path,tab.area.getText());
+        return buffers;
+    }
+    private void refreshWebsite(){
+        if(web==null)return;
+        if(!Objects.equals(approvedProjectRoot,e.selectedProjectDirectory())){stopActiveWebsite();return;}
+        web.update(websiteBuffers());
+    }
+    private void updatePreviewControls(DocumentTab document){
+        boolean enabled=supportsPreview(document);previewModes.setVisible(enabled);
+        activeWebsite.setVisible(showing&&(web!=null||websiteDocument(document)!=null));
+        var action=e.actions.get("preview");String key=action==null?"":Workspace.shortcut(action);
+        for(var entry:modeButtons.entrySet()){
+            String label=switch(entry.getKey()){case CODE->"Show source code only";case PREVIEW->"Show live rendered preview only";case SIDE->"Show source and live preview side by side";};
+            entry.getValue().setToolTipText(key.isBlank()?label:label+" (toggle live preview: "+key+")");
+        }
+        editorHeader.setVisible(crumbs.isVisible()||enabled);
+    }
+    private void setMode(PreviewMode mode){
+        var document=e.current();if(!supportsPreview(document)){
+            e.status.setText("Live preview is available for Markdown and HTML documents.");return;
+        }
+        documentModes.put(document,mode);applyMode(mode,false);
+    }
+    private void applyMode(PreviewMode mode,boolean selectionChanged){
+        boolean modeChanged=activeMode!=mode;
+        activeMode=mode;showing=mode!=PreviewMode.CODE;
+        var button=modeButtons.get(mode);if(button!=null)button.setSelected(true);
+        var action=e.actions.get("preview");if(action!=null)action.putValue(Action.SELECTED_KEY,showing);
+        if(!modeChanged&&!selectionChanged)return;
+
+        activeWebsite.setVisible(showing&&(web!=null||websiteDocument(e.current())!=null));
+        epoch++;refresh.stop();
+        if(modeChanged){
+            var layout=(BorderLayout)container.getLayout();Component center=layout.getLayoutComponent(BorderLayout.CENTER);
+            if(center!=null)container.remove(center);
+            preview.setLeftComponent(null);preview.setRightComponent(null);
+            switch(mode){
+                case CODE -> container.add(stages,BorderLayout.CENTER);
+                case PREVIEW -> container.add(previewCard,BorderLayout.CENTER);
+                case SIDE -> {preview.setLeftComponent(stages);preview.setRightComponent(previewCard);container.add(preview,BorderLayout.CENTER);SwingUtilities.invokeLater(()->{if(activeMode==PreviewMode.SIDE)preview.setDividerLocation(.55);});}
+            }
+        }
+        if(showing&&web==null){
+            ensurePreviewPane();
+            var document=e.current();String name=document==null?"Document":document.title();previewTitle.setText("Live preview · "+name);previewTitle.setToolTipText(name);
+            if(selectionChanged)html.display(new MarkdownPreview.Rendered("<p>Rendering live preview…</p>",Map.of()));
+            render();
+        }
+        fit();container.revalidate();container.repaint();
     }
 
     private void crumb(Path p) {
@@ -344,6 +575,8 @@ final class Views {
         button.putClientProperty("JButton.buttonType", "toolBarButton");
         button.setMargin(new Insets(px(2), px(5), px(2), px(5)));
         button.setToolTipText(p.toString());
+        button.getAccessibleContext().setAccessibleName("Navigate to "+p);
+
         button.addActionListener(
                 a -> {
                     if (!e.visible) e.actions.get("explorer").actionPerformed(null);
@@ -353,6 +586,7 @@ final class Views {
     }
 
     void changed(DocumentTab d) {
+        if(web!=null&&d.path!=null&&Set.of("html","htm","xhtml","css","js","mjs").contains(extension(d)))websiteRefresh.restart();
         if (e.current() == d) {
             epoch++;
             if (showing) refresh.restart();
@@ -361,33 +595,31 @@ final class Views {
     }
 
     static String markup(String source, boolean markdown) {
-        if (markdown)
-            source = HtmlRenderer.builder().build().render(Parser.builder().build().parse(source));
-        return Jsoup.clean(
-                source,
-                Safelist.basic()
-                        .removeTags("a")
-                        .addTags(
-                                "h1", "h2", "h3", "h4", "h5", "h6", "hr", "table", "thead", "tbody",
-                                "tr", "td", "th", "div"));
+        return MarkdownPreview.render(source,markdown,null,null).html();
     }
 
     private void render() {
-        if (disposed || rendering || !showing || e.current() == null) return;
+        if (disposed || web!=null || !showing || e.current() == null) return;
+        ensurePreviewPane();
+        var page=websiteDocument(e.current());
+
+        if(page!=null&&page!=e.current()){html.display(new MarkdownPreview.Rendered("<p>Run the trusted website to preview linked CSS or JavaScript.</p>",Map.of()));return;}
+        if(rendering)return;
         long id = ++epoch;
         var d = e.current();
         if (d.area.getDocument().getLength() > 1_000_000) {
-            html.setText("<html><body>Live preview paused for this large document.</body></html>");
+            html.display(new MarkdownPreview.Rendered("<p>Live preview paused for this large document.</p>",Map.of()));
             return;
         }
         rendering = true;
         String source = d.area.getText();
-        boolean markdown = !"HTML".equals(d.language);
+        boolean markdown = markdown(d);
+        Path document=d.path,project=e.selectedProjectDirectory();
         Thread.startVirtualThread(() -> {
-            String result;
-            try { result = markup(source, markdown); }
+            MarkdownPreview.Rendered result;
+            try { result = MarkdownPreview.render(source,markdown,document,project); }
             catch (RuntimeException ex) { result = null; }
-            final String rendered = result;
+            final MarkdownPreview.Rendered rendered = result;
             SwingUtilities.invokeLater(() -> {
                 rendering = false;
                 if (disposed || !showing) return;
@@ -396,18 +628,16 @@ final class Views {
                     return;
                 }
                 if (rendered == null) {
-                    html.setText("<html><body>Could not render the live preview.</body></html>");
+                    html.display(new MarkdownPreview.Rendered("<p>Could not render the live preview.</p>",Map.of()));
                     return;
                 }
-                int pos = html.getCaretPosition();
-                html.setText("<html><body style='margin:12px'>" + rendered + "</body></html>");
-                html.setCaretPosition(Math.min(pos, html.getDocument().getLength()));
+                html.display(rendered);
             });
         });
     }
 
     void close() {
-        disposed = true;
+        disposed = true;stopActiveWebsite();ActiveWebPreview.shutdownRuntime();
         refresh.stop();
         minimapRefresh.stop();
         map.invalidateImage();

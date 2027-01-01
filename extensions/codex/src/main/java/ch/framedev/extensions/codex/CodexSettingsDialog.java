@@ -133,15 +133,29 @@ final class CodexSettingsDialog extends JDialog {
         component.setAlignmentX(Component.LEFT_ALIGNMENT);p.add(component);p.add(Box.createVerticalStrut(px(6)));
     }
     private static JComponent scrollPage(JPanel content){
-        var outer=new JPanel(new BorderLayout());outer.setBorder(BorderFactory.createEmptyBorder(px(8),px(5),px(8),px(5)));outer.add(content,BorderLayout.NORTH);
-        var scroll=CodexUi.scroll(outer);scroll.getVerticalScrollBar().setUnitIncrement(px(16));return scroll;
+        var outer=new CodexUi.DockBody(new BorderLayout());outer.setBorder(BorderFactory.createEmptyBorder(px(8),px(5),px(8),px(5)));outer.add(content,BorderLayout.NORTH);
+        var scroll=CodexUi.dockScroll(outer);scroll.getVerticalScrollBar().setUnitIncrement(px(16));CodexUi.revealFocusedControls(outer);return scroll;
     }
     private static JTextArea information(String text){
-        var area=CodexUi.text(text,3);area.setName(null);area.setRows(0);area.setColumns(42);area.setOpaque(false);
+        var area=new JTextArea(text){
+            @Override public Dimension getPreferredSize(){
+                int width=Math.max(1,CodexUi.availableWidth(this,px(420)));
+                Insets insets=getInsets();
+                javax.swing.text.View view=getUI()==null?null:getUI().getRootView(this);
+                if(view==null)return super.getPreferredSize();
+                view.setSize(Math.max(1,width-insets.left-insets.right),Float.MAX_VALUE);
+                int height=(int)Math.ceil(view.getPreferredSpan(javax.swing.text.View.Y_AXIS))+insets.top+insets.bottom+px(2);
+                return new Dimension(width,Math.max(getFontMetrics(getFont()).getHeight(),height));
+            }
+            @Override public Dimension getMinimumSize(){return new Dimension(0,getPreferredSize().height);}
+            @Override public Dimension getMaximumSize(){return new Dimension(Integer.MAX_VALUE,getPreferredSize().height);}
+            @Override public void updateUI(){super.updateUI();setForeground(CodexUi.tone(CodexUi.Tone.MUTED,CodexUi.surface()));}
+        };
+        area.setEditable(false);area.setLineWrap(true);area.setWrapStyleWord(true);area.setOpaque(false);area.setCaretPosition(0);
         area.setBorder(BorderFactory.createEmptyBorder());area.setForeground(CodexUi.tone(CodexUi.Tone.MUTED,CodexUi.surface()));return area;
     }
     private JPanel buttonRow(Action... requested){
-        var row=CodexUi.transparent(new FlowLayout(FlowLayout.LEADING,px(5),px(2)));
+        var row=CodexUi.wrap();
         for(var action:requested){
             String title=switch(action){case CONNECT->"Connect";case DISCONNECT->"Disconnect";case LOGIN->"Sign in with ChatGPT";case LOGOUT->"Sign out";case CONFIGURE->"Choose executable";case INSTALL->"Install / verify Codex";case AUTOMATIC_CLI->"Use automatic discovery";case CHECK_SANDBOX->"Check Windows sandbox";case REFRESH_MODELS->"Refresh available models";};
             var button=CodexUi.button(title,action==Action.CONNECT||action==Action.LOGIN||action==Action.INSTALL);

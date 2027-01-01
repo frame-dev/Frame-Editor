@@ -1,8 +1,17 @@
+import hashlib
+import tempfile
 import unittest
-from compare_workbench import metrics, summarize
+from pathlib import Path
+from compare_workbench import metrics, summarize, sha256
 
 
 class CompareWorkbenchTest(unittest.TestCase):
+    def test_fingerprint_matches_all_bytes(self):
+        with tempfile.TemporaryDirectory() as root:
+            jar = Path(root) / "fixture.jar"
+            data = b"frame-test-asset" * 100_000
+            jar.write_bytes(data)
+            self.assertEqual(hashlib.sha256(data).hexdigest(), sha256(jar))
     def test_metric_parser_requires_exact_row(self):
         self.assertEqual({"startup_ms": 10.5, "heap_used_mib": 2.0},
                          metrics("note\nPERF startup_ms=10.5 heap_used_mib=2\n", "PERF"))

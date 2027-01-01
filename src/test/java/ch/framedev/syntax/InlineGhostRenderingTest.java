@@ -54,56 +54,71 @@ class InlineGhostRenderingTest {
                     snapshot(multiAfter,name+"-multiline");
                     area.clearInlineSuggestion();
 
-                    // Dense real source cannot be covered by a suggestion card.
-                    area.setText(("    keep(); // preserved real source\n").repeat(120));
+                    // Dense mid-line source must stay untouched while the entire
+                    // proposed insertion is displayed in separate editor chrome.
+                    String dense=("    keep(); // preserved real source\n").repeat(120);
+                    area.setText(dense);
                     int middle=area.getLineStartOffset(8)+6;area.setCaretPosition(middle);
                     area.inlineSuggestionInteraction(e->false,()->{},()->true);
                     area.getCaret().setVisible(false);
-                    var denseBefore=paint(area);
-                    var denseEnd=area.modelToView2D(area.getLineEndOffset(8)-1);
-                    assertTrue(area.showInlinePreview(middle,"proposed fragment\nsecond proposed row"),
-                            "mid-line insertion in dense code uses labelled trailing space");
-                    assertTrue(area.inlinePreviewVisible());
-                    var denseAfter=paint(area);
-                    assertInlineChanges(denseBefore,denseAfter,(int)denseEnd.getX(),(int)denseEnd.getY(),area.getLineHeight());
-                    snapshot(denseAfter,name+"-midline");
-                    area.clearInlineSuggestion();
-                    frame.setSize(360,500);frame.validate();
-                    area.setText("class X {\n    void run() {\n        \n        keep();\n    }\n}\n");
-                    int narrow=area.getLineStartOffset(2)+8;area.setCaretPosition(narrow);area.getCaret().setVisible(false);
-                    var narrowBefore=paint(area);var narrowCaret=area.modelToView2D(narrow);
-                    area.inlineSuggestionInteraction(e->false,()->{},()->true);
-                    String proposal="longFunctionCallWithManyArguments("+ "argument,".repeat(10)+"other);\n        keepMore();";
-                    assertTrue(area.showInlinePreview(narrow,proposal));
-                    assertTrue(area.inlinePreviewVisible());
-                    var narrowAfter=paint(area);
-                    assertInlineChanges(narrowBefore,narrowAfter,(int)narrowCaret.getX(),(int)narrowCaret.getY(),area.getLineHeight());
-                    snapshot(narrowAfter,name+"-narrow");
-                    area.clearInlineSuggestion();
-
-                    // No trailing pixels on any nearby row: dedicated editor
-                    // chrome displays a recoverable full preview, not over source.
-                    area.setText(("keepLongExistingSource();".repeat(20)+"\n").repeat(16));
-                    int full=area.getLineStartOffset(5)+5;area.setCaretPosition(full);area.getCaret().setVisible(false);
-                    area.inlineSuggestionInteraction(e->false,()->{},()->true);
-                    assertTrue(area.showInlinePreview(full,proposal));
+                    String middleProposal="proposed fragment\nsecond proposed row";
+                    assertTrue(area.showInlinePreview(middle,middleProposal));
                     frame.validate();
                     assertTrue(area.inlinePreviewVisible());
-                    assertNotNull(tab.pane.getColumnHeader());
-                    assertTrue(tab.pane.getColumnHeader().getView() instanceof JLabel);
-                    JLabel header=(JLabel)tab.pane.getColumnHeader().getView();
-                    assertTrue(header.getText().contains("Tab: 2 lines"));
-                    assertTrue(header.getToolTipText().contains("keepMore();"));
-                    assertFalse(header.isFocusable());
-                    var headerImage=new BufferedImage(tab.pane.getWidth(),tab.pane.getHeight(),BufferedImage.TYPE_INT_RGB);
-                    var headerGraphics=headerImage.createGraphics();try{tab.pane.paint(headerGraphics);}finally{headerGraphics.dispose();}
-                    snapshot(headerImage,name+"-header");
+                    assertExpanded(tab,middleProposal);
+                    assertEquals(dense,area.getText());snapshotPane(tab,name+"-midline");
+                    area.clearInlineSuggestion();assertNull(tab.pane.getColumnHeader());
+
+                    frame.setSize(360,500);frame.validate();
+                    String narrowSource=("        keep();\n").repeat(30);
+                    area.setText(narrowSource);
+                    int narrow=area.getLineEndOffset(2)-1;area.setCaretPosition(narrow);area.getCaret().setVisible(false);
+                    area.inlineSuggestionInteraction(e->false,()->{},()->true);
+                    String proposal="longFunctionCallWithManyArguments("+ "argument,".repeat(10)+"other);\n        keepMore();";
+                    assertTrue(area.showInlinePreview(narrow,proposal));frame.validate();
+                    assertTrue(area.inlinePreviewVisible());var narrowDetail=assertExpanded(tab,proposal);
+                    var narrowPreview=(org.fife.ui.rsyntaxtextarea.RSyntaxTextArea)narrowDetail.getViewport().getView();
+                    assertTrue(narrowPreview.modelToView2D(proposal.length()).getMaxY()<=narrowDetail.getViewport().getExtentSize().height,
+                            "reasonable two-line wrapped proposal should be fully visible by default");
+                    assertEquals(narrowSource,area.getText());snapshotPane(tab,name+"-narrow");
+                    area.clearInlineSuggestion();
+
+                    // Oversized proposals retain all text in a bounded scrollable
+                    // preview; real source remains in its own existing viewport.
+                    String fullSource=("keepLongExistingSource();".repeat(20)+"\n").repeat(16);
+                    area.setText(fullSource);
+                    int full=area.getLineStartOffset(5)+5;area.setCaretPosition(full);area.getCaret().setVisible(false);
+                    area.inlineSuggestionInteraction(e->false,()->{},()->true);
+                    String oversized=proposal+"\n"+("anotherVeryLongLine("+ "x,".repeat(30)+"last);\n").repeat(8);
+                    assertTrue(area.showInlinePreview(full,oversized));frame.validate();
+                    assertTrue(area.inlinePreviewVisible());
+                    JScrollPane detail=assertExpanded(tab,oversized);
+                    assertTrue(detail.getVerticalScrollBar().isVisible());
+                    assertTrue(detail.getVerticalScrollBar().getMaximum()>detail.getVerticalScrollBar().getVisibleAmount());
+                    assertTrue(detail.getHeight()<=tab.pane.getHeight()/3+10);
+                    assertEquals(fullSource,area.getText());snapshotPane(tab,name+"-header");
                     area.clearInlineSuggestion();assertNull(tab.pane.getColumnHeader());
                 }finally{area.clearInlineSuggestion();frame.dispose();}
                 return null;
             });
         }
         assertEquals(original,Files.readString(file));
+    }
+    private static JScrollPane assertExpanded(DocumentTab tab,String text){
+        assertNotNull(tab.pane.getColumnHeader());
+        assertTrue(tab.pane.getColumnHeader().getView() instanceof JPanel);
+        JPanel header=(JPanel)tab.pane.getColumnHeader().getView();
+        JScrollPane detail=(JScrollPane)((BorderLayout)header.getLayout()).getLayoutComponent(BorderLayout.CENTER);
+        assertTrue(detail.getViewport().getView() instanceof org.fife.ui.rsyntaxtextarea.RSyntaxTextArea);
+        var preview=(org.fife.ui.rsyntaxtextarea.RSyntaxTextArea)detail.getViewport().getView();
+        assertEquals(text,preview.getText(),"all proposed text must be available before Tab");
+        assertFalse(preview.isEditable());assertFalse(preview.isFocusable());assertTrue(preview.getLineWrap());
+        assertEquals(tab.area.getSyntaxEditingStyle(),preview.getSyntaxEditingStyle());
+        return detail;
+    }
+    private static void snapshotPane(DocumentTab tab,String name)throws Exception{
+        var img=new BufferedImage(tab.pane.getWidth(),tab.pane.getHeight(),BufferedImage.TYPE_INT_RGB);
+        var g=img.createGraphics();try{tab.pane.paint(g);}finally{g.dispose();}snapshot(img,name);
     }
     private static BufferedImage paint(CodeArea area){
         var image=new BufferedImage(area.getWidth(),area.getHeight(),BufferedImage.TYPE_INT_RGB);

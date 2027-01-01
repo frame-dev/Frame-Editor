@@ -67,11 +67,16 @@ public class Main {
         }
         for (String name : new String[] {
                 "com.formdev.flatlaf.FlatDarkLaf", "org.fife.ui.rsyntaxtextarea.RSyntaxTextArea",
-                "org.eclipse.lsp4j.services.LanguageServer", "com.google.gson.Gson"}) {
+                "org.eclipse.lsp4j.services.LanguageServer", "com.google.gson.Gson", "javafx.embed.swing.JFXPanel", "javafx.scene.web.WebView", "netscape.javascript.JSObject"}) {
             Class.forName(name, false, Main.class.getClassLoader());
         }
         if (javax.tools.ToolProvider.getSystemJavaCompiler() == null)
             throw new IllegalStateException("Bundled Java compiler is unavailable");
+        for(String module:java.util.List.of("jdk.httpserver","jdk.xml.dom","jdk.unsupported.desktop"))
+            if(ModuleLayer.boot().findModule(module).isEmpty())throw new IllegalStateException("Bundled active website module unavailable: "+module);
+        String os=System.getProperty("os.name","").toLowerCase(java.util.Locale.ROOT);
+        String webkit=os.contains("win")?"jfxwebkit.dll":os.contains("mac")?"libjfxwebkit.dylib":"libjfxwebkit.so";
+        if(Main.class.getResource("/"+webkit)==null)throw new IllegalStateException("Packaged native WebKit resource missing: "+webkit);
         if (!java.lang.ModuleLayer.boot().findModule("jdk.jdi").isPresent())
             throw new IllegalStateException("Bundled Java debugger is unavailable");
     }

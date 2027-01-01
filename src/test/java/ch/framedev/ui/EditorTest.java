@@ -187,8 +187,10 @@ class EditorTest {
             token = token.getNextToken();
         assertEquals("42", token.getLexeme());
         assertEquals(TokenTypes.COMMENT_EOL, token.getNextToken().getNextToken().getType());
+        // Initialize the built-in token mappings before taking a snapshot of the registry.
+        assertEquals("text/java", ch.framedev.syntax.Formats.style("java"));
         for (String style :
-                org.fife.ui.rsyntaxtextarea.TokenMakerFactory.getDefaultInstance().keySet())
+                java.util.List.copyOf(org.fife.ui.rsyntaxtextarea.TokenMakerFactory.getDefaultInstance().keySet()))
             assertEquals(style, ch.framedev.syntax.Formats.style(style.substring(5)));
     }
 
@@ -1327,6 +1329,20 @@ class EditorTest {
                 }
                 return false;
             },75,"Timed out waiting for actual JDT Quick Fix choices");
+            await(() -> {
+                for(Window window:editor.getOwnedWindows()) if(window instanceof JDialog dialog && dialog.isShowing()
+                        && dialog.getTitle().startsWith("Quick Fix:")) {
+                    var preview = findComponent(dialog,JPanel.class,"refactoringPreview");
+                    if(preview==null)continue;
+                    var before=findComponent(dialog,JTextArea.class,"refactoringBefore");
+                    var after=findComponent(dialog,JTextArea.class,"refactoringAfter");
+                    assertEquals(source,before.getText());
+                    assertTrue(after.getText().contains(result));
+                    var options=findComponent(dialog,JOptionPane.class,null);
+                    options.setValue("Apply");return true;
+                }
+                return false;
+            },30,"Timed out waiting for reviewed Quick Fix preview");
             await(() -> tab.area.getText().contains(result));
             System.out.println("DIAGNOSTIC HOVER QUICK FIX VERIFIED: " + wanted);
         } finally {

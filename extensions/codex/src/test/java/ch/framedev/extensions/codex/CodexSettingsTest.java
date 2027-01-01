@@ -75,6 +75,51 @@ class CodexSettingsTest {
             }finally{extension.close();owner.dispose();}return null;
         }));
     }
+    @Test void everySettingsDescriptionWrapsAtActualViewportWidthWithoutClippedLastLine(){
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        assertDoesNotThrow(()->CodexCancellationTest.edt(()->{
+            var owner=new JFrame("Synthetic settings wrapping fixture");
+            var dialog=new CodexSettingsDialog(owner,new CodexSettingsDialog.Listener(){
+                public void action(CodexSettingsDialog.Action a){fail("Layout test cannot execute account/runtime actions");}
+                public void model(String id){}public void effort(String id){}public void zoom(int value){}
+                public void mode(boolean edit){}public void access(boolean full){}
+            });
+            dialog.setAutoRequestFocus(false);dialog.setFocusableWindowState(false);dialog.addNotify();
+            try{
+                var tabs=(JTabbedPane)find(dialog,"codexSettingsTabs");assertNotNull(tabs);
+                for(String name:List.of("Abyss","Aurora","Cobalt","Dark","Ember","Glacier","Light","Midnight","Nord","Orchid","Parchment","Rosewater","ShadesOfPurple")){
+                    ch.framedev.theme.Theme theme;
+                    try(var in=ch.framedev.config.Yaml.openResource("themes/"+name+".yml")){
+                        theme=new ch.framedev.theme.Theme(ch.framedev.config.Yaml.parse(new String(in.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8)));
+                    }
+                    theme.install();SwingUtilities.updateComponentTreeUI(dialog);theme.paintToolPanel(dialog.getContentPane());
+                    for(Dimension size:List.of(new Dimension(710,550),new Dimension(360,420))){
+                        dialog.setSize(size);dialog.validate();
+                        for(int i=0;i<tabs.getTabCount();i++){
+                            tabs.setSelectedIndex(i);dialog.validate();
+                            var scroll=(JScrollPane)tabs.getSelectedComponent();scroll.doLayout();dialog.validate();
+                            assertEquals(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER,scroll.getHorizontalScrollBarPolicy());
+                            var view=(JComponent)scroll.getViewport().getView();
+                            var descriptions=new ArrayList<JTextArea>();collectDescriptions(view,descriptions);assertFalse(descriptions.isEmpty(),tabs.getTitleAt(i));
+                            for(var text:descriptions){
+                                var last=text.modelToView2D(text.getDocument().getLength()-1);
+                                String scope=name+" "+size+" "+tabs.getTitleAt(i)+" "+text.getText();
+                                assertNotNull(last,scope);
+                                assertTrue(last.getMaxY()<=text.getHeight()+1,scope+" last glyph bottom "+last.getMaxY()+" allocated="+text.getHeight());
+                                var line=SwingUtilities.convertRectangle(text,last.getBounds(),view);
+                                view.scrollRectToVisible(line);
+                                assertTrue(scroll.getViewport().getViewRect().contains(line),scope+" last line not scrollable");
+                            }
+                        }
+                    }
+                }
+            }finally{dialog.dispose();owner.dispose();}return null;
+        }));
+    }
+    private static void collectDescriptions(Component c,List<JTextArea> result){
+        if(c instanceof JTextArea text&&!text.isEditable()&&text.getName()==null&&text.getText().length()>50)result.add(text);
+        if(c instanceof Container p)for(Component child:p.getComponents())collectDescriptions(child,result);
+    }
     private static Component find(Container parent,String name){
         for(Component c:parent.getComponents()){
             if(name.equals(c.getName()))return c;

@@ -15,7 +15,7 @@ import java.util.concurrent.Callable;
 final class CopilotPanel extends JPanel implements AutoCloseable {
     private final ExtensionContext context;
     private final CopilotProvider provider;
-    private final JLabel status=new JLabel("GitHub Copilot · disconnected"), selection=new JLabel("No project files selected");
+    private final JLabel status=new JLabel("Disconnected"), selection=new JLabel("No project files selected");
     private final AssistantTranscript output=new AssistantTranscript("Copilot");
     private final JTextArea prompt=new JTextArea(4,16);
     private final JComboBox<CopilotProvider.Model> models=new JComboBox<>();
@@ -27,7 +27,7 @@ final class CopilotPanel extends JPanel implements AutoCloseable {
     private Path conversationRoot;
     private final JComboBox<String> mode=new JComboBox<>(new String[]{"Chat · read only","Edit · review first"});
     private final JButton login=new JButton("Sign in"), logout=new JButton("Sign out"), files=new JButton("Select files"),
-            send=new JButton("Send"), stop=new JButton("Stop"), reviewButton=new JButton("Review changes"),
+            send=primary("Send"), stop=new JButton("Stop"), reviewButton=new JButton("Review changes"),
             discard=new JButton("Discard"), device=new JButton("Open GitHub");
     private List<Path> selected=List.of();
     private Path selectedRoot;
@@ -39,29 +39,56 @@ final class CopilotPanel extends JPanel implements AutoCloseable {
     private ProjectEditSession.Review review;
     private String prior="";
     CopilotPanel(ExtensionContext context,CopilotProvider provider){
-        super(new BorderLayout(6,6));this.context=context;this.provider=provider;
+        super(new BorderLayout(px(8),px(8)));this.context=context;this.provider=provider;
         CopilotHistory local=null;try{local=new CopilotHistory(context.dataDirectory());}catch(Exception ignored){}
         history=local;resetConversation();
         models.addItem(new CopilotProvider.Model("","Provider default",List.of()));effort.addItem("Default");
         models.addActionListener(e->updateEfforts());refreshModels.addActionListener(e->loadModels());
         newChat.addActionListener(e->{resetConversation();status.setText("New chat");});
         historyButton.addActionListener(e->chooseHistory());
-        setBorder(BorderFactory.createEmptyBorder(8,8,8,8));
-        JPanel top=new JPanel();top.setLayout(new BoxLayout(top,BoxLayout.Y_AXIS));
+        setBorder(BorderFactory.createEmptyBorder(px(8),px(8),px(8),px(8)));
+        var body=new DockBody();
+        JPanel top=column();
+        var heading=new JLabel("GitHub Copilot");
+        heading.setFont(heading.getFont().deriveFont(Font.BOLD,heading.getFont().getSize2D()+4f));
+        heading.setAlignmentX(LEFT_ALIGNMENT);top.add(heading);
         status.setAlignmentX(LEFT_ALIGNMENT);top.add(status);
-        top.add(row(login,logout));top.add(row(newChat,historyButton));
+        top.add(row(login,logout,newChat,historyButton));
         var checkConnection=new JButton("Check connection");
         checkConnection.addActionListener(e->checkStatus());
-        top.add(row(checkConnection,device));
-        JLabel disclosure=new JLabel("<html>Selected files and messages are sent to GitHub Copilot. Completed chat turns are stored locally by account and project. Account access and usage limits apply.</html>");
-        disclosure.setAlignmentX(LEFT_ALIGNMENT);top.add(disclosure);
-        add(top,BorderLayout.NORTH);
+        String privacyDetail="Selected files and messages are sent to GitHub Copilot. Completed chat turns are stored locally by account and project. Account access and usage limits apply.";
+        var privacy=new JButton("Privacy");privacy.getAccessibleContext().setAccessibleName("GitHub Copilot data and privacy information");
+        privacy.setToolTipText(privacyDetail);privacy.addActionListener(e->JOptionPane.showMessageDialog(this,privacyDetail,"GitHub Copilot privacy",JOptionPane.INFORMATION_MESSAGE));
+        top.add(row(checkConnection,device,privacy));
+        JLabel disclosure=new JLabel("<html>Messages and selected files go to GitHub.</html>"){
+            @Override public Color getForeground(){return readable(color("Frame.muted",color("Label.foreground",Color.GRAY)),color("Panel.background",Color.WHITE));}
+        };
+        disclosure.setAlignmentX(LEFT_ALIGNMENT);disclosure.setToolTipText(privacyDetail);top.add(disclosure);
+        body.add(card(top),BorderLayout.NORTH);
         output.setEditable(false);
-        add(new JScrollPane(output),BorderLayout.CENTER);
-        JPanel bottom=new JPanel();bottom.setLayout(new BoxLayout(bottom,BoxLayout.Y_AXIS));
-        mode.setAlignmentX(LEFT_ALIGNMENT);bottom.add(mode);bottom.add(row(models,effort));bottom.add(row(refreshModels,files));selection.setAlignmentX(LEFT_ALIGNMENT);bottom.add(selection);
+        var conversation=new JPanel(new BorderLayout(0,px(5)));conversation.setOpaque(false);
+        conversation.add(section("Conversation"),BorderLayout.NORTH);
+        var transcriptScroll=new JScrollPane(output);transcriptScroll.setBorder(BorderFactory.createEmptyBorder());
+        transcriptScroll.setPreferredSize(new Dimension(px(180),px(110)));
+        conversation.add(transcriptScroll,BorderLayout.CENTER);
+        body.add(card(conversation),BorderLayout.CENTER);
+        JPanel bottom=column();
+        bottom.add(section("Context and model"));
+        mode.setAlignmentX(LEFT_ALIGNMENT);mode.setMaximumSize(new Dimension(Integer.MAX_VALUE,mode.getPreferredSize().height));bottom.add(mode);
+        // A provider may report a very long model label. Keep that full label
+        // in the model and tooltip without forcing a horizontal dock overflow.
+        models.setPrototypeDisplayValue(new CopilotProvider.Model("","Provider default",List.of()));
+        models.addActionListener(e->{Object selectedModel=models.getSelectedItem();models.setToolTipText(selectedModel==null?"Model":selectedModel.toString());});
+        bottom.add(row(models,effort));bottom.add(row(refreshModels,files));selection.setAlignmentX(LEFT_ALIGNMENT);bottom.add(selection);
         prompt.setLineWrap(true);prompt.setWrapStyleWord(true);JScrollPane sc=new JScrollPane(prompt);sc.setAlignmentX(LEFT_ALIGNMENT);bottom.add(sc);
-        bottom.add(row(send,stop));bottom.add(row(reviewButton,discard));add(bottom,BorderLayout.SOUTH);
+        bottom.add(row(send,stop,reviewButton,discard));body.add(card(bottom),BorderLayout.SOUTH);
+        var dockScroll=new JScrollPane(body,ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER){
+            @Override public void doLayout(){super.doLayout();getViewport().doLayout();super.doLayout();getViewport().doLayout();}
+        };
+        dockScroll.setName("copilotDockScroll");dockScroll.setBorder(BorderFactory.createEmptyBorder());
+        dockScroll.getVerticalScrollBar().setUnitIncrement(px(18));
+        dockScroll.getViewport().addComponentListener(new java.awt.event.ComponentAdapter(){@Override public void componentResized(java.awt.event.ComponentEvent e){body.revalidate();}});
+        add(dockScroll,BorderLayout.CENTER);revealFocusedControls(body);
         login.addActionListener(e->run(()->provider.login(this::append),this::showAuth));
         logout.addActionListener(e->{if(JOptionPane.showConfirmDialog(this,"Sign out of the GitHub Copilot CLI account? Other CLI clients may also be affected.","Sign out",JOptionPane.YES_NO_OPTION)==JOptionPane.YES_OPTION)run(provider::logout,this::showAuth);});
         device.addActionListener(e->{try{Desktop.getDesktop().browse(URI.create("https://github.com/login/device"));}catch(Exception ex){append("Open https://github.com/login/device in your browser.\n");}});
@@ -69,7 +96,150 @@ final class CopilotPanel extends JPanel implements AutoCloseable {
         reviewButton.addActionListener(e->showReview());discard.addActionListener(e->discard());mode.addActionListener(e->update());
         update();
     }
-    private static JPanel row(Component... items){JPanel p=new JPanel(new FlowLayout(FlowLayout.LEFT,4,2));p.setAlignmentX(LEFT_ALIGNMENT);for(Component c:items)p.add(c);return p;}
+    /** Theme-only styling. Uses standard Swing palette keys, including on older compatible Frame hosts. */
+    private static int px(int value){
+        Font font=UIManager.getFont("Label.font");return Math.max(value==0?0:1,Math.round(value*(font==null?13f:font.getSize2D())/13f));
+    }
+    private static Color color(String key,Color fallback){Color c=UIManager.getColor(key);return c==null?fallback:c;}
+    private static Color mix(Color a,Color b,double w){return new Color((int)Math.round(a.getRed()*(1-w)+b.getRed()*w),
+            (int)Math.round(a.getGreen()*(1-w)+b.getGreen()*w),(int)Math.round(a.getBlue()*(1-w)+b.getBlue()*w));}
+    private static double linear(int v){double s=v/255.;return s<=.04045?s/12.92:Math.pow((s+.055)/1.055,2.4);}
+    private static double luminance(Color c){return .2126*linear(c.getRed())+.7152*linear(c.getGreen())+.0722*linear(c.getBlue());}
+    private static double contrast(Color a,Color b){double x=luminance(a),y=luminance(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);}
+    private static Color readable(Color fg,Color bg){
+        if(contrast(fg,bg)>=4.5)return fg;
+        return contrast(Color.BLACK,bg)>=contrast(Color.WHITE,bg)?Color.BLACK:Color.WHITE;
+    }
+    private static JButton primary(String title){
+        return new JButton(title){
+            @Override public void updateUI(){
+                super.updateUI();
+                Color bg=color("Component.accentColor",new Color(88,103,199));
+                setBackground(bg);setForeground(readable(color("Button.foreground",Color.WHITE),bg));
+                putClientProperty("JButton.buttonType","roundRect");
+            }
+        };
+    }
+    private static JPanel column(){return new Column();}
+    /** At normal sizes keep the conversation flexible. If the tool dock is short,
+     * retain every control at its natural height and scroll the entire dock. */
+    private static final class DockBody extends JPanel implements Scrollable {
+        DockBody(){super(new BorderLayout(0,px(8)));setOpaque(false);}
+        int layoutWidth(){
+            if(getParent() instanceof JViewport v){
+                int width=v.getExtentSize().width;
+                if(v.getParent() instanceof JScrollPane scroll&&scroll.getWidth()>0){
+                    Insets i=scroll.getInsets();int proposed=scroll.getWidth()-i.left-i.right-scroll.getVerticalScrollBar().getPreferredSize().width;
+                    if(proposed>0)width=width>0?Math.min(width,proposed):proposed;
+                }
+                if(width>0)return width;
+            }
+            return Math.max(px(275),getWidth());
+        }
+        @Override public Dimension getPreferredScrollableViewportSize(){return new Dimension(px(360),px(640));}
+        @Override public int getScrollableUnitIncrement(Rectangle visible,int orientation,int direction){return px(18);}
+        @Override public int getScrollableBlockIncrement(Rectangle visible,int orientation,int direction){return Math.max(px(18),visible.height-px(24));}
+        @Override public boolean getScrollableTracksViewportWidth(){return true;}
+        @Override public boolean getScrollableTracksViewportHeight(){
+            return getParent() instanceof JViewport v&&v.getExtentSize().height>=getPreferredSize().height;
+        }
+    }
+    private static void revealFocusedControls(Container parent){
+        for(Component child:parent.getComponents()){
+            if(child instanceof JComponent c&&(child instanceof AbstractButton||child instanceof JComboBox<?>||
+                    child instanceof javax.swing.text.JTextComponent t&&t.isEditable())){
+                c.addFocusListener(new java.awt.event.FocusAdapter(){@Override public void focusGained(java.awt.event.FocusEvent e){
+                    SwingUtilities.invokeLater(()->c.scrollRectToVisible(new Rectangle(0,0,c.getWidth(),Math.min(c.getHeight(),px(48)))));
+                }});
+            }
+            if(child instanceof Container container)revealFocusedControls(container);
+        }
+    }
+    /** Width-aware column, so a wrapped toolbar reserves its entire new height
+     * immediately when the surrounding workbench becomes narrower. */
+    private static final class Column extends JPanel {
+        Column(){super(null);setOpaque(false);}
+        int heightFor(int width){
+            int height=0;for(Component c:getComponents())if(c.isVisible())height+=childHeight(c,width);
+            return height;
+        }
+        private static int childHeight(Component c,int width){
+            if(c instanceof WrapRow toolbar)return toolbar.heightFor(width);
+            if(c instanceof JLabel label){
+                Object html=label.getClientProperty(javax.swing.plaf.basic.BasicHTML.propertyKey);
+                if(html instanceof javax.swing.text.View view&&width>0){view.setSize(width,0);return Math.max(label.getFontMetrics(label.getFont()).getHeight(),(int)Math.ceil(view.getPreferredSpan(javax.swing.text.View.Y_AXIS)));}
+            }
+            return c.getPreferredSize().height;
+        }
+        @Override public Dimension getPreferredSize(){
+            int width=getWidth();if(width<=0){width=px(220);for(Component c:getComponents())width=Math.max(width,c.getPreferredSize().width);}
+            return new Dimension(width,heightFor(width));
+        }
+        @Override public void doLayout(){
+            int y=0,w=getWidth();
+            for(Component c:getComponents())if(c.isVisible()){
+                int h=childHeight(c,w);c.setBounds(0,y,w,h);y+=h;
+            }
+        }
+    }
+    private static JLabel section(String title){
+        var label=new JLabel(title);label.setAlignmentX(LEFT_ALIGNMENT);label.setFont(label.getFont().deriveFont(Font.BOLD));return label;
+    }
+    private static JPanel card(JComponent content){
+        var p=new JPanel(new BorderLayout()){
+            @Override public Dimension getPreferredSize(){
+                if(content instanceof Column column&&getParent()!=null){
+                    Insets outer=getParent().getInsets(),inner=getInsets();
+                    int parentWidth=getParent() instanceof DockBody body?body.layoutWidth():getParent().getWidth();
+                    int width=Math.max(1,parentWidth-outer.left-outer.right);
+                    return new Dimension(width,column.heightFor(Math.max(1,width-inner.left-inner.right))+inner.top+inner.bottom);
+                }
+                return super.getPreferredSize();
+            }
+            @Override protected void paintComponent(Graphics graphics){
+                var g=(Graphics2D)graphics.create();
+                try{
+                    Color bg=color("Panel.background",Color.WHITE),fg=color("Panel.foreground",Color.BLACK);
+                    g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);
+                    g.setColor(mix(bg,color("Frame.canvas",bg),.5));g.fillRoundRect(0,0,Math.max(0,getWidth()-1),Math.max(0,getHeight()-1),px(12),px(12));
+                    g.setColor(mix(bg,fg,.20));g.drawRoundRect(0,0,Math.max(0,getWidth()-1),Math.max(0,getHeight()-1),px(12),px(12));
+                }finally{g.dispose();}
+            }
+        };
+        p.setOpaque(false);p.setBorder(BorderFactory.createEmptyBorder(px(8),px(8),px(8),px(8)));p.add(content);return p;
+    }
+    /** Wrap button groups at the actual dock width. Every existing action remains visible and focusable. */
+    private static JPanel row(Component... items){
+        var p=new WrapRow();
+        for(Component c:items){if(c instanceof JButton button){button.putClientProperty("JButton.buttonType","roundRect");button.setMargin(new Insets(px(4),px(8),px(4),px(8)));}p.add(c);}
+        return p;
+    }
+    private static final class WrapRow extends JPanel {
+        WrapRow(){super(null);setOpaque(false);setAlignmentX(LEFT_ALIGNMENT);}
+        int heightFor(int width){
+            int gap=px(4),vGap=px(3),available=Math.max(1,width-2*gap),used=0,rowHeight=0,height=vGap;
+            for(Component c:getComponents())if(c.isVisible()){
+                Dimension d=c.getPreferredSize();int w=Math.min(available,d.width);
+                if(used>0&&used+gap+w>available){height+=rowHeight+vGap;used=0;rowHeight=0;}
+                used+=(used==0?0:gap)+w;rowHeight=Math.max(rowHeight,d.height);
+            }
+            return height+rowHeight+vGap;
+        }
+        @Override public Dimension getPreferredSize(){
+            int width=getWidth();
+            if(width<=0){width=2*px(4);for(Component c:getComponents())if(c.isVisible())width+=c.getPreferredSize().width+px(4);}
+            return new Dimension(width,heightFor(width));
+        }
+        @Override public void doLayout(){
+            int gap=px(4),vGap=px(3),available=Math.max(1,getWidth()-2*gap),x=gap,y=vGap,rowHeight=0;
+            for(Component c:getComponents())if(c.isVisible()){
+                Dimension d=c.getPreferredSize();int w=Math.min(available,d.width);
+                if(x>gap&&x+w>gap+available){x=gap;y+=rowHeight+vGap;rowHeight=0;}
+                c.setBounds(x,y,w,d.height);x+=w+gap;rowHeight=Math.max(rowHeight,d.height);
+            }
+        }
+    }
+
     void beforeWork(Runnable action){beforeWork=action;}
     boolean inlineAvailable(){return !busy&&signedIn&&!closed;}
     String account(){return account;}

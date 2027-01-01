@@ -2,6 +2,7 @@ package ch.framedev.ui;
 
 import java.awt.*;
 import java.awt.geom.*;
+import ch.framedev.theme.ThemePalette;
 
 import javax.swing.*;
 
@@ -28,7 +29,7 @@ record Glyph(String id, int size) implements Icon {
     }
 
     static Color accent() {
-        return UIManager.getColor("Component.accentColor");
+        return ThemePalette.ui("Component.accentColor",new Color(95,85,200));
     }
 
     static Glyph file(String name) {
@@ -54,7 +55,8 @@ record Glyph(String id, int size) implements Icon {
         g.translate(x, y);
         g.scale(getIconWidth() / 24., getIconHeight() / 24.);
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        g.setColor(c.getForeground());
+        Color background=c.getBackground()==null?ThemePalette.surface():c.getBackground();
+        g.setColor(ThemePalette.contrasting(c.getForeground(),background,3.0));
         g.setStroke(new BasicStroke(1.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
         switch (id) {
             case "cut" -> {
@@ -85,6 +87,10 @@ record Glyph(String id, int size) implements Icon {
                 line(g, 10, 10, 10, 17);
                 line(g, 14, 10, 14, 17);
             }
+            case "chevronDown" -> line(g,5,9,12,16,19,9);
+            case "goTo" -> {line(g,3,12,20,12);line(g,14,5,21,12,14,19);}
+            case "quickFix" -> {g.drawOval(6,3,12,12);line(g,9,15,9,18,15,18,15,15);line(g,10,21,14,21);}
+            case "collapse" -> {line(g,5,8,12,3,19,8);line(g,5,17,12,12,19,17);}
             case "refresh" -> {
                 g.drawArc(4, 4, 16, 16, 50, 280);
                 line(g, 12, 6, 18, 6, 18, 0);
@@ -104,7 +110,7 @@ record Glyph(String id, int size) implements Icon {
                 line(g, 18, 16, 22, 12);
             }
             case "stopRun", "stopDebug" -> {
-                if (c.isEnabled()) g.setColor(new Color(0xFF628C));
+                if (c.isEnabled()) g.setColor(ThemePalette.contrasting(new Color(0xFF628C),background,3.0));
                 g.fillRoundRect(5, 5, 14, 14, 3, 3);
             }
             case "run" -> {
@@ -139,7 +145,7 @@ record Glyph(String id, int size) implements Icon {
                 line(g, 9, 4, 9, 20);
             }
             case "folder" -> {
-                g.setColor(accent());
+                g.setColor(ThemePalette.contrasting(accent(),background,3.0));
                 line(g, 2, 19, 2, 5, 9, 5, 12, 8, 22, 8, 22, 19, 2, 19);
             }
             case "open" -> {
@@ -186,7 +192,7 @@ record Glyph(String id, int size) implements Icon {
                 g.drawOval(10, 17, 2, 2);
             }
             case "debug" -> {
-                g.setColor(new Color(0x43bc82));
+                g.setColor(ThemePalette.contrasting(new Color(0x43bc82),background,3.0));
                 g.drawRoundRect(6, 6, 12, 15, 10, 10);
                 line(g, 9, 6, 7, 3);
                 line(g, 15, 6, 17, 3);
@@ -213,18 +219,18 @@ record Glyph(String id, int size) implements Icon {
                 g.fillArc(3, 3, 18, 18, 90, 180);
             }
             case "braces" -> {
-                g.setColor(UIManager.getColor("Frame.number"));
+                g.setColor(ThemePalette.contrasting(ThemePalette.ui("Frame.number",ThemePalette.foreground()),background,3.0));
                 line(g, 9, 3, 6, 4, 6, 10, 3, 12, 6, 14, 6, 20, 9, 21);
                 line(g, 15, 3, 18, 4, 18, 10, 21, 12, 18, 14, 18, 20, 15, 21);
             }
             case "markdown" -> {
-                g.setColor(accent());
+                g.setColor(ThemePalette.contrasting(accent(),background,3.0));
                 line(g, 3, 17, 3, 7, 8, 13, 13, 7, 13, 17);
                 line(g, 19, 7, 19, 17);
                 line(g, 16, 14, 19, 17, 22, 14);
             }
             default -> {
-                g.setColor(UIManager.getColor("Frame.secondary"));
+                g.setColor(ThemePalette.contrasting(ThemePalette.ui("Frame.secondary",ThemePalette.foreground()),background,3.0));
                 line(g, 7, 6, 2, 12, 7, 18);
                 line(g, 17, 6, 22, 12, 17, 18);
                 line(g, 14, 4, 10, 20);

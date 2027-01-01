@@ -1,5 +1,8 @@
 package ch.framedev.ui;
 
+import ch.framedev.config.ProfilePreferences;
+import ch.framedev.config.Config;
+
 import static ch.framedev.config.InterfaceScale.px;
 
 import ch.framedev.config.Yaml;
@@ -109,10 +112,30 @@ final class ExtensionHost implements AutoCloseable {
 
     ExtensionHost(Editor editor) { this(editor, Yaml.HOME.resolve("extensions")); }
     ExtensionHost(Editor editor, Path directory) { this.editor = editor; this.directory = directory;this.inlineSuggestions=new InlineSuggestions(editor); }
+    // Load the active profile before the editor's first Config reload; startup
+    // does not need a second theme/LSP initialization for profile overrides.
+    void prepareProfiles() {
+        if(profiles!=null)return;
+        try{profiles=ExtensionProfiles.open(directory);}catch(IOException ignored){/* start retries and reports the error */}
+    }
+
+    Config effectiveConfig(Config shared) {
+        if(profiles==null)return shared;
+        try{return shared.withProfilePreferences(editor.actions.keySet(),profiles.preferences());}
+        catch(IOException|RuntimeException invalid){
+            SwingUtilities.invokeLater(()->editor.notifyUser("Profile preferences unavailable",
+                    "Using shared settings: "+Objects.toString(invalid.getMessage(),invalid.getClass().getSimpleName()),true,
+                    "Settings",()->editor.actions.get("settings").actionPerformed(null)));
+            return shared;
+        }
+    }
+
     void start() {
         try {
-            profiles = ExtensionProfiles.open(directory);
+            boolean loadedLate=profiles==null;
+            if(loadedLate)profiles = ExtensionProfiles.open(directory);
             reconcile();
+            if(loadedLate&&!profiles.preferences().isEmpty())editor.reload();
             checkOfficialUpdates(false);
         } catch (IOException ex) {
             editor.notifyUser("Extension profiles unavailable", Objects.toString(ex.getMessage(), ex.toString()), true, "Extensions", this::show);
@@ -884,16 +907,46 @@ final class ExtensionHost implements AutoCloseable {
     }
 
     String activeProfile() { return profiles.active(); }
-    void createProfile(String name, boolean copy) throws IOException { profiles.create(name, copy); reconcile(); }
+    String activeProfileOrDefault(){return profiles==null?ExtensionProfiles.DEFAULT:profiles.active();}
+    ProfilePreferences profilePreferences(){return profiles==null?ProfilePreferences.EMPTY:profiles.preferences();}
+    void saveProfilePreferences(String expectedProfile,ProfilePreferences original,ProfilePreferences edited)throws IOException {
+        if(profiles==null)throw new IOException("Extension profiles are unavailable; reopen Extensions.");
+        new Config(editor.actions.keySet(),false).withProfilePreferences(editor.actions.keySet(),edited);
+        profiles.savePreferences(expectedProfile,original,edited);
+        editor.reload();
+    }
+    private void applyChangedProfilePreferences(ProfilePreferences previous) {
+        if(!previous.equals(profiles.preferences()))editor.reload();
+    }
+    void createProfile(String name, boolean copy) throws IOException {
+        var previous=profiles.preferences();profiles.create(name, copy);reconcile();applyChangedProfilePreferences(previous);
+    }
     void renameProfile(String name) throws IOException { profiles.rename(name); }
-    void deleteProfile() throws IOException { profiles.deleteActive(); reconcile(); }
-    void selectProfile(String name) throws IOException { profiles.select(name); reconcile(); }
+    void deleteProfile() throws IOException {
+        var previous=profiles.preferences();profiles.deleteActive();reconcile();applyChangedProfilePreferences(previous);
+    }
+    void selectProfile(String name) throws IOException {
+        var previous=profiles.preferences();profiles.select(name);reconcile();applyChangedProfilePreferences(previous);
+    }
     void enableExtension(String name) throws IOException {
         if (!safeName(name)) throw new IOException("Invalid extension filename");
         Path jar = directory.resolve(name);
         checkJar(jar);
+        enableWithDigest(name,digest(jar));
+    }
+    /** Browser trust is scoped to the exact reviewed file and profile. */
+    void enableReviewedExtension(String name,String approvedDigest,String profile)throws IOException{
+        if(closed||profiles==null||!profiles.active().equals(profile)||!safeName(name))throw new IOException("Extension profile or selection changed; refresh and review again");
+        Path jar=directory.resolve(name);
+        if(!Files.isRegularFile(jar,LinkOption.NOFOLLOW_LINKS)||!Objects.equals(digest(jar),approvedDigest))
+            throw new IOException("Extension JAR changed; refresh and review again");
+        checkJar(jar);ExtensionMetadata.requireCompatible(jar);
+        // Record the approved digest, never a new hash taken after confirmation.
+        enableWithDigest(name,approvedDigest);
+    }
+    private void enableWithDigest(String name,String hash)throws IOException{
         boolean alreadyLoaded=loaded.containsKey(name);
-        profiles.enable(name, digest(jar));
+        profiles.enable(name,hash);
         // An explicit Enable is a retry; unrelated profile mutations do not repeatedly activate broken code.
         failedHashes.remove(name);
         activationFailures.remove(name);
@@ -923,7 +976,7 @@ final class ExtensionHost implements AutoCloseable {
     String installedExtensionVersion(String name){try{var m=ExtensionMetadata.read(directory.resolve(name));return m==null?"legacy API 1":m.version();}catch(IOException error){return "invalid metadata";}}
     String extensionStatus(String name){return loaded.containsKey(name)?"Enabled":enabled().containsKey(name)?"Needs review":"Disabled";}
     String installOfficial(OfficialExtensionUpdates.Indexed candidate,Path staged)throws Exception{
-        if(closed)throw new IOException("Extension manager closed");
+        if(closed||profiles==null)throw new IOException("Extension profiles unavailable; reopen Extensions before installing");
         String id=candidate.metadata().id(),name=candidate.asset().name();
         if(!safeName(name)||!id.equals(OfficialExtensionUpdates.identity(name))||!OfficialExtensionUpdates.newerCompatible(candidate,null,ExtensionMetadata.frameVersion()))throw new IOException("Incompatible official extension");
         OfficialExtensionUpdates.verify(staged,candidate.asset().hash());
@@ -931,9 +984,43 @@ final class ExtensionHost implements AutoCloseable {
         if(!installedByIdentity(id).isEmpty()||Files.exists(directory.resolve(name),LinkOption.NOFOLLOW_LINKS))throw new IOException("An extension with that identity is already installed");
         // Installation is intentionally separate from enabling trusted JVM code.
         Path target=directory.resolve(name);Files.move(staged,target);
-        try{profiles.removeEverywhere(name);}catch(IOException error){Files.deleteIfExists(target);throw error;}
+        try{profiles.removeEverywhere(name);}catch(Exception error){
+            try{
+                // Do not delete a path replaced by another Frame window or user.
+                if(Files.exists(target,LinkOption.NOFOLLOW_LINKS)){
+                    if(!Files.isRegularFile(target,LinkOption.NOFOLLOW_LINKS)||!digest(target).equals(candidate.asset().hash()))
+                        throw new IOException("Installed path changed during rollback");
+                    Files.delete(target);
+                }
+            }catch(IOException rollback){
+                error.addSuppressed(rollback);
+                throw new IOException("Installation rollback needs attention; inspect "+target.getFileName()+" in Extensions",error);
+            }
+            throw error;
+        }
         return name;
     }
+    /** Complete the one-step browser action only for the exact reviewed digest and profile.
+     * Installation remains successful/disabled if the profile changed during download.
+     */
+    String completeOfficialInstall(OfficialExtensionUpdates.Indexed candidate,Path staged,boolean enableAfterInstall,
+                                   String reviewedProfile,String reviewedDigest)throws Exception{
+        if(!Objects.equals(candidate.asset().hash(),reviewedDigest))
+            throw new IOException("Official extension selection changed; refresh and review again");
+        String name=installOfficial(candidate,staged);
+        if(!enableAfterInstall)return "Installed; disabled until explicitly enabled.";
+        if(closed||profiles==null||!Objects.equals(profiles.active(),reviewedProfile))
+            return "Installed; profile changed during download. Enable explicitly in the intended profile.";
+        try{
+            enableReviewedExtension(name,reviewedDigest,reviewedProfile);
+        }catch(IOException error){
+            return "Installed; enable needs review: "+Objects.toString(error.getMessage(),"Check Extensions.");
+        }
+        if(!extensionStatus(name).equals("Enabled"))
+            return "Installed; activation needs review in Extensions.";
+        return "Installed and enabled. Managed language server setup follows your settings in the background.";
+    }
+
     void uninstallExtension(String name)throws IOException{
         if(!safeName(name)||!Files.isRegularFile(directory.resolve(name),LinkOption.NOFOLLOW_LINKS))throw new IOException("Installed extension not found");
         Path current=directory.resolve(name),backup=Files.createTempFile(directory,".uninstall-",".tmp");
@@ -1045,7 +1132,7 @@ final class ExtensionHost implements AutoCloseable {
 
     void show() {
         if (profiles == null) {
-            try { profiles = ExtensionProfiles.open(directory); reconcile(); }
+            try { profiles = ExtensionProfiles.open(directory); reconcile(); if(!profiles.preferences().isEmpty())editor.reload(); }
             catch (IOException ex) { editor.error(ex); return; }
         }
         var dialog = new JDialog(editor, "Extensions", true);
@@ -1093,7 +1180,7 @@ final class ExtensionHost implements AutoCloseable {
         controls.add(profile);
         controls.add(ProjectTools.button("New", () -> {
             var name = new JTextField(20);
-            var copy = new JCheckBox("Copy enabled extensions from current profile");
+            var copy = new JCheckBox("Copy enabled extensions and profile preferences");
             if (JOptionPane.showConfirmDialog(dialog, new Object[]{"Profile name", name, copy},
                     "Create extension profile", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) return;
             change.accept(() -> createProfile(name.getText(), copy.isSelected()));
@@ -1109,7 +1196,7 @@ final class ExtensionHost implements AutoCloseable {
                 return;
             }
             if (JOptionPane.showConfirmDialog(dialog, "Delete profile '" + profiles.active()
-                    + "'? Installed extensions and other profiles will not be removed.",
+                    + "'? This profile's preferences will also be removed. Installed extensions and other profiles will not be removed.",
                     "Delete profile", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) == JOptionPane.YES_OPTION)
                 change.accept(this::deleteProfile);
         }));

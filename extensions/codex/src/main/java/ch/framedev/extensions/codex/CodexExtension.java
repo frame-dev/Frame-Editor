@@ -112,6 +112,7 @@ public final class CodexExtension implements FrameExtension {
         panel=new JPanel(new BorderLayout(px(8),px(8)));
         panel.setName("codexChatPanel");
         panel.setBorder(BorderFactory.createEmptyBorder(px(8),px(8),px(8),px(8)));
+        var body=new CodexUi.DockBody(new BorderLayout(px(8),px(8)));
         state=new JTextArea("Not connected",2,12);state.setName("codexConnectionStatus");
         state.setEditable(false);state.setLineWrap(true);state.setWrapStyleWord(true);state.setOpaque(false);
         state.setFocusable(false);state.setFont(UIManager.getFont("Label.font"));
@@ -136,19 +137,15 @@ public final class CodexExtension implements FrameExtension {
         setup.addActionListener(e->menu.show(setup,0,setup.getHeight()));
 
         var top=CodexUi.card(new BorderLayout(0,4),8);top.setName("codexHeader");
-        var header=CodexUi.transparent(new BorderLayout(4,0));
         var heading=CodexUi.label("Codex",CodexUi.Tone.NORMAL,20,true);
-        heading.setName("codexHeading");header.add(heading,BorderLayout.WEST);
+        heading.setName("codexHeading");
         connectionBadge=new CodexUi.PaletteLabel("OFFLINE",CodexUi.Tone.MUTED,11,true);
         connectionBadge.setName("codexConnectionBadge");
         var settingsButton=CodexUi.button("Settings",false);settingsButton.setName("codexSettings");settingsButton.setToolTipText("Open Codex account, runtime, chat and permission settings");settingsButton.addActionListener(e->showSettings());
-        var controls=CodexUi.transparent(new FlowLayout(FlowLayout.TRAILING,4,0));controls.add(connectionBadge);controls.add(settingsButton);controls.add(setup);
-        header.add(controls,BorderLayout.EAST);top.add(header,BorderLayout.NORTH);
+        var header=CodexUi.wrap(heading,connectionBadge,settingsButton,setup);top.add(header,BorderLayout.NORTH);
         top.add(state,BorderLayout.CENTER);
         modelStatus=CodexUi.label("Model: unknown",CodexUi.Tone.MUTED,11,true);modelStatus.setName("codexModelStatus");
-        var account=CodexUi.transparent(new BorderLayout(4,0));account.add(modelStatus);
-        var connectControls=CodexUi.transparent(new FlowLayout(FlowLayout.TRAILING,4,0));connectControls.add(connect);connectControls.add(login);
-        account.add(connectControls,BorderLayout.EAST);
+        var account=CodexUi.wrap(modelStatus,connect,login);
         modelPicker=new JComboBox<>(new CodexModels.Choice[]{CodexModels.AUTO});modelPicker.setName("codexModelPicker");
         modelPicker.getAccessibleContext().setAccessibleName("Codex model");modelPicker.setToolTipText("Models available from the connected Codex server");
         modelPicker.addActionListener(e->{if(!updatingModels&&modelPicker.getSelectedItem() instanceof CodexModels.Choice choice){
@@ -160,7 +157,7 @@ public final class CodexExtension implements FrameExtension {
         retryModels=CodexUi.button("Retry",false);retryModels.setName("codexRetryModels");retryModels.setToolTipText("Reload model list from connected Codex account");retryModels.addActionListener(e->requestModelCatalog(client));retryModels.setVisible(false);modelRow.add(retryModels,BorderLayout.EAST);
         modelCatalogHint=CodexUi.label(modelCatalogStatus,CodexUi.Tone.MUTED,10,false);modelCatalogHint.setName("codexModelCatalogStatus");modelRow.add(modelCatalogHint,BorderLayout.SOUTH);
         top.add(account,BorderLayout.SOUTH);
-        panel.add(top,BorderLayout.NORTH);
+        body.add(top,BorderLayout.NORTH);
 
         transcript=new AssistantTranscript("Codex");
         var conversation=CodexUi.card(new BorderLayout(0,4),6);conversation.setName("codexConversation");
@@ -169,12 +166,12 @@ public final class CodexExtension implements FrameExtension {
         historyButton=CodexUi.button("History",false);historyButton.setName("codexHistoryButton");historyButton.addActionListener(e->{refreshHistoryScope();if(!historyLoading)loadHistory(true);});
         turnBadge=new CodexUi.PaletteLabel("Ready",CodexUi.Tone.MUTED,10,true);turnBadge.setName("codexTurnStatus");
         turnBadge.getAccessibleContext().setAccessibleName("Latest Codex chat turn status");
-        var statusRow=CodexUi.transparent(new FlowLayout(FlowLayout.LEADING,px(5),0));statusRow.add(turnBadge);statusRow.add(historyLastAccess);
+        var statusRow=CodexUi.wrap(turnBadge,historyLastAccess);
         var titles=CodexUi.transparent(new BorderLayout(0,2));titles.add(historyTitle);titles.add(statusRow,BorderLayout.SOUTH);
-        var chatHeader=CodexUi.transparent(new BorderLayout(px(4),0));chatHeader.add(titles);chatHeader.add(historyButton,BorderLayout.EAST);
+        var chatHeader=CodexUi.wrap(titles,historyButton);
         conversation.add(chatHeader,BorderLayout.NORTH);
-        var transcriptScroll=CodexUi.scroll(transcript);conversation.add(transcriptScroll);
-        changeCard=new CodexChangeCard();conversation.add(changeCard,BorderLayout.SOUTH);panel.add(conversation,BorderLayout.CENTER);
+        var transcriptScroll=CodexUi.scroll(transcript);transcriptScroll.setPreferredSize(new Dimension(px(180),px(110)));conversation.add(transcriptScroll);
+        changeCard=new CodexChangeCard();conversation.add(changeCard,BorderLayout.SOUTH);body.add(conversation,BorderLayout.CENTER);
 
         var bottom=CodexUi.card(new BorderLayout(0,6),8);bottom.setName("codexComposer");
         mode=new JComboBox<>(new String[]{"Chat (read-only)","Edit (review required)"});
@@ -226,18 +223,19 @@ public final class CodexExtension implements FrameExtension {
         send.addActionListener(e->send());cancel.addActionListener(e->cancel());
         newChatButton=CodexUi.button("New chat",false);newChatButton.setName("codexNewChat");
         newChatButton.addActionListener(e->newChat());
-        var buttons=CodexUi.transparent(new BorderLayout(4,0));buttons.add(newChatButton,BorderLayout.WEST);
-        var sendControls=CodexUi.transparent(new FlowLayout(FlowLayout.TRAILING,4,0));sendControls.add(cancel);sendControls.add(send);buttons.add(sendControls,BorderLayout.EAST);
+        var buttons=CodexUi.wrap(newChatButton,cancel,send);
         reviewButton=CodexUi.button("Review changes (0)",true); discardButton=CodexUi.button("Discard proposal",false);
         reviewButton.addActionListener(e->showPendingReview());discardButton.addActionListener(e->discardPendingReview());
-        var reviewControls=CodexUi.transparent(new FlowLayout(FlowLayout.LEADING,4,1));reviewControls.add(reviewButton);reviewControls.add(discardButton);
+        var reviewControls=CodexUi.wrap(reviewButton,discardButton);
         var review=CodexUi.card(new BorderLayout(0,2),5);review.setName("codexReviewActions");
         review.add(CodexUi.label("PROPOSED CHANGES",CodexUi.Tone.MUTED,10,true),BorderLayout.NORTH);
         review.add(reviewControls);
         var footer=CodexUi.transparent(new BorderLayout(0,4));
         var toolsAndSend=CodexUi.transparent(new BorderLayout(0,4));toolsAndSend.add(choiceRows,BorderLayout.NORTH);toolsAndSend.add(buttons,BorderLayout.SOUTH);
         footer.add(toolsAndSend,BorderLayout.NORTH);footer.add(review);
-        bottom.add(footer,BorderLayout.SOUTH);panel.add(bottom,BorderLayout.SOUTH);
+        bottom.add(footer,BorderLayout.SOUTH);body.add(bottom,BorderLayout.SOUTH);
+        var dockScroll=CodexUi.dockScroll(body);dockScroll.setName("codexDockScroll");panel.add(dockScroll,BorderLayout.CENTER);
+        CodexUi.revealFocusedControls(body);
         historyScopeTimer=new javax.swing.Timer(600,e->{if(panel.isShowing())refreshHistoryScope();});historyScopeTimer.start();
         refreshHistoryScope();updateButtons();
     }
@@ -855,10 +853,10 @@ public final class CodexExtension implements FrameExtension {
         if(edit&&fullAccessSelected()){sendFullAccess(root,message,attached);return;}
         long token=operation.incrementAndGet();cancelled=false;
         if(root==null){
-            if(edit||!attached.isEmpty()){state.setText("Open a project before editing or attaching editor context");return;}
-            if(!CodexUi.confirm(panel,"Tool-free Chat","READ-ONLY CHAT","Send your prompt and recent conversation only? No project files will be shared.","Send prompt",false)||!historyScopeCurrent())return;
-            busy=true;runningStage=true;cancelled=false;prompt.setText("");beginChatTurn(message);updateButtons();
-            Thread.startVirtualThread(()->{try{runTurn(context.dataDirectory(),List.of(),message,false);}catch(Exception failure){ui(token,()->{runningStage=false;busy=false;state.setText(cancelled?"Cancelled; reconnect to continue.":"Could not prepare tool-free chat.");updateButtons();});}});
+            if(edit||attached.stream().anyMatch(a->a.kind()!=CodexContextAttachments.Kind.SNIPPET)){state.setText("Open a project before editing or attaching project files.");return;}
+            if(!CodexUi.confirm(panel,"Tool-free Chat","READ-ONLY CHAT","Send your prompt, recent conversation and any explicitly attached snippets? No project files will be shared."+CodexContextAttachments.summary(attached),"Send prompt",false)||!historyScopeCurrent())return;
+            busy=true;runningStage=true;cancelled=false;prompt.setText("");beginChatTurn(message);confirmAttachments(attached);updateButtons();
+            Thread.startVirtualThread(()->{try{runTurn(context.dataDirectory(),List.of(),message,false,false,attached);}catch(Exception failure){ui(token,()->{runningStage=false;busy=false;state.setText(cancelled?"Cancelled; reconnect to continue.":"Could not prepare tool-free chat.");updateButtons();});}});
             return;
         }
         busy=true;updateButtons();state.setText("Preparing file selection...");
@@ -1156,7 +1154,7 @@ public final class CodexExtension implements FrameExtension {
         if(!sameProject(proposal.root())){state.setText("Open the original project to review this proposal, or discard it.");return;}
         reviewOpen=true;updateButtons();
         try{
-            var decision=ProjectReviewDialog.show(panel,"Codex: Review proposed changes",proposal.review(),true);
+            var decision=CodexReviewDialog.show(panel,"Codex: Review proposed changes",proposal.review(),proposal.root(),context.dirtyDocumentPaths());
             if(closed||pendingReview!=proposal)return;
             if(decision.action()==ProjectReviewDialog.Action.DISCARD){discardPendingReview();return;}
             if(decision.action()==ProjectReviewDialog.Action.CLOSE){state.setText("Review pending. Reopen Review changes when ready.");return;}
@@ -1249,7 +1247,7 @@ public final class CodexExtension implements FrameExtension {
         if(panel==null)return;boolean available=!busy&&!reviewOpen&&!historyLoading&&queuedSend==null;
         if(historyButton!=null)historyButton.setEnabled(available&&pendingReview==null&&historyScope!=null);
         if(newChatButton!=null)newChatButton.setEnabled(available&&pendingReview==null);
-        if(composerContext!=null)composerContext.setEnabled(available&&pendingReview==null&&historyScope!=null&&historyScope.project()!=null);
+        if(composerContext!=null)composerContext.setEnabled(available&&pendingReview==null&&historyScope!=null);
         connect.setEnabled(available&&client==null);login.setEnabled(available&&client!=null&&!authenticated);
         connect.setVisible(client==null);login.setVisible(client!=null&&!authenticated);
         if(connectionBadge!=null){

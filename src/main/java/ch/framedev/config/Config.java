@@ -126,6 +126,39 @@ public class Config {
             throw new IllegalArgumentException("Unknown theme " + settings.str("theme"));
     }
 
+    /**
+     * Apply profile overrides to a separate effective configuration. Never save or backup
+     * this overlay as global YAML; the shared Config remains unchanged.
+     */
+    public Config withProfilePreferences(Set<String> actions, ProfilePreferences preferences) throws IOException {
+        if(preferences==null||preferences.isEmpty())return this;
+        var effective=new Config(actions,false,Yaml.parse(source.dump()));
+        preferences.settings().forEach(effective.settings.data()::put);
+        effective.theme=effective.themes.get(effective.settings.str("theme"));
+        if(effective.theme==null)throw new IllegalArgumentException("Unknown profile theme "+effective.settings.str("theme"));
+        if(preferences.shortcuts()!=null){
+            // A full explicit map distinguishes unassigned commands from inherited shortcuts.
+            // Obsolete commands are retained on disk but not installed in the current workbench.
+            var selected=new LinkedHashMap<String,Object>();
+            Set<KeyStroke> used=new HashSet<>();
+            for(var entry:preferences.shortcuts().entrySet()){
+                if(!actions.contains(entry.getKey())||entry.getKey().startsWith("extension."))continue;
+                KeyStroke stroke=Platform.shortcut(entry.getValue());
+                if(stroke==null||!used.add(stroke))throw new IllegalArgumentException("Invalid or duplicate profile shortcut for "+entry.getKey());
+                selected.put(entry.getKey(),entry.getValue());
+            }
+            effective.keys.data().clear();
+            effective.keys.data().putAll(selected);
+        }
+        var accessible=new HashSet<>(effective.keys.data().keySet());
+        accessible.addAll(effective.layout.list("toolbar"));accessible.addAll(effective.layout.list("activityBar"));
+        var menus=effective.layout.group("menus");
+        for(String menu:menus.data().keySet())accessible.addAll(menus.list(menu));
+        if(Collections.disjoint(accessible,List.of("settings","palette","quickOpen","everywhere")))
+            throw new IllegalArgumentException("Keep Settings or Command Palette accessible in this profile.");
+        return effective;
+    }
+
     // Upgrade the original defaults in memory, preserving custom menus and key assignments on disk.
     private void includeNewEditorActions() throws IOException {
         var migratedSettings = List.of(
@@ -151,6 +184,23 @@ public class Config {
         if (migratedSettings.stream().anyMatch(id -> settings.data().get(id) == null)) {
             var defaults = read("settings", true);
             for (String id : migratedSettings) settings.data().putIfAbsent(id, defaults.data().get(id));
+        }
+        // Help commands must remain reachable after upgrading older layouts. Respect a renamed
+        // or custom Help menu and only append commands not already present anywhere in the menus.
+        var configuredMenus=layout.group("menus");
+        var missingHelp=new LinkedHashSet<>(List.of("checkUpdates","whatsNew"));
+        String helpTitle=configuredMenus.data().keySet().stream().filter(title->title.equalsIgnoreCase("Help")).findFirst().orElse(null);
+        for(String title:configuredMenus.data().keySet()){
+            var items=configuredMenus.list(title);
+            if(helpTitle==null&&(items.contains("checkUpdates")||items.contains("whatsNew")))helpTitle=title;
+            missingHelp.removeAll(items);
+        }
+        if(!missingHelp.isEmpty()){
+            if(helpTitle==null)helpTitle="Help";
+            var items=new ArrayList<String>();
+            if(configuredMenus.data().containsKey(helpTitle))items.addAll(configuredMenus.list(helpTitle));
+            items.addAll(missingHelp);
+            configuredMenus.data().put(helpTitle,items);
         }
         if (Boolean.TRUE.equals(layout.data().get("workbenchCustomized"))) return;
         var menus = layout.group("menus");
@@ -197,6 +247,11 @@ public class Config {
         }
         var viewItems = new ArrayList<>(menus.list("View"));
         if (!viewItems.contains("notifications")) viewItems.add("notifications");
+        if (!viewItems.contains("searchProject")) viewItems.add(Math.min(1,viewItems.size()),"searchProject");
+        if(menus.data().containsKey("Window")){
+            var windowItems=new ArrayList<>(menus.list("Window"));
+            if(!windowItems.contains("searchProject")){windowItems.add(0,"searchProject");menus.data().put("Window",windowItems);}
+        }
         menus.data().put("View", viewItems);
         if (!viewItems.contains("extensions")) {
             viewItems.add("extensions");
@@ -277,6 +332,20 @@ public class Config {
                 menus.data().put(title, ids);
             }
             layout.data().put("workbenchVersion", 3);
+        }
+        if(Integer.valueOf(3).equals(layout.data().get("workbenchVersion"))){
+            // Upgrade the previous standard menus only. Preserve hand-edited/nonstandard order.
+            var navigation=List.of("workspaceSymbols","recentLocations","focusBreadcrumbs");
+            var windows=List.of("pinTab","nextTab","previousTab","moveTabLeft","moveTabRight","focusOtherGroup","moveOtherGroup");
+            for(var entry:Map.of("Navigate",navigation,"Window",windows).entrySet()){
+                String title=entry.getKey();var standard=defaultMenus.list(title);
+                if(!menus.data().containsKey(title))continue;
+                var oldStandard=standard.stream().filter(id->!entry.getValue().contains(id)).toList();
+                if(menus.list(title).equals(oldStandard))menus.data().put(title,standard);
+                // Only missing, non-colliding default shortcuts are added by the existing validator below.
+                additions.addAll(entry.getValue());
+            }
+            layout.data().put("workbenchVersion",4);
         }
         for (String title : List.of("Navigate", "Code", "Project", "Window"))
             previous.removeAll(defaultMenus.list(title));

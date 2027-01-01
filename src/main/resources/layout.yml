@@ -1,4 +1,4 @@
-workbenchVersion: 3
+workbenchVersion: 4
 explorer: true
 explorerSide: left
 explorerWidth: 235
@@ -8,9 +8,9 @@ toolbar: [new, open, folder, save, undo, redo, find, run, runProject, runConfig,
 menus:
   File: [new, newJava, open, folder, save, saveAs, run, close, closeProject, settings, exit]
   Edit: [undo, redo, cut, copy, paste, selectAll, find, complete]
-  View: [explorer, terminal, newTerminal, wrap, resetZoom, syntax, themes, extensions, config, backToProject, reload, notifications]
-  Navigate: [everywhere, palette, back, forward, goLine, structure, quickOpen, searchProject, definition, declaration, typeDefinition, implementation, references, renameSymbol, breadcrumbs]
+  View: [explorer, searchProject, terminal, newTerminal, wrap, resetZoom, syntax, themes, extensions, config, backToProject, reload, notifications]
+  Navigate: [everywhere, palette, back, forward, goLine, structure, quickOpen, workspaceSymbols, recentLocations, focusBreadcrumbs, searchProject, definition, declaration, typeDefinition, implementation, references, renameSymbol, breadcrumbs]
   Code: [format, formatWith, duplicate, quickFix, problems, servers, rainbow, guides, clearCarets]
   Project: [newJava, addJars, runConfig, runProject, stopRun, build, refreshDependencies, forceRefreshDependencies, cleanWorkspace, gradle, git, testExplorer, breakpoint, clearBreakpoints, debug, resume, step, stepInto, stepOut, stopDebug, recent]
-  Window: [splitRight, splitDown, unsplit, minimap, preview, icons]
+  Window: [searchProject, pinTab, nextTab, previousTab, moveTabLeft, moveTabRight, splitRight, splitDown, unsplit, focusOtherGroup, moveOtherGroup, minimap, preview, icons]
   Help: [checkUpdates, whatsNew]

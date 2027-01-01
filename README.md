@@ -16,19 +16,27 @@ In IntelliJ, run `ch.framedev.Main`. The Swing integration test runs when a grap
 
 ## Editor preview
 
-Frame Editor 1.0.4 preview, captured from the actual editor with a synthetic Java/Maven project using the Shades of Purple theme. The current stable release is linked above.
+Frame Editor **1.0.5**. These screenshots show the actual Windows workbench with a fictional Java/Maven project, using the bundled Shades of Purple and Light themes. The latest stable release is linked above.
 
-**Editor and project explorer**
+**Modern workbench — dark theme**
 
-![Frame Editor with Java syntax highlighting, tabs and project explorer](docs/screenshots/editor-java.png)
+![Frame Editor development workbench with Java source, project explorer, stacked Structure panel and project search](docs/screenshots/editor-workbench-dark.png)
 
-**Code structure**
+**Live Markdown preview — light theme**
 
-![Java class, fields and methods in the Structure panel](docs/screenshots/editor-structure.png)
+![Frame Editor development workbench showing Markdown source and its rendered preview side by side, including code, a table and task list](docs/screenshots/editor-markdown-light.png)
 
-**Local completion**
+### New in 1.0.5
 
-![Local Java word completion with the Structure panel](docs/screenshots/editor-completion.png)
+- Modern theme-aware tool windows, menus, settings and editor controls; both sides support independent stacked groups and ordinary tabs, with remembered placement and group dimensions.
+- Dockable project-wide find and replace, including unsaved named files, result navigation and an explicit before/after replacement review.
+- Contextual Code, Preview and Side by side controls for Markdown and HTML; CommonMark/GFM tables, fenced code, task lists and footnotes. An explicit Run website action enables the embedded browser for local HTML, CSS and JavaScript, with persistent page state across HTML/CSS/JS/TS editor tabs, local link navigation and updates on relevant source edits. TypeScript must be transpiled to JavaScript to run. See [live preview documentation](docs/MARKDOWN-PREVIEW.md).
+- Bundled, offline Java Properties language server for key completion, outline symbols and diagnostics. See the [language-server provisioning matrix](docs/LANGUAGE-SERVER-PROVISIONING.md).
+- Explicit Maven and Gradle project reload from the selected build file, reindexing dependencies for language-server completion without discarding unsaved editor buffers.
+- Install & Enable official language extensions with one explicit review; all supported managed language servers for the selected extension are prepared in the background, even without an open document. Local cached servers remain usable offline; external SDK prerequisites and setup failures are shown.
+- Updated official extension workspaces, including local assistant history, theme-aware chat panels and optional inline suggestion workflows.
+
+Development verification covers Windows, macOS and EndeavourOS, including actual Maven and Gradle dependency reload, local browser rendering, managed language servers, official extension lifecycle and the 13 bundled themes. The Windows C# extension 1.2.1 uses a verified compatible NetCoreDbg for .NET 10 and 11; macOS native debugger limitations are documented. Paired performance tests show mixed results rather than a universal speedup. Authenticated AI service validation is not claimed; see the [1.0.5 roadmap](docs/ROADMAP-1.0.5.md) for exact results and remaining checks.
 
 ## What's new in 1.0.4
 
@@ -76,6 +84,7 @@ Use **Project → Maven / Gradle tasks** to run goals from the editor. **Project
 **Project → Add JARs from folder** lists JARs directly inside a selected folder and copies your selection into `libs/`. Existing files are preserved. Keep the application and library artifact names distinct to avoid collisions in Gradle distributions. Generated Gradle projects include these JARs automatically. For other builds, review and save any proposed build file changes. Maven system-scope entries are local and do not bundle dependencies into the application JAR. Use repository dependencies for published libraries. Single-file Java Run and Debug include local JARs and existing build output.
 
 ## Linux and macOS
+
 For the Linux portable archive, extract the whole folder and run `./bin/FrameEditor`. To get the branded application icon in your Linux application menu, run `./install-desktop-entry` from the extracted directory. For a clickable branded launcher beside the executable in the file manager, run `./install-desktop-entry --here`. These commands do not require sudo, never replace an existing launcher, and use the bundled PNG. Choose a normal extraction directory without unusual shell/desktop-entry control characters; spaces are supported. Some desktop environments require explicitly trusting the generated `.desktop` file before displaying its icon or opening it. A bare ELF executable or downloaded ZIP/tarball may still show a generic system icon; executable thumbnails are controlled by the file manager, not Frame Editor. Debian packages use jpackage's installed menu shortcut instead.
 
 Run `scripts/frame README.md` from a checkout with JDK 25 and Maven. It builds the editor if the JAR is missing. On macOS use Command for common shortcuts, Command+Shift+Z for redo and Command+click for definitions. Completion uses Control+Space. Control+wheel zooms the editor or explorer. Command+wheel also works on macOS.
@@ -107,7 +116,7 @@ Files use UTF-8. Saving preserves an existing UTF-8 BOM and uses a single line-e
 | Duplicate line or selection | Ctrl+D |
 | Markdown or HTML preview | Ctrl+Alt+V |
 
-Click the tool buttons on the left or use the menus. Small windows group extra menus under **More** and collapse the toolbar into **Tools**. In the results panel, double-click a row or press Enter to jump to it. Project search includes unsaved edits to named files. It skips common build and dependency directories and files over 4 MB, and shows up to 1,000 results. File structure uses declaration patterns and Markdown headings.
+Click the tool buttons on the left or use the menus. Small windows group extra menus under **More** and collapse the toolbar into **Tools**. In the results panel, double-click a row or press Enter to jump to it. In the 1.0.5 development build, Find and replace in project opens as a dockable tool alongside Explorer by default; its results and filters remain available when moved. Review selected replacements before explicitly applying them to editor tabs. Project search includes unsaved edits to named files. It skips common build and dependency directories and files over 4 MB, and shows up to 1,000 results. File structure uses declaration patterns and Markdown headings.
 
 **Window** splits the tabs into two groups. Drag tabs to reorder them or move them between groups. Splitting a single tab creates a blank second tab. Choose **Merge editor groups** to return to one group. Alt+click adds typing cursors. Type, use Backspace or Delete, and press Esc to clear them. Use **Settings → Display** for the minimap, breadcrumbs, colored brackets and indentation guides. **Window → File icons** maps an extension to an icon in `icons.yml`. Preview renders a sanitized HTML subset without scripts or external resources.
 
@@ -158,7 +167,7 @@ Edit `runners.yml` to set a command per extension, such as `py: [python3, -u]` o
 
 ### Tool panels and notifications
 
-Use the Run button and its dropdown for Run Project, saved Run Configurations, Debug and Stop. Drag a tool tab toward the left, right or bottom drop zone, or use its Dock menu. One tab group per side holds Explorer and tools; collapse a group without discarding its contents. Frame remembers dock positions and resized dimensions. It also stores normal window size/position, maximized state and independent editor/explorer zoom, and clamps restored bounds to an available monitor.
+Use the Run button and its dropdown for Run Project, saved Run Configurations, Debug and Stop. Drag a tool tab toward the left, right or bottom drop zone, or use its Dock menu. In the 1.0.5 development build, Dock left/right places a tool in the usual tab group; Stack left/right creates a separate resizable group or adds the tool as a tab in an existing stacked group. Explorer remains in its configured primary sidebar, and ordinary tool tabs remain available on both sides. Frame remembers tool placement, stacked group order, tab order and resized dimensions; collapse a sidebar without discarding its tools. It also stores normal window size/position, maximized state and independent editor/explorer zoom, and clamps restored bounds to an available monitor.
 
 Notifications appear at the bottom right without interrupting typing unless the Notification Center is visible. Open the status bar Notifications button to review the right-docked card history, dismiss individual notifications or clear all. Missing language-server support offers an action to install or enable the appropriate trusted extension/server; unexpected process exits fail pending requests and automatically retry up to three times. An intentionally stopped server is not restarted.
 
@@ -395,6 +404,8 @@ For the complete public API, theme schema, lifecycle, command examples and LSP c
 - [Language extension developer guide](extensions/README.md)
 
 ## Project repair
+
+In the 1.0.5 development build, save a Maven `pom.xml` or Gradle `build.gradle` / `build.gradle.kts` and choose **Reload Maven Project** or **Reload Gradle Project** from its context menu. Frame resolves the selected build's dependencies and requests reindexing; unsaved source buffers are preserved. Use this ordinary reload before force-refreshing a corrupt dependency cache.
 
 Use **Project → Force Refresh Dependencies** when cached artifacts are corrupt. Maven purges the project dependency versions and re-resolves them; Gradle removes only resolved artifact files from its dependency cache and runs a second resolution. Both prompt before touching the shared dependency cache. **Project → Clean Workspace & Reindex** restarts active language servers and clears only Frame-owned Java/PHP indexes for the project without removing source files, editor buffers, settings, or extensions.
 

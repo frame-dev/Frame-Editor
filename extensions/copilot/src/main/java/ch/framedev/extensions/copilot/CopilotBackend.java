@@ -123,8 +123,10 @@ final class CopilotBackend implements CopilotProvider {
         return new Auth(a.isAuthenticated(),a.getLogin(),a.isAuthenticated()?"Signed in via GitHub Copilot":"Sign in to GitHub Copilot");
     }
     @Override public Auth status() throws Exception {
-        begin();
+        if(closed)throw new IOException("Copilot is closed");
+        // No CLI preparation, account directory or account probe without recorded login consent.
         if(!consent())return new Auth(false,null,"Sign in with GitHub");
+        begin();
         try(var c=connect(true)){return auth(c);}finally{client=null;}
     }
     @Override public Auth login(Consumer<String> output) throws Exception {

@@ -213,7 +213,7 @@ The API does not expose unrestricted injection into Frame internals, replacement
 ## E. Release checklist
 
 - [ ] Unique plugin ID, meaningful extension name, correct provider file.
-- [ ] Maven dependency uses `ch.framedev:frame-editor:1.0.4` and scope `provided`.
+- [ ] Maven dependency uses `ch.framedev:frame-editor:1.0.5` and scope `provided`.
 - [ ] Build succeeds on a supported JDK.
 - [ ] Enable the JAR and run every registered command.
 - [ ] Verify deactivation and reactivation.

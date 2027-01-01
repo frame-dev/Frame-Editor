@@ -61,6 +61,36 @@ class ExtensionProfilesTest {
         assertEquals(List.of("Default", "Custom tooling"), ExtensionProfiles.open(root).names());
     }
 
+    @Test void preferencesInheritAndFollowAtomicProfileLifecycle(@TempDir Path root)throws Exception {
+        var profiles=ExtensionProfiles.open(root);
+        Path manifest=root.resolve("profiles.json");
+        String legacy=Files.readString(manifest);
+        assertEquals(ch.framedev.config.ProfilePreferences.EMPTY,profiles.preferences());
+        assertFalse(legacy.contains("workbenchPreferences"));
+        var stale=ExtensionProfiles.open(root);
+        var prefs=new ch.framedev.config.ProfilePreferences(Map.of("wordWrap",true),Map.of("save","ctrl pressed S"));
+        profiles.savePreferences("Default",profiles.preferences(),prefs);
+        assertEquals(prefs,ExtensionProfiles.open(root).preferences());
+        assertThrows(IOException.class,()->stale.savePreferences("Default",stale.preferences(),prefs));
+        profiles.enable("fixture.jar","a".repeat(64));
+        assertEquals(prefs,profiles.preferences());
+        profiles.create("Independent",false);
+        assertEquals(ch.framedev.config.ProfilePreferences.EMPTY,profiles.preferences());
+        profiles.select("Default");
+        profiles.create("Copy",true);
+        assertEquals(prefs,profiles.preferences());
+        assertEquals(Map.of("fixture.jar","a".repeat(64)),profiles.enabled());
+        profiles.rename("Renamed");
+        assertEquals(prefs,profiles.preferences());
+        assertThrows(IOException.class,()->profiles.savePreferences("Copy",prefs,ch.framedev.config.ProfilePreferences.EMPTY));
+        profiles.savePreferences("Renamed",prefs,ch.framedev.config.ProfilePreferences.EMPTY);
+        assertTrue(profiles.preferences().isEmpty());
+        profiles.deleteActive();
+        assertEquals(List.of("Default","Independent"),profiles.names());
+        assertEquals(prefs,ExtensionProfiles.open(root).preferences("Default"));
+        assertEquals(ch.framedev.config.ProfilePreferences.EMPTY,profiles.preferences("Independent"));
+    }
+
     @Test void concurrentProfileHandlesCannotOverwriteNewManifest(@TempDir Path root) throws Exception {
         var first = ExtensionProfiles.open(root);
         var stale = ExtensionProfiles.open(root);

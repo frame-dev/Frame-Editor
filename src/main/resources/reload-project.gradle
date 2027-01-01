@@ -1,0 +1,28 @@
+/* Resolve only the selected Gradle project's normal dependency configurations.
+ * No forced cache refresh, cache deletion, clean, or source changes. Unlike the
+ * Gradle dependencies report, an actual unresolved artifact fails the task. */
+gradle.projectsEvaluated {
+    def selectedDir = (gradle.startParameter.projectDir ?: gradle.startParameter.currentDir).canonicalFile
+    def project = gradle.rootProject.allprojects.find { it.projectDir.canonicalFile == selectedDir }
+    if (project == null) throw new GradleException("Selected Gradle project not found: " + selectedDir)
+    project.tasks.register('frameReloadProjectDependencies') {
+        group = 'Frame Editor'
+        description = 'Resolve selected project dependencies from normal Gradle caches and repositories'
+        doLast {
+            def failures = []
+            def artifacts = new LinkedHashSet<File>()
+            project.configurations.findAll { it.canBeResolved }.each { configuration ->
+                try {
+                    def view = configuration.incoming.artifactView { lenient = true }
+                    artifacts.addAll(view.files.files)
+                    failures.addAll(view.artifacts.failures)
+                } catch (Exception failure) {
+                    failures.add(failure)
+                }
+            }
+            failures.each { failure -> logger.error(failure.message) }
+            if (!failures.isEmpty()) throw new GradleException("Some dependencies could not be resolved. Check repositories, offline mode and terminal output.")
+            logger.lifecycle("Frame resolved " + artifacts.size() + " dependency artifact(s) for " + project.path + ".")
+        }
+    }
+}

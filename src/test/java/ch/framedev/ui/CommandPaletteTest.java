@@ -26,6 +26,22 @@ class CommandPaletteTest {
         assertEquals(List.of(), CommandPalette.filter(list, "invalid", List.of()));
     }
 
+    @Test void aliasesFuzzyCategoriesShortcutAndRecencyRemainDistinct(){
+        var format=command("format","Format document","Code");
+        var git=new CommandPalette.Command("git","Git changes","Project","Ctrl+Shift+G",new AbstractAction(){public void actionPerformed(ActionEvent e){}});
+        var extension=new CommandPalette.Command("extension.demo.refactor","Démonstration: Extract Method","Extension","Cmd+Alt+M",new AbstractAction(){public void actionPerformed(ActionEvent e){}});
+        var all=List.of(git,format,extension);
+        assertEquals(format,CommandPalette.filter(all,"beautify",List.of()).getFirst());
+        assertEquals(format,CommandPalette.filter(all,"frmatdoc",List.of()).getFirst());
+        assertEquals(git,CommandPalette.filter(all,"source control",List.of()).getFirst());
+        assertEquals(git,CommandPalette.filter(all,"Control Shift G",List.of()).getFirst());
+        assertEquals(extension,CommandPalette.filter(all,"extension extract",List.of()).getFirst());
+        assertEquals(extension,CommandPalette.filter(all,"demonstration",List.of()).getFirst());
+        assertEquals(extension,CommandPalette.filter(all,"\u2318\u2325M",List.of()).getFirst());
+        assertEquals(extension,CommandPalette.filter(all,"",List.of(extension.id())).getFirst());
+        assertEquals(format,CommandPalette.filter(all,"format document",List.of(git.id())).getFirst());
+    }
+
     @Test void actionOpensPaletteAndInvokesSelectedExtensionCommand(@org.junit.jupiter.api.io.TempDir java.nio.file.Path home) throws Exception {
         org.junit.jupiter.api.Assumptions.assumeFalse(java.awt.GraphicsEnvironment.isHeadless());
         String old = System.getProperty("user.home");

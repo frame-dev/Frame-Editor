@@ -11,6 +11,7 @@ public final class LanguagePacks {
         new Pack("yaml","YAML",true,List.of("yaml-language-server","--stdio")),
         new Pack("json","JSON",true,List.of("vscode-json-language-server","--stdio")),
         new Pack("xml","XML",true,List.of("lemminx")),
+        new Pack("properties","Java Properties",true,List.of(PropertiesLanguageServer.COMMAND)),
         new Pack("python","Python",false,List.of("pyright-langserver","--stdio")),
         new Pack("javascript","JavaScript",false,List.of("typescript-language-server","--stdio")),
         new Pack("typescript","TypeScript",false,List.of("typescript-language-server","--stdio")),

@@ -28,6 +28,12 @@ final class ServerManager {
 
     static void show(Editor editor) { show(editor,null); }
     static void show(Editor editor,String requested) {
+        var dialog=createDialog(editor,requested);
+        if(dialog!=null)dialog.setVisible(true);
+    }
+    // Build the actual dialog separately so the status/provisioning controls
+    // can be inspected in an offline, non-showing native test peer.
+    static JDialog createDialog(Editor editor,String requested) {
         var dialog = new JDialog(editor, "Language Extensions", true);
         var panel = new JPanel(new BorderLayout(8, 8));
         panel.setBorder(BorderFactory.createEmptyBorder(px(12), px(12), px(12), px(12)));
@@ -39,13 +45,14 @@ final class ServerManager {
                 commands.put(language, yaml.list(language));
         } catch (Exception ex) {
             editor.error(ex);
-            return;
+            return null;
         }
 
         var catalog = new LinkedHashMap<String,List<String>>(commands);
         editor.config.servers.forEach(catalog::putIfAbsent);
         for(var pack:ch.framedev.config.LanguagePacks.ALL) catalog.putIfAbsent(pack.id(),pack.command());
         var list = new JList<>(catalog.keySet().toArray(String[]::new));
+        list.setName("languageServerList");list.getAccessibleContext().setAccessibleName("Language server status");list.setFixedCellHeight(px(27));
         var detected = new java.util.HashMap<String,Boolean>();
 
         list.setCellRenderer(new DefaultListCellRenderer() {
@@ -58,7 +65,7 @@ final class ServerManager {
         var args = new JTextArea(8, 42);
         args.setLineWrap(false);
         args.setFont(new java.awt.Font(java.awt.Font.MONOSPACED, java.awt.Font.PLAIN, 13));
-        var language = new JTextField(24);
+        var language = new JTextField(24);language.setName("languageServerId");language.getAccessibleContext().setAccessibleName("Language identifier");args.setName("languageServerCommand");args.getAccessibleContext().setAccessibleName("Language server executable and arguments");
         if(requested!=null&&catalog.containsKey(requested))list.setSelectedValue(requested,true);else if(!catalog.isEmpty())list.setSelectedIndex(0);
         list.addListSelectionListener(
                 (ListSelectionEvent event) -> {
@@ -93,7 +100,7 @@ final class ServerManager {
         panel.add(center);
         var help =
                 new JLabel("Clear the command to remove this language. Changes apply after Save.");
-        help.setBorder(BorderFactory.createEmptyBorder(px(0), px(0), px(6), px(0)));
+        help.setBorder(BorderFactory.createEmptyBorder(px(0), px(0), px(6), px(0)));help.setName("languageServerStatus");
         var generation = new int[1];
         Runnable updateHelp = () -> {
             String selected=list.getSelectedValue();
@@ -226,7 +233,7 @@ final class ServerManager {
         dialog.pack();
         dialog.setLocationRelativeTo(editor);
         refreshDetected.run();
-        dialog.setVisible(true);
+        return dialog;
     }
 
     private static JPanel pythonInterpreterPanel(Editor editor, JDialog dialog) {

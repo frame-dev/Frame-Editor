@@ -119,6 +119,7 @@ class Explorer extends JScrollPane {
                                             ? new Glyph("folder", iconSize)
                                             : Glyph.file(e.toString(), iconSize));
                             setIconTextGap(iconSize / 2);
+                            putClientProperty("html.disable",true);
                         }
                         return this;
                     }
@@ -187,8 +188,9 @@ class Explorer extends JScrollPane {
             tree.setForeground(new javax.swing.plaf.ColorUIResource(theme.color("foreground")));
             if (tree.getCellRenderer() instanceof DefaultTreeCellRenderer renderer) {
                 renderer.setBackgroundNonSelectionColor(background);
-                renderer.setTextNonSelectionColor(theme.color("foreground"));
+                renderer.setTextNonSelectionColor(ch.framedev.theme.ThemePalette.readable(theme.color("foreground"),background));
                 renderer.setBackgroundSelectionColor(theme.color("selection"));
+                renderer.setTextSelectionColor(ch.framedev.theme.ThemePalette.readable(theme.color("foreground"),theme.color("selection")));
             }
         }
     }

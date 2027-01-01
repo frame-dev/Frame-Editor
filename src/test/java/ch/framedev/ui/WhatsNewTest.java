@@ -20,7 +20,13 @@ class WhatsNewTest {
     }
     @Test void manualReleaseNotesActionRendersBundledChangelogInDarkAndLight(@TempDir Path root)throws Exception{
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
-        String old=System.getProperty("user.home");try{System.setProperty("user.home",root.resolve("home").toString());Yaml.install();
+        String old=System.getProperty("user.home");try{System.setProperty("user.home",root.resolve("home").toString());
+            Path actual=Yaml.HOME.toAbsolutePath().normalize();
+            String startup=System.getProperty("frame.test.home");
+            boolean owned=actual.startsWith(root.resolve("home").toAbsolutePath().normalize())||
+                    (startup!=null&&actual.equals(Path.of(startup).toAbsolutePath().normalize().resolve(".framedev/editor")));
+            assertTrue(owned,"What's New must use a test-owned profile before installing or writing preferences");
+            Yaml.install();
             var prefs=Yaml.read(Yaml.HOME.resolve("settings.yml"));prefs.data().put("autoUpdateLanguageServers",false);prefs.data().put("languageServers",false);prefs.save(Yaml.HOME.resolve("settings.yml"));
         }finally{System.setProperty("user.home",old);}
         Editor editor=edt(()->new Editor(new String[0]));
@@ -36,12 +42,12 @@ class WhatsNewTest {
                             try{
                                 var body=find(dialog,JTextPane.class,"releaseNotesMarkdown");assertNotNull(body);assertTrue(body.isShowing());assertFalse(body.isEditable());
                                 String notes=body.getDocument().getText(0,body.getDocument().getLength());
-                                assertTrue(notes.contains("Performance and stability"),notes);assertFalse(notes.contains("### Performance and stability"));
-                                assertTrue(notes.contains("emergency recovery snapshots"),notes);
-                                assertTrue(StyleConstants.isBold(body.getStyledDocument().getCharacterElement(notes.indexOf("Performance and stability")).getAttributes()));
+                                assertTrue(notes.contains("Editor and workbench"),notes);assertFalse(notes.contains("### Editor and workbench"));
+                                assertTrue(notes.contains("project-wide text search/replace"),notes);assertFalse(notes.contains("emergency recovery snapshots"),"Historical 1.0.4 notes must not be displayed for 1.0.5");
+                                assertTrue(StyleConstants.isBold(body.getStyledDocument().getCharacterElement(notes.indexOf("Editor and workbench")).getAttributes()));
                                 var version=find(dialog,JLabel.class,"releaseNotesVersion");assertNotNull(version);assertTrue(version.getText().contains(ExtensionMetadata.frameVersion()),version.getText());
                                 var scroll=find(dialog,JScrollPane.class,"releaseNotesScroll");assertNotNull(scroll);assertTrue(body.getScrollableTracksViewportWidth());
-                                body.select(notes.indexOf("Performance and stability"),notes.indexOf("Performance and stability")+11);assertEquals("Performance",body.getSelectedText());
+                                body.select(notes.indexOf("Editor and workbench"),notes.indexOf("Editor and workbench")+6);assertEquals("Editor",body.getSelectedText());
                                 assertFalse(body.getEditorKit() instanceof javax.swing.text.html.HTMLEditorKit);
                                 assertEquals(editor.config.theme.color("foreground"),body.getForeground());
                             }catch(Throwable ex){failure.set(ex);}finally{dialog.dispose();}
@@ -53,6 +59,25 @@ class WhatsNewTest {
                     if(failure.get()!=null)throw new AssertionError(failure.get());return null;
                 });
             }
+            var version=ch.framedev.update.AppUpdater.current();assertNotNull(version);
+            var props=new java.util.Properties();props.setProperty("notes.v"+version,"## Installed fixture build\n\n- This is the exact installed version's note.");
+            props.setProperty("notes.v0.0.0-build.1","Unrelated historical note");
+            try(var out=Files.newOutputStream(Yaml.HOME.resolve("updates.properties"))){props.store(out,"fixture only");}
+            edt(()->{
+                var failure=new java.util.concurrent.atomic.AtomicReference<Throwable>();
+                var timer=new Timer(25,null);timer.addActionListener(event->{
+                    for(Window w:Window.getWindows())if(w instanceof JDialog dialog&&dialog.isShowing()&&dialog.getTitle().equals("What's New")){
+                        timer.stop();try{
+                            var body=find(dialog,JTextPane.class,"releaseNotesMarkdown");String text=body.getDocument().getText(0,body.getDocument().getLength());
+                            assertTrue(text.contains("Installed fixture build"));assertTrue(text.contains("exact installed version"));assertFalse(text.contains("Unrelated historical note"));
+                            assertTrue(find(dialog,JLabel.class,"releaseNotesVersion").getText().contains(version.toString()));
+                        }catch(Throwable ex){failure.set(ex);}finally{dialog.dispose();}return;
+                    }
+                });
+                var watchdog=new Timer(5000,event->{failure.set(new AssertionError("Installed fixture notes dialog timeout"));for(Window w:Window.getWindows())if(w instanceof JDialog d&&d.isShowing()&&d.getTitle().equals("What's New"))d.dispose();});watchdog.setRepeats(false);
+                timer.start();watchdog.start();editor.actions.get("whatsNew").actionPerformed(null);timer.stop();watchdog.stop();
+                if(failure.get()!=null)throw new AssertionError(failure.get());return null;
+            });
             edt(()->{
                 var panel=UpdateUi.releaseNotesPanel(editor,"fixture","## Heading\n\n- **Bold**\n- *Italic*\n\n```java\nint n = 1;\n```\n\n![remote](https://example.invalid/image)\n\n"+("A paragraph.\n\n".repeat(1800))+"Last release item");
                 var body=find(panel,JTextPane.class,"releaseNotesMarkdown");String text=body.getDocument().getText(0,body.getDocument().getLength());
@@ -62,5 +87,13 @@ class WhatsNewTest {
                 assertEquals(Boolean.TRUE,body.getStyledDocument().getParagraphElement(code).getAttributes().getAttribute(RichCodeBlock.BLOCK));return null;
             });
         }finally{edt(()->{editor.dispose();return null;});}
+    }
+    @Test void bundledNotesMatchExactBuildAndDoNotShowAnotherVersion(){
+        var dev=ch.framedev.update.AppUpdater.Version.parse("1.0.5-build.0");var published=ch.framedev.update.AppUpdater.Version.parse("1.0.4-build.27");
+        String changelog="# Changelog\n\n## Current development build (1.0.5)\n\nDevelopment only\n\n### Details\n\nMore changes\n\n## Frame Editor 1.0.4 (Build 27)\n\nPublished notes\n\n## Frame Editor 1.0.4 (Build 26)\n\nOlder notes\n";
+        assertEquals("Published notes",UpdateUi.notesForVersion(changelog,published));
+        assertTrue(UpdateUi.notesForVersion(changelog,dev).contains("More changes"));
+        assertFalse(UpdateUi.notesForVersion(changelog,dev).contains("Published notes"));
+        assertEquals("",UpdateUi.notesForVersion(changelog,ch.framedev.update.AppUpdater.Version.parse("1.0.3-build.1")));
     }
 }

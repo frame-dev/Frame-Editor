@@ -369,6 +369,34 @@ public final class CodeCompletion extends AutoCompletion {
             }
             return;
         }
+        if(completion instanceof LocalProposal local && local.snippet!=null){
+            var prepared=local.snippet;
+            int caret=area.getCaretPosition(),start=caret-completion.getAlreadyEntered(area).length();
+            // Preserve the old legacy snippet behavior when an opening parenthesis already follows the trigger.
+            if(prepared.text().endsWith("()")&&prepared.stops().size()==1
+                    &&prepared.stops().getFirst().number()==0&&prepared.stops().getFirst().start()==prepared.text().length()-1
+                    &&caret<area.getDocument().getLength()){
+                try{
+                    if(area.getText(caret,1).equals("(")){
+                        String trimmed=prepared.text().substring(0,prepared.text().length()-2);
+                        prepared=new LspEdits.Snippet(trimmed,List.of(new LspEdits.Stop(0,trimmed.length(),trimmed.length())));
+                    }
+                }catch(BadLocationException ignored){return;}
+            }
+            if(start<0)return;
+            hidePopupWindow();
+            area.beginAtomicEdit();
+            try{
+                area.replaceRange(prepared.text(),start,caret);
+                var stops=prepared.stops().stream().map(stop->new LspEdits.Stop(stop.number(),start+stop.start(),start+stop.end())).toList();
+                if(stops.isEmpty())area.setCaretPosition(start+prepared.text().length());
+                else{
+                    area.select(stops.getFirst().start(),stops.getFirst().end());
+                    try{snippet=new SnippetNavigation(area,stops);}catch(BadLocationException ignored){}
+                }
+            }finally{area.endAtomicEdit();}
+            return;
+        }
         var text = completion.getReplacementText();
         int marker = text.indexOf('|');
         int caret = area.getCaretPosition();
@@ -413,7 +441,11 @@ public final class CodeCompletion extends AutoCompletion {
 
     private static final class LocalProposal extends ShorthandCompletion {
         final String kind;
-        LocalProposal(CompletionProvider provider,String label,String text,String kind){super(provider,label,text,kind);this.kind=kind;}
+        final LspEdits.Snippet snippet;
+        LocalProposal(CompletionProvider provider,String label,String text,String kind){this(provider,label,text,kind,null);}
+        LocalProposal(CompletionProvider provider,String label,String text,String kind,LspEdits.Snippet snippet){
+            super(provider,label,text,kind);this.kind=kind;this.snippet=snippet;
+        }
     }
     private static final class Provider extends DefaultCompletionProvider {
         private static final Pattern WORD = Pattern.compile("[\\p{L}_$][\\p{L}\\p{N}_$]*");
@@ -471,13 +503,20 @@ public final class CodeCompletion extends AutoCompletion {
                 } else {
                     if (hasServer && (before.endsWith(".") || before.endsWith("::")))
                         return new ArrayList<>(results.values());
-                    String indent = before.substring(before.lastIndexOf('\n') + 1);
-                    indent = indent.substring(0, indent.length() - indent.stripLeading().length());
+                    var line=area.getDocument().getDefaultRootElement().getElement(area.getDocument().getDefaultRootElement().getElementIndex(start));
+                    int lineStart=line.getStartOffset();
+                    String indent=area.getText(lineStart,Math.min(256,start-lineStart));
+                    indent=indent.substring(0,indent.length()-indent.stripLeading().length());
+                    int width=area instanceof RSyntaxTextArea syntax?Math.clamp(syntax.getTabSize(),1,16):4;
+                    boolean spaces=!(area instanceof RSyntaxTextArea syntax)||syntax.getTabsEmulated();
                     for (var entry : vocabulary.snippets().entrySet()) {
-                        String expansion = entry.getValue().replace("\n", "\n" + indent);
-                        if (before.endsWith("<") && expansion.startsWith("<"))
-                            expansion = expansion.substring(1);
-                        add(results, prefix, entry.getKey(), expansion, "snippet");
+                        String name=entry.getKey();
+                        if(!name.regionMatches(true,0,prefix,0,prefix.length())||results.containsKey(name))continue;
+                        var snippet=LocalSnippets.prepare(entry.getValue(),vocabulary.options(name),indent,width,spaces,before.endsWith("<"));
+                        if(snippet.text().equals(prefix))continue;
+                        var item=new LocalProposal(this,name,snippet.text(),"snippet",snippet);
+                        item.setRelevance((name.startsWith(prefix)?1000:500)-results.size());
+                        results.put(name,item);
                     }
                     for (String word : keywords) add(results, prefix, word, word, "keyword");
                     for (String word : vocabulary.words())

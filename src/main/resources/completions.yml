@@ -1,10 +1,16 @@
-# Keys match syntax names. In snippets, | marks the caret after insertion.
+# Keys match syntax names. Scalar snippets use | to mark the caret.
+# Structured snippets can use body, format: placeholders (numbered stops), and indent: relative.
+# Relative indentation maps four leading template spaces (or a tab) to one editor indentation unit.
 java:
   words: abstract assert boolean break byte case catch char class const continue default do double else enum extends false final finally float for if implements import instanceof int interface long native new null package private protected public record return sealed short static strictfp super switch synchronized this throw throws transient true try var void volatile while yield permits non-sealed String StringBuilder System Math Integer Long Double Boolean Object Exception RuntimeException List ArrayList Map HashMap Set HashSet Collection Optional Stream Arrays Collections LocalDate Files Path Scanner Override
   snippets:
     sout: 'System.out.println(|);'
     serr: 'System.err.println(|);'
     psvm: |-
+      public static void main(String[] args) {
+          |
+      }
+    main: |-
       public static void main(String[] args) {
           |
       }

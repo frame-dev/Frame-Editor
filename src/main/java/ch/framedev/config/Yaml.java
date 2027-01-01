@@ -65,6 +65,7 @@ public record Yaml(Map<String, Object> data) {
                         "languages/example",
                         "languages/toml",
                         "languages/generic")) installResource(name);
+        installPropertiesServerDefault(HOME);
         var directory = HOME.resolve("themes");
         Files.createDirectories(directory);
         // Imported themes may use a generated filename instead of their display name.
@@ -76,6 +77,41 @@ public record Yaml(Map<String, Object> data) {
         var existing = new HashSet<String>();
         for (Path path : files("themes")) existing.add(read(path).str("name"));
         for (String name : missing) if (!existing.contains(name)) installResource("themes/" + name);
+    }
+
+    /**
+     * Introduce the built-in Properties server once in an existing profile, without
+     * rewriting comments or overriding a custom command. Subsequent removal stays removed.
+     */
+    static synchronized void installPropertiesServerDefault(Path home) throws IOException {
+        Path marker=home.resolve(".properties-server-v1");
+        if(Files.exists(marker))return;
+        Path file=home.resolve("servers.yml");
+        try(var channel=java.nio.channels.FileChannel.open(home.resolve(".properties-server-migration.lock"),
+                StandardOpenOption.CREATE,StandardOpenOption.WRITE);var lock=channel.lock()){
+            if(Files.exists(marker))return;
+            Yaml existing;
+            try{existing=read(file);}catch(IllegalArgumentException invalid){return;}
+            if(!existing.data().containsKey("properties")){
+                // Append a mapping entry only to a normal block mapping. Rewrite
+                // neither flow-style YAML nor documents with explicit terminators.
+                String old=Files.readString(file);
+                if(old.stripLeading().startsWith("{")||old.stripTrailing().endsWith("..."))
+                    return;
+                String updated=old+(old.endsWith("\n")?"":"\n")+"properties: [frame-properties-lsp]\n";
+                Yaml parsed;
+                try{parsed=parse(updated);}catch(IllegalArgumentException invalid){return;}
+                if(!parsed.list("properties").equals(List.of("frame-properties-lsp")))return;
+                Path stage=Files.createTempFile(home,"servers-properties-", ".tmp");
+                try{
+                    Files.writeString(stage,updated);
+                    if(!Files.readString(file).equals(old))return;
+                    try{Files.move(stage,file,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);}
+                    catch(AtomicMoveNotSupportedException ex){Files.move(stage,file,StandardCopyOption.REPLACE_EXISTING);}
+                }finally{Files.deleteIfExists(stage);}
+            }
+            Files.createFile(marker);
+        }
     }
 
     /** Classpath resources are authoritative; source-tree fallback is for IDE development launches. */

@@ -148,6 +148,116 @@ class SettingsDialogTest {
         }
     }
 
+    @Test void profilePreferencesApplyToActualEditorAndSurviveRestartWithoutChangingGlobalYaml()throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        Path settings=Yaml.HOME.resolve("settings.yml"),keys=Yaml.HOME.resolve("keybindings.yml"),
+                layout=Yaml.HOME.resolve("layout.yml"),runners=Yaml.HOME.resolve("runners.yml");
+        var before=new java.util.LinkedHashMap<Path,byte[]>();
+        for(Path path:List.of(settings,keys,layout,runners))before.put(path,Files.readAllBytes(path));
+        var editor=edt(()->new Editor(new String[0]));
+        String profile="Profile settings fixture";
+        KeyStroke replacement=KeyStroke.getKeyStroke("ctrl alt shift pressed F12");
+        KeyStroke sharedKey=edt(()->(KeyStroke)editor.actions.get("complete").getValue(Action.ACCELERATOR_KEY));
+        boolean sharedWrap=Yaml.read(settings).flag("wordWrap");
+        String sharedTheme=Yaml.read(settings).str("theme");
+        String profileTheme=sharedTheme.equals("Light")?"Shades of Purple":"Light";
+        try{
+            edt(()->{
+                var host=host(editor);
+                host.createProfile(profile,false);
+                assertEquals(ch.framedev.config.ProfilePreferences.EMPTY,editor.profilePreferences());
+                var globalSettings=new SettingsDialog(editor);
+                try{
+                    var search=component(globalSettings.getContentPane(),JTextField.class,"Search settings");
+                    search.setText("profile shortcuts");
+                    assertNotNull(button(globalSettings.getContentPane(),"Edit profile preferences..."));
+                    assertTrue(button(globalSettings.getContentPane(),"Edit profile preferences...").isShowing()||
+                            ((JList<?>)component(globalSettings.getContentPane(),JList.class,"Settings categories")).getModel().getSize()>0);
+                    button(globalSettings.getContentPane(),"Clear").doClick();
+                    assertEquals("",search.getText());
+                }finally{globalSettings.dispose();}
+                var dialog=new ProfilePreferencesDialog(editor);
+                try{
+                    var wrap=(JComboBox<?>)named(dialog.getContentPane(),"profileSetting.wordWrap");
+                    wrap.setSelectedIndex(sharedWrap?2:1);
+                    var theme=(JComboBox<?>)named(dialog.getContentPane(),"profileTheme");
+                    theme.setSelectedItem(profileTheme);
+                    var custom=(JCheckBox)named(dialog.getContentPane(),"profileCustomShortcuts");
+                    assertFalse(custom.isSelected());
+                    custom.doClick();
+                    var filter=(JTextField)named(dialog.getContentPane(),"profileShortcutSearch");filter.setText("complete");
+                    var table=(JTable)named(dialog.getContentPane(),"profileShortcutTable");
+                    int row=-1;
+                    for(int i=0;i<table.getRowCount();i++)if(table.getValueAt(i,0).equals(editor.actions.get("complete").getValue(Action.NAME))){row=i;break;}
+                    assertTrue(row>=0,"Completion command is discoverable");
+                    table.setRowSelectionInterval(row,row);
+                    var capture=(JTextField)named(dialog.getContentPane(),"profileShortcutCapture");
+                    var press=new java.awt.event.KeyEvent(capture,java.awt.event.KeyEvent.KEY_PRESSED,System.currentTimeMillis(),
+                            java.awt.event.InputEvent.CTRL_DOWN_MASK|java.awt.event.InputEvent.ALT_DOWN_MASK|java.awt.event.InputEvent.SHIFT_DOWN_MASK,
+                            java.awt.event.KeyEvent.VK_F12,java.awt.event.KeyEvent.CHAR_UNDEFINED);
+                    for(var listener:capture.getKeyListeners())listener.keyPressed(press);
+                    assertEquals(replacement,ch.framedev.config.Platform.shortcut(dialog.draft().shortcuts().get("complete")));
+                    dialog.save();
+                }finally{dialog.dispose();}
+                assertEquals(!sharedWrap,editor.config.settings.flag("wordWrap"));
+                assertEquals(profileTheme,editor.config.theme.name());
+                assertEquals(replacement,editor.actions.get("complete").getValue(Action.ACCELERATOR_KEY));
+                assertEquals("complete",editor.getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).get(replacement));
+                Path document=Files.writeString(home.resolve("profile-shortcut-fixture.txt"),"profile fixture");
+                editor.open(document);
+                assertEquals("editor.complete",editor.current().area.getInputMap(JComponent.WHEN_FOCUSED).get(replacement));
+                for(var entry:before.entrySet())assertArrayEquals(entry.getValue(),Files.readAllBytes(entry.getKey()),entry.getKey().toString());
+                host.selectProfile("Default");
+                assertEquals(sharedWrap,editor.config.settings.flag("wordWrap"));
+                assertEquals(sharedTheme,editor.config.theme.name());
+                assertEquals(sharedKey,editor.actions.get("complete").getValue(Action.ACCELERATOR_KEY));
+                host.selectProfile(profile);
+                assertEquals(!sharedWrap,editor.config.settings.flag("wordWrap"));
+                assertEquals(profileTheme,editor.config.theme.name());
+                assertEquals(replacement,editor.actions.get("complete").getValue(Action.ACCELERATOR_KEY));
+                return null;
+            });
+        }finally{edt(()->{editor.dispose();return null;});}
+        var reopened=edt(()->new Editor(new String[0]));
+        try{
+            edt(()->{
+                assertEquals(profile,reopened.profileName());
+                assertEquals(!sharedWrap,reopened.config.settings.flag("wordWrap"));
+                assertEquals(profileTheme,reopened.config.theme.name());
+                var backup=Yaml.read(Yaml.HOME.resolve("last-good.yml"));
+                assertEquals(sharedWrap,backup.group("settings").flag("wordWrap"));
+                assertEquals(sharedTheme,backup.group("settings").str("theme"));
+                assertEquals(replacement,reopened.actions.get("complete").getValue(Action.ACCELERATOR_KEY));
+                for(var entry:before.entrySet())assertArrayEquals(entry.getValue(),Files.readAllBytes(entry.getKey()));
+                var host=host(reopened);
+                var original=reopened.profilePreferences();
+                assertThrows(IllegalArgumentException.class,()->reopened.saveProfilePreferences(profile,original,
+                        new ch.framedev.config.ProfilePreferences(java.util.Map.of(),java.util.Map.of("save","ctrl pressed S","complete","ctrl pressed S"))));
+                assertEquals(original,reopened.profilePreferences());
+                // Explicitly reset profile preferences to shared values.
+                reopened.saveProfilePreferences(profile,original,ch.framedev.config.ProfilePreferences.EMPTY);
+                assertEquals(sharedKey,reopened.actions.get("complete").getValue(Action.ACCELERATOR_KEY));
+                assertEquals(sharedWrap,reopened.config.settings.flag("wordWrap"));
+                host.deleteProfile();
+                assertEquals("Default",reopened.profileName());
+                return null;
+            });
+        }finally{edt(()->{reopened.dispose();return null;});ch.framedev.editor.LanguageServers.awaitShutdowns();}
+        System.out.println("ACTUAL PROFILE SWITCH, SHORTCUT BINDING, RESTART AND GLOBAL YAML PRESERVATION VERIFIED");
+    }
+
+    private static ExtensionHost host(Editor editor)throws Exception {
+        var field=Editor.class.getDeclaredField("extensions");field.setAccessible(true);return (ExtensionHost)field.get(editor);
+    }
+
+    private static Component named(Container parent,String name){
+        for(Component child:parent.getComponents()){
+            if(name.equals(child.getName()))return child;
+            if(child instanceof Container nested){var found=named(nested,name);if(found!=null)return found;}
+        }
+        return null;
+    }
+
     private static JButton findEntryRemove(Container layoutEditor) {
         // Find the Remove button in the same control row as Move down.
         for (var child : layoutEditor.getComponents()) {

@@ -79,6 +79,24 @@ class ProjectRunTest {
         if(windows)assertThrows(IllegalArgumentException.class,()->new ProjectTools.Profile("duplicate","java","","PATH=x\nPath=y",".").environment());
     }
 
+    @Test void runProfileValidatesEffectiveDirectoryArgsAndExplicitJavaHome(@TempDir Path root)throws Exception{
+        Path working=Files.createDirectory(root.resolve("working"));
+        Path source=Files.writeString(working.resolve("Probe.java"),"class Probe {}");
+        String home=System.getProperty("java.home");
+        var profile=new ProjectTools.Profile("fixture","java","-version\n{file}\n${FRAME_FIXTURE}",
+                "JAVA_HOME="+home+"\nFRAME_DIR="+working+"\nFRAME_FIXTURE=literal-value\nDO_NOT_SHOW=fixture-secret","${FRAME_DIR}");
+        var effective=RunConfigurations.effective(profile,root,source);
+        assertEquals(working,effective.directory());
+        assertEquals(ch.framedev.config.JdkHomes.javaExecutable(Path.of(home)).toRealPath(),Path.of(effective.arguments().getFirst()).toRealPath());
+        assertEquals(source.toString(),effective.arguments().get(2));
+        assertEquals("literal-value",effective.arguments().getLast());
+        assertTrue(effective.description().contains("DO_NOT_SHOW"));
+        assertFalse(effective.description().contains("fixture-secret"));
+        assertThrows(java.io.IOException.class,()->RunConfigurations.effective(profile,root,null));
+        assertThrows(java.io.IOException.class,()->RunConfigurations.effective(new ProjectTools.Profile("bad","java","-version","JAVA_HOME="+root.resolve("missing"),"."),root,null));
+        assertThrows(java.io.IOException.class,()->RunConfigurations.effective(new ProjectTools.Profile("bad","java","-version","","missing"),root,null));
+    }
+
     @Test void outlineFallbackGroupsClassMembers() {
         var symbols=OutlineView.localSymbols("java","class Test {\n    private String value;\n    public void run() {\n    }\n}");
         assertEquals("Test",symbols.getFirst().name());

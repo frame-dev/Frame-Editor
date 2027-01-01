@@ -49,10 +49,38 @@ def extension_names():
     return {artifact + ".jar" for _, artifact, _ in extension_modules()}
 
 
+# These source modules now require extension/renderer capabilities added after published
+# 1.0.4 Build 27. The local 1.0.5 manifests now declare these minimums;
+# refuse to stage mislabeled production assets even if built from stale binaries.
+REQUIRED_FRAME_FLOORS = {"frame-codex": "1.0.5", "frame-copilot": "1.0.5"}
+
+
+def _version_tuple(value):
+    if not re.fullmatch(r"\d+\.\d+\.\d+", value):
+        raise ValueError("Invalid extension Frame version: " + value)
+    return tuple(map(int, value.split(".")))
+
+
+def validate_extension_compatibility(artifact, metadata, host_version):
+    minimum = _version_tuple(metadata["minFrameVersion"])
+    maximum = _version_tuple(metadata["maxFrameVersion"])
+    host = _version_tuple(host_version)
+    floor = REQUIRED_FRAME_FLOORS.get(artifact)
+    if floor and minimum < _version_tuple(floor):
+        raise ValueError(f"{artifact} requires minFrameVersion={floor} or newer; "
+                         "finish the coordinated development-version and compatibility update before staging")
+    if not minimum <= host < maximum:
+        raise ValueError(f"{artifact} does not support Frame {host_version}")
+    lower, upper = metadata["minApiVersion"], metadata["maxApiVersion"]
+    if not re.fullmatch(r"\d+", lower) or not re.fullmatch(r"\d+", upper) or not int(lower) <= 1 < int(upper):
+        raise ValueError(f"{artifact} must support the current extension API 1")
+
+
 def stage_extensions(output):
     """Create stable asset names plus a digest-bound official compatibility index."""
     output.mkdir(parents=True, exist_ok=False)
     entries = []
+    host_version = app_version()
     properties = "META-INF/frame-editor/extension.properties"
     required = ("id", "version", "author", "minFrameVersion", "maxFrameVersion",
                 "minApiVersion", "maxApiVersion")
@@ -73,6 +101,7 @@ def stage_extensions(output):
                 raise ValueError(f"Missing metadata in {source.name}")
             if metadata["id"] != artifact or metadata["version"] != version:
                 raise ValueError(f"Maven and extension metadata mismatch: {source.name}")
+            validate_extension_compatibility(artifact, metadata, host_version)
             if "META-INF/services/ch.framedev.extensions.FrameExtension" not in archive.namelist():
                 raise ValueError(f"Missing extension service entry: {source.name}")
             if bad := archive.testzip():

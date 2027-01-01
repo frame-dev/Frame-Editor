@@ -65,24 +65,22 @@ public final class RunnerProcess {
             var pb=Platform.process(step.arguments()).directory(step.directory().toFile()).inheritIO();
             pb.environment().putAll(step.environment());
             Process child=pb.start();
-            Thread hook=new Thread(()->stop(child));
+            var tree=new OwnedProcessTree(child);
+            Thread hook=new Thread(()->{
+                var result=tree.stop();
+                if(!result.complete())System.err.println("Frame Runner: owned process stop incomplete.");
+            });
             Runtime.getRuntime().addShutdownHook(hook);
             int status;
             try{status=child.waitFor();}
             finally{
-                if(child.isAlive())stop(child);
+                if(child.isAlive())tree.stop();
+                tree.close();
                 try{Runtime.getRuntime().removeShutdownHook(hook);}catch(IllegalStateException ignored){}
             }
             if(status!=0)return status;
         }
         return 0;
-    }
-    private static void stop(Process process){
-        var descendants=process.descendants().toList();
-        for(var child:descendants)if(child.isAlive())child.destroy();
-        process.destroy();
-        for(var child:descendants)if(child.isAlive())child.destroyForcibly();
-        if(process.isAlive())process.destroyForcibly();
     }
     public static void main(String[] args){
         if(args.length!=1){System.err.println("Expected runner plan file");System.exit(2);}

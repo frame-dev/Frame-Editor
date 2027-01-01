@@ -91,8 +91,9 @@ class PackageDesktop {
                     throw new IOException("FRAME_PACKAGE_RUNTIME must include java.exe and javac.exe.");
                 command.addAll(List.of("--runtime-image", runtime.toString()));
             } else {
-                command.addAll(List.of("--add-modules",
-                        "java.se,jdk.unsupported,jdk.jdi,jdk.compiler,jdk.zipfs,jdk.crypto.ec,jdk.charsets,jdk.localedata,jdk.jartool,jdk.management,jdk.jdeps",
+                String modules = "java.se,jdk.unsupported,jdk.jdi,jdk.compiler,jdk.zipfs,jdk.crypto.ec,jdk.charsets,jdk.localedata,jdk.jartool,jdk.management,jdk.jdeps,jdk.httpserver,jdk.xml.dom,jdk.unsupported.desktop";
+                if (Files.isRegularFile(bin.getParent().resolve("jmods/jdk.jsobject.jmod"))) modules += ",jdk.jsobject";
+                command.addAll(List.of("--add-modules", modules,
                         "--jlink-options", "--strip-debug --no-man-pages --no-header-files"));
             }
             int exit = new ProcessBuilder(command).directory(root.toFile()).inheritIO().start().waitFor();

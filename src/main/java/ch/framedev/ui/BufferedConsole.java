@@ -13,6 +13,7 @@ final class BufferedConsole {
     private final StringBuilder pending = new StringBuilder();
     private long generation;
     private boolean scheduled, dropped;
+    private final PlainOutput plain=new PlainOutput();
 
     BufferedConsole(JTextArea area) {
         this.area = area;
@@ -25,6 +26,7 @@ final class BufferedConsole {
             generation = id;
             pending.setLength(0);
             dropped = false;
+            plain.reset();
         }
         area.setText(text);
     }
@@ -33,6 +35,8 @@ final class BufferedConsole {
         if (text.isEmpty()) return;
         synchronized (this) {
             if (id != generation) return;
+            text=plain.accept(text);
+            if(text.isEmpty())return;
             if (text.length() >= LIMIT) {
                 pending.setLength(0);
                 pending.append(text, text.length() - KEEP, text.length());
@@ -48,6 +52,52 @@ final class BufferedConsole {
             scheduled = true;
         }
         SwingUtilities.invokeLater(this::drain);
+    }
+
+    /** Strip terminal control sequences from plain-text (not PTY) consoles, carrying split sequences across chunks. */
+    static final class PlainOutput {
+        private enum Mode { TEXT, ESC, CSI, STRING, STRING_ESC }
+        private Mode mode=Mode.TEXT;
+        private boolean cr;
+        void reset(){mode=Mode.TEXT;cr=false;}
+        String accept(String input){
+            var output=new StringBuilder(input.length());
+            for(int i=0;i<input.length();i++){
+                char c=input.charAt(i);
+                switch(mode){
+                    case TEXT -> {
+                        if(cr){cr=false;if(c=='\n')continue;}
+                        if(c=='\r'){output.append('\n');cr=true;}
+                        else if(c==27)mode=Mode.ESC;
+                        else if(c==0x9b)mode=Mode.CSI;
+                        else if(c==0x9d||c==0x90||c==0x9f||c==0x9e)mode=Mode.STRING;
+                        else if(c=='\n'||c=='\t'||!Character.isISOControl(c))output.append(c);
+                    }
+                    case ESC -> {
+                        if(c=='[')mode=Mode.CSI;
+                        else if(c==']'||c=='P'||c=='_'||c=='^'||c=='X')mode=Mode.STRING;
+                        else if(c>=0x30&&c<=0x7e)mode=Mode.TEXT;
+                        else if(c==27)mode=Mode.ESC;
+                        else if(c=='\n'||c=='\r'){mode=Mode.TEXT;output.append('\n');}
+                    }
+                    case CSI -> {
+                        if(c>=0x40&&c<=0x7e)mode=Mode.TEXT;
+                        else if(c==27)mode=Mode.ESC;
+                        else if(c=='\n'||c=='\r'){mode=Mode.TEXT;output.append('\n');}
+                    }
+                    case STRING -> {
+                        if(c==7||c==0x9c)mode=Mode.TEXT;
+                        else if(c==27)mode=Mode.STRING_ESC;
+                        else if(c=='\n'||c=='\r'){mode=Mode.TEXT;output.append('\n');}
+                    }
+                    case STRING_ESC -> {
+                        if(c=='\\'||c==0x9c)mode=Mode.TEXT;
+                        else if(c!='\u001b')mode=Mode.STRING;
+                    }
+                }
+            }
+            return output.toString();
+        }
     }
 
     private void drain() {
@@ -78,6 +128,7 @@ final class BufferedConsole {
                 throw new IllegalStateException("Console document bounds changed on EDT", ex);
             }
         }
-        if (follow) area.setCaretPosition(document.getLength());
+        // A reader selecting output should not lose the selection when a new line arrives.
+        if (follow && area.getSelectionStart()==area.getSelectionEnd()) area.setCaretPosition(document.getLength());
     }
 }

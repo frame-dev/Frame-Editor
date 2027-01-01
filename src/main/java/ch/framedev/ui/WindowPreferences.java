@@ -42,6 +42,7 @@ final class WindowPreferences {
     private final Path file;
     private Rectangle normalBounds;
     private Rectangle initialNativeRestore;
+    private boolean initialKdeRestore;
     private final Timer nativePlacement = new Timer(120, event -> finishNativeRestore());
     private boolean lastMaximized;
     private boolean restored, closed;
@@ -86,8 +87,13 @@ final class WindowPreferences {
         // WSLg RemoteApp can translate the saved normal bounds by one cascade step
         // (-32 logical pixels on both axes) when a saved-maximized X11 window is mapped.
         // Only retain a one-shot initial restore request; subsequent movement remains native.
-        if (lastMaximized && ch.framedev.config.Platform.LINUX
-                && (System.getenv("WSL_INTEROP") != null || System.getenv("WSL_DISTRO_NAME") != null))
+        // KWin/XWayland can invent a smaller restore rectangle for windows first
+        // mapped maximized. Retain the saved normal rectangle for the first
+        // normal-state transition only; do not constrain subsequent movement.
+        initialKdeRestore = lastMaximized && ch.framedev.config.Platform.LINUX
+                && isKdeWayland(System.getenv("XDG_CURRENT_DESKTOP"), System.getenv("XDG_SESSION_TYPE"));
+        if (initialKdeRestore || (lastMaximized && ch.framedev.config.Platform.LINUX
+                && (System.getenv("WSL_INTEROP") != null || System.getenv("WSL_DISTRO_NAME") != null)))
             initialNativeRestore = new Rectangle(bounds);
         if (lastMaximized) editor.setExtendedState(Frame.MAXIMIZED_BOTH);
         restored = true;
@@ -124,14 +130,31 @@ final class WindowPreferences {
                 && wanted.x - actual.x == 32 && wanted.y - actual.y == 32;
     }
 
+    static boolean isKdeWayland(String desktop, String session) {
+        if (!"wayland".equalsIgnoreCase(session) || desktop == null) return false;
+        for (String component : desktop.split(":"))
+            if ("KDE".equalsIgnoreCase(component)) return true;
+        return false;
+    }
+
     private void finishNativeRestore() {
         Rectangle wanted = initialNativeRestore;
         initialNativeRestore = null;
+        boolean kdeRestore = initialKdeRestore;
+        initialKdeRestore = false;
         if (wanted == null || closed || !editor.isShowing()
                 || (editor.getExtendedState() & (Frame.MAXIMIZED_BOTH | Frame.ICONIFIED)) != 0) return;
         Rectangle actual = editor.getBounds();
-        // Never force arbitrary compositor positions or real user resizes/moves.
-        if (nativeCascade(wanted, actual)) editor.setBounds(wanted);
+        // Repair only this initial saved-maximized restoration and only on its
+        // original monitor. Ordinary normal-state moves and resizes stay native.
+        List<Display> current = displays();
+        Display primary = preferred(current, primaryId());
+        Display wantedDisplay = choose(wanted, current, primary);
+        Display actualDisplay = choose(actual, current, primary);
+        boolean sameMonitor = wantedDisplay != null && actualDisplay != null
+                && Objects.equals(wantedDisplay.id(), actualDisplay.id());
+        if (nativeCascade(wanted, actual) || (kdeRestore && sameMonitor && !wanted.equals(actual)))
+            editor.setBounds(wanted);
         captureNormal();
         debounce.restart();
     }
@@ -150,6 +173,7 @@ final class WindowPreferences {
                 normal = relocate(normal, screen.workArea(), maximizedScreen.workArea(), editor.getMinimumSize());
                 normalBounds = new Rectangle(normal);
                 initialNativeRestore = null;
+                initialKdeRestore = false;
                 nativePlacement.stop();
                 screen = maximizedScreen;
             }

@@ -23,6 +23,7 @@ import javax.swing.event.*;
 final class ProjectTools {
     private final Editor e;
     private final CommandPalette palette;
+    private final Deque<Path> quickRecent=new ArrayDeque<>();
 
     ProjectTools(Editor editor) {
         e = editor;
@@ -123,129 +124,97 @@ final class ProjectTools {
     }
 
     void picker(boolean files) {
-        var dialog = new JDialog(e, files ? "Search everywhere" : "Command palette", true);
+        var dialog=new JDialog(e,files?"Search everywhere":"Command palette",true);
         dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
-        var panel = new JPanel(new BorderLayout(0, 8));
-        panel.setBorder(BorderFactory.createEmptyBorder(px(12), px(12), px(12), px(12)));
-        var field = new JTextField();
-        field.setName("quick-open-query");
-        field.putClientProperty("JTextField.placeholderText",
-                files ? "Files and actions · type to search" : "Search commands");
-        var list = list();
-        list.setName("quick-open-results");
-        var information = new JLabel(files ? "Indexing project files…" : "Type to find a command");
-        var commands = new ArrayList<ProjectFiles.Choice<Item>>();
-        e.actions.forEach((key, action) -> {
-            if (!key.equals("palette") && !key.equals("everywhere") && action.isEnabled()) {
-                String label = action.getValue(Action.NAME) + "      " + Workspace.shortcut(action);
-                commands.add(new ProjectFiles.Choice<>(label.toLowerCase(Locale.ROOT),
-                        new Item(label, () -> {
-                            dialog.dispose();
-                            SwingUtilities.invokeLater(() -> action.actionPerformed(null));
-                        })));
-            }
-        });
-        var candidates = new java.util.concurrent.atomic.AtomicReference<List<ProjectFiles.Choice<Item>>>(List.copyOf(commands));
-        var closed = new java.util.concurrent.atomic.AtomicBoolean();
-        var epoch = new java.util.concurrent.atomic.AtomicLong();
-        var task = new java.util.concurrent.atomic.AtomicReference<Thread>();
-        Runnable filter = () -> {
-            String q = field.getText().strip().toLowerCase(Locale.ROOT);
-            long sequence = epoch.incrementAndGet();
-            var old = task.getAndSet(null);
-            if (old != null) old.interrupt();
-            list.setListData(new Item[0]); // Enter must never open a stale result.
-            var snapshot = candidates.get();
-            var worker = Thread.startVirtualThread(() -> {
-                var matches = ProjectFiles.top(snapshot, q, 300,
-                        () -> closed.get() || Thread.currentThread().isInterrupted() || epoch.get() != sequence);
-                SwingUtilities.invokeLater(() -> {
-                    if (closed.get() || epoch.get() != sequence || !dialog.isDisplayable()) return;
-                    list.setListData(matches.toArray(Item[]::new));
-                    if (!matches.isEmpty()) list.setSelectedIndex(0);
+        var panel=new JPanel(new BorderLayout(0,8));panel.setBorder(BorderFactory.createEmptyBorder(px(12),px(12),px(12),px(12)));
+        var field=new JTextField();field.setName("quick-open-query");
+        field.putClientProperty("JTextField.placeholderText",files?"Files, commands; > actions, file: files only":"Search commands");
+        field.getAccessibleContext().setAccessibleName("Search files and commands");
+        var list=list();list.setName("quick-open-results");
+        var information=new JLabel(files?"Indexing project files...":"Search commands");information.setName("quick-open-status");
+        Path root=e.selectedProjectDirectory();
+        // Recent and active tabs are scoped to the selected project. No global path history is sent or saved.
+        var recentPaths=new LinkedHashSet<Path>();
+        var current=e.current();if(current!=null&&current.path!=null&&(root==null||current.path.startsWith(root)))recentPaths.add(current.path);
+        for(var path:quickRecent)if(root!=null&&path.startsWith(root))recentPaths.add(path);
+        for(var tab:e.documents.values())if(tab.path!=null&&(root==null||tab.path.startsWith(root)))recentPaths.add(tab.path);
+        var recentFiles=List.copyOf(recentPaths);
+        var indexed=new java.util.concurrent.atomic.AtomicReference<List<QuickOpen.FileChoice>>(files?recentFiles.stream().map(path->QuickOpen.FileChoice.create(root,path)).toList():List.of());
+        var indexStatus=new java.util.concurrent.atomic.AtomicReference<String>(files?(root==null?"Open tabs only; open a project to search files":"Indexing project files..."):"");
+        var closed=new java.util.concurrent.atomic.AtomicBoolean();
+        var epoch=new java.util.concurrent.atomic.AtomicLong();
+        var task=new java.util.concurrent.atomic.AtomicReference<Thread>();
+        Runnable filter=()->{
+            String q=field.getText();
+            long sequence=epoch.incrementAndGet();
+            var old=task.getAndSet(null);if(old!=null)old.interrupt();
+            list.setListData(new Item[0]); // Enter never accepts stale results.
+            var snapshot=indexed.get();
+            var commands=palette.commands().stream().filter(c->!c.id().equals("quickOpen")&&!c.id().equals("everywhere")).toList();
+            var recentCommands=palette.recent();
+            var worker=Thread.startVirtualThread(()->{
+                var matches=QuickOpen.top(snapshot,commands,files?q:">"+q,recentFiles,recentCommands,300,
+                        ()->closed.get()||Thread.currentThread().isInterrupted()||epoch.get()!=sequence);
+                SwingUtilities.invokeLater(()->{
+                    if(closed.get()||epoch.get()!=sequence||!dialog.isDisplayable())return;
+                    list.setListData(matches.stream().map(match->new Item(match.label(),()->{
+                        if(closed.get()||epoch.get()!=sequence||!Objects.equals(root,e.selectedProjectDirectory()))return;
+                        if(match.file()!=null){
+                            Path selected=match.file().path();
+                            if((root!=null&&!selected.startsWith(root))||!Files.isRegularFile(selected,LinkOption.NOFOLLOW_LINKS)){information.setText("File moved or removed; search again.");return;}
+                            quickRecent.remove(selected);quickRecent.addFirst(selected);while(quickRecent.size()>30)quickRecent.removeLast();
+                            dialog.dispose();e.open(selected);
+                        }else if(palette.invoke(match.command()))dialog.dispose();
+                        else information.setText("Command unavailable; search again.");
+                    })).toArray(Item[]::new));
+                    if(!matches.isEmpty())list.setSelectedIndex(0);
+                    information.setText((matches.isEmpty()?"No matches":matches.size()+(matches.size()==300?" top matches":" matches"))+
+                            (indexStatus.get().isEmpty()?"":" | "+indexStatus.get()));
                 });
-            });
-            task.set(worker);
+            });task.set(worker);
         };
-        var debounce = new javax.swing.Timer(70, a -> filter.run());
-        debounce.setRepeats(false);
-        dialog.addWindowListener(new WindowAdapter() {
-            @Override public void windowClosed(WindowEvent event) {
-                closed.set(true);
-                epoch.incrementAndGet();
-                debounce.stop();
-                var worker = task.getAndSet(null);
-                if (worker != null) worker.interrupt();
-            }
+        var debounce=new javax.swing.Timer(70,a->filter.run());debounce.setRepeats(false);
+        dialog.addWindowListener(new WindowAdapter(){
+            @Override public void windowClosed(WindowEvent event){closed.set(true);epoch.incrementAndGet();debounce.stop();var worker=task.getAndSet(null);if(worker!=null)worker.interrupt();}
         });
-        if (files) {
-            var root = e.projectDirectory();
-            var indexWorker = Thread.startVirtualThread(() -> {
-                try {
-                    var index = ProjectFiles.index(root, closed::get);
-                    if (closed.get()) return;
-                    var all = new ArrayList<ProjectFiles.Choice<Item>>(index.files().size() + commands.size());
-                    for (var choice : index.files()) {
-                        if (closed.get()) return;
-                        var path = choice.value();
-                        all.add(new ProjectFiles.Choice<>(choice.normalized(),
-                                new Item(root.relativize(path).toString(), () -> {
-                                    dialog.dispose();
-                                    e.open(path);
-                                })));
-                    }
-                    all.addAll(commands);
-                    candidates.set(List.copyOf(all));
-                    SwingUtilities.invokeLater(() -> {
-                        if (closed.get() || !dialog.isDisplayable()) return;
-                        information.setText(index.files().size() + " files indexed"
-                                + (index.limited() ? " · scan limit reached; open a smaller folder to find other files" : ""));
-                        filter.run();
+        if(files&&root!=null){
+            var indexWorker=Thread.startVirtualThread(()->{
+                try{
+                    var choices=new ArrayList<QuickOpen.FileChoice>();var seen=new HashSet<Path>();
+                    for(var path:recentFiles){choices.add(QuickOpen.FileChoice.create(root,path));seen.add(path);}
+                    var scan=ProjectFiles.walk(root,()->closed.get()||Thread.currentThread().isInterrupted(),(path,attrs)->{
+                        if(seen.add(path))choices.add(QuickOpen.FileChoice.create(root,path));return true;
                     });
-                } catch (Exception ex) {
-                    SwingUtilities.invokeLater(() -> {
-                        if (!closed.get() && dialog.isDisplayable())
-                            information.setText("Could not index project: " + ex.getMessage());
-                    });
+                    if(closed.get()||Thread.currentThread().isInterrupted())return;
+                    indexed.set(List.copyOf(choices));
+                    indexStatus.set(scan.visited()+" files indexed"+(scan.limited()?" (scan limit reached)":""));
+                    SwingUtilities.invokeLater(()->{if(!closed.get()&&dialog.isDisplayable())filter.run();});
+                }catch(Exception ex){
+                    SwingUtilities.invokeLater(()->{if(!closed.get()&&dialog.isDisplayable())information.setText("Could not index project: "+ex.getMessage());});
                 }
             });
-            dialog.addWindowListener(new WindowAdapter() {
-                @Override public void windowClosed(WindowEvent event) { indexWorker.interrupt(); }
-            });
+            dialog.addWindowListener(new WindowAdapter(){@Override public void windowClosed(WindowEvent event){indexWorker.interrupt();}});
         }
-        field.getDocument().addDocumentListener(new DocumentListener() {
-            private void changed() {
-                epoch.incrementAndGet();
-                list.setListData(new Item[0]);
-                debounce.restart();
-            }
-            public void insertUpdate(DocumentEvent event) { changed(); }
-            public void removeUpdate(DocumentEvent event) { changed(); }
-            public void changedUpdate(DocumentEvent event) {}
+        field.getDocument().addDocumentListener(new DocumentListener(){
+            private void changed(){epoch.incrementAndGet();var old=task.getAndSet(null);if(old!=null)old.interrupt();list.setListData(new Item[0]);debounce.restart();}
+            public void insertUpdate(DocumentEvent event){changed();}
+            public void removeUpdate(DocumentEvent event){changed();}
+            public void changedUpdate(DocumentEvent event){}
         });
-        field.addKeyListener(new KeyAdapter() {
-            public void keyPressed(KeyEvent event) {
-                int k = event.getKeyCode();
-                if ((k == KeyEvent.VK_UP || k == KeyEvent.VK_DOWN) && list.getModel().getSize() > 0) {
-                    int i = Math.max(0, Math.min(list.getModel().getSize() - 1,
-                            list.getSelectedIndex() + (k == KeyEvent.VK_UP ? -1 : 1)));
-                    list.setSelectedIndex(i);
-                    list.ensureIndexIsVisible(i);
-                    event.consume();
-                }
-            }
-        });
-        field.addActionListener(a -> activate(list));
-        panel.add(field, BorderLayout.NORTH);
-        panel.add(new JScrollPane(list));
-        panel.add(information, BorderLayout.SOUTH);
-        dialog.setContentPane(panel);
-        dialog.setSize(Math.min(600, e.getWidth()), Math.min(420, e.getHeight()));
-        dialog.getRootPane().registerKeyboardAction(a -> dialog.dispose(),
-                KeyStroke.getKeyStroke("ESCAPE"), JComponent.WHEN_IN_FOCUSED_WINDOW);
-        dialog.setLocationRelativeTo(e);
-        filter.run();
-        dialog.setVisible(true);
+        for(String key:List.of("UP","DOWN","PAGE_UP","PAGE_DOWN")){
+            field.getInputMap().put(KeyStroke.getKeyStroke(key),key);
+            field.getActionMap().put(key,new AbstractAction(){public void actionPerformed(ActionEvent event){
+                if(list.getModel().getSize()==0)return;
+                int delta=switch(key){case "UP"->-1;case "DOWN"->1;case "PAGE_UP"->-Math.max(1,list.getVisibleRowCount());default->Math.max(1,list.getVisibleRowCount());};
+                int i=Math.clamp(list.getSelectedIndex()+delta,0,list.getModel().getSize()-1);
+                list.setSelectedIndex(i);list.ensureIndexIsVisible(i);
+            }});
+        }
+        field.addActionListener(a->activate(list));
+        panel.add(field,BorderLayout.NORTH);panel.add(new JScrollPane(list));panel.add(information,BorderLayout.SOUTH);
+        dialog.setContentPane(panel);dialog.setSize(Math.max(240,Math.min(660,e.getWidth())),Math.max(180,Math.min(420,e.getHeight())));
+        dialog.getRootPane().registerKeyboardAction(a->dialog.dispose(),KeyStroke.getKeyStroke("ESCAPE"),JComponent.WHEN_IN_FOCUSED_WINDOW);
+        dialog.setLocationRelativeTo(e);filter.run();SwingUtilities.invokeLater(field::requestFocusInWindow);dialog.setVisible(true);
     }
 
     static List<Path> files(Path root) throws IOException {
@@ -274,41 +243,20 @@ final class ProjectTools {
                 () -> go(p, line, col));
     }
 
-    private Thread searchWorker;
-    private long searchVersion;
-
-    void search() {
-        String query = JOptionPane.showInputDialog(e, "Find text in project",
-                e.current() == null ? "" : e.current().area.getSelectedText());
-        if (query == null || query.isEmpty()) return;
-        var root = e.projectDirectory();
-        var drafts = new HashMap<Path, String>();
-        for (var d : e.documents.values())
-            if (d.path != null && d.dirty) drafts.put(d.path, d.area.getText());
-        long id = ++searchVersion;
-        if (searchWorker != null) searchWorker.interrupt();
-        e.status.setText("Searching project…");
-        searchWorker = Thread.startVirtualThread(() -> {
-            try {
-                var data = ProjectFiles.search(root, query, drafts, () -> Thread.currentThread().isInterrupted());
-                if (Thread.currentThread().isInterrupted()) return;
-                var items = data.hits().stream().map(match -> hit(root, match.path(), match.line(),
-                        match.column(), match.text())).toList();
-                SwingUtilities.invokeLater(() -> {
-                    if (!e.isDisplayable() || id != searchVersion || !Objects.equals(root, e.projectDirectory())) return;
-                    e.status.setText(items.size() + (items.size() >= ProjectFiles.MAX_MATCHES ? "+ matches (limit reached)"
-                            : " matches") + (data.walk().limited() ? " · scan limit reached" : ""));
-                    results(e, "Find · " + query, items);
-                });
-            } catch (Exception ex) {
-                if (Thread.currentThread().isInterrupted()) return;
-                SwingUtilities.invokeLater(() -> {
-                    if (e.isDisplayable() && id == searchVersion) e.error(ex);
-                });
-            }
-        });
+    private WorkspaceSearchDialog searchDialog;
+    void searchProjectChanged(Path root){
+        if(searchDialog!=null&&!searchDialog.visibleFor(root))closeSearch();
     }
-
+    void closeSearch(){
+        if(searchDialog!=null){searchDialog.close();searchDialog=null;}
+    }
+    void search() {
+        Path root=e.selectedProjectDirectory();
+        if(root==null){e.status.setText("Open a project folder before searching.");return;}
+        if(searchDialog!=null&&searchDialog.visibleFor(root)){searchDialog.show();return;}
+        if(searchDialog!=null)searchDialog.close();
+        searchDialog=new WorkspaceSearchDialog(e,root);searchDialog.show();
+    }
 
     record Profile(String name, String command, String arguments, String env, String directory) {
         List<String> args(Path root, Path file) {
@@ -518,6 +466,99 @@ final class ProjectTools {
         return gradle ? "--refresh-dependencies dependencies" : "-U dependency:resolve";
     }
 
+    /** An explicit file-context reload always uses the selected saved build descriptor. */
+    record ReloadTarget(Path root, Path toolingRoot, boolean gradle, String label) {
+        List<String> tasks(Path initScript) {
+            // Normal resolver settings/caches, no force-refresh or cache purge.
+            return gradle ? List.of("-p", ".", "--no-configuration-cache", "--init-script", Objects.requireNonNull(initScript).toString(), "frameReloadProjectDependencies") : List.of("-f", "pom.xml", "dependency:resolve");
+        }
+    }
+
+    static ReloadTarget reloadTarget(Path descriptor, Path workspace) {
+        if (descriptor == null || descriptor.getFileName() == null || !Files.isRegularFile(descriptor)) return null;
+        String name = descriptor.getFileName().toString();
+        boolean gradle;
+        Path root = descriptor.toAbsolutePath().normalize().getParent();
+        if ("pom.xml".equals(name)) gradle = false;
+        else if (Set.of("build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts",
+                "gradle.properties", "libs.versions.toml").contains(name)) {
+            gradle = true;
+            if ("libs.versions.toml".equals(name)) {
+                if (root.getFileName() == null || !"gradle".equals(root.getFileName().toString())) return null;
+                root = root.getParent();
+                if (root == null || !JavaProjects.gradle(root)) return null;
+            } else if ("gradle.properties".equals(name) && !JavaProjects.gradle(root)) {
+                // A standalone properties file outside a Gradle project is not a reload target.
+                return null;
+            }
+        } else return null;
+        // Use canonical project directories for nested wrappers and LSP workspace aliases.
+        try { root = root.toRealPath(); }
+        catch (IOException unavailable) { return null; }
+        Path boundary = root;
+        if (workspace != null) try { boundary = workspace.toRealPath(); } catch (IOException ignored) { }
+        if (!root.startsWith(boundary)) boundary = root;
+        Path toolingRoot = root;
+        // Nested Maven/Gradle modules can share their workspace's existing wrapper.
+        for (Path dir = root; dir != null && dir.startsWith(boundary); dir = dir.getParent()) {
+            Path wrapper = dir.resolve(gradle
+                    ? (java.io.File.separatorChar == '\\' ? "gradlew.bat" : "gradlew")
+                    : (java.io.File.separatorChar == '\\' ? "mvnw.cmd" : "mvnw"));
+            if (Files.isRegularFile(wrapper) || gradle && Files.isRegularFile(dir.resolve("gradle/wrapper/gradle-wrapper.jar"))) {
+                toolingRoot = dir;
+                break;
+            }
+        }
+        return new ReloadTarget(root, toolingRoot, gradle, gradle ? "Reload Gradle Project" : "Reload Maven Project");
+    }
+
+    JMenuItem reloadItem(Supplier<Path> descriptor) {
+        var item = new JMenuItem();
+        item.setName("reloadBuildProject");
+        item.setIcon(new Glyph("refresh", 16));
+        item.addActionListener(event -> reloadProject(descriptor.get()));
+        updateReloadItem(item, descriptor.get());
+        return item;
+    }
+
+    void updateReloadItem(JMenuItem item, Path descriptor) {
+        ReloadTarget target = reloadTarget(descriptor, e.selectedProjectDirectory());
+        item.setVisible(target != null);
+        item.setEnabled(target != null);
+        if (target != null) item.setText(target.label());
+    }
+
+    void reloadProject(Path descriptor) {
+        ReloadTarget target = reloadTarget(descriptor, e.selectedProjectDirectory());
+        if (target == null) {
+            e.projectStatus("No supported saved build file found to reload.", true);
+            return;
+        }
+        Path root = target.root();
+        boolean dirty = e.documents.values().stream().anyMatch(d -> d.dirty && d.path != null
+                && (d.path.startsWith(root) || d.path.getParent() != null && root.startsWith(d.path.getParent())));
+        if (dirty) e.notifyUser(target.label(),
+                "Reload uses saved build files. Unsaved editor changes are preserved; save them explicitly to include them in a later reload.", false);
+        Path script = null;
+        if (target.gradle()) {
+            try {
+                Path scripts = Yaml.HOME.resolveSibling("tools").resolve("scripts");
+                Files.createDirectories(scripts);
+                script = scripts.resolve("reload-project.gradle");
+                try (var source = Yaml.openResource("reload-project.gradle")) {
+                    Files.copy(source, script, StandardCopyOption.REPLACE_EXISTING);
+                }
+            } catch (IOException unavailable) {
+                e.projectStatus("Reload could not prepare Gradle dependency resolver; see error.", true);
+                e.error(unavailable);
+                return;
+            }
+        }
+        launchBuild(root, target.toolingRoot(), target.gradle(), target.tasks(script), target.label(),
+                () -> e.refreshJavaProject(root), false,
+                dirty ? "Reloading saved project; unsaved changes kept..." : "Reloading project dependencies...");
+    }
+
     void refreshDependencies() { refreshDependencies(false); }
 
     static String mavenForceRefreshTask() {
@@ -582,25 +623,31 @@ final class ProjectTools {
     }
 
     void launchBuild(Path root, boolean gradle, List<String> tasks, String label, Runnable onSuccess) {
+        launchBuild(root, root, gradle, tasks, label, onSuccess, true, "Refreshing dependencies...");
+    }
+
+    private void launchBuild(Path root, Path toolingRoot, boolean gradle, List<String> tasks, String label,
+                             Runnable onSuccess, boolean saveDirty, String progress) {
         if (tasks.isEmpty()) return;
-        for (var d : e.documents.values())
+        if (saveDirty) for (var d : e.documents.values())
             if (d.path != null && d.path.startsWith(root) && d.dirty && !e.save(d, false)) return;
         var env = new HashMap<String, String>();
-        var command = new ArrayList<>(buildCommand(root, gradle, tasks));
+        var command = new ArrayList<>(buildCommand(toolingRoot, gradle, tasks));
         try {
             if (gradle) {
                 Path java = ch.framedev.config.JdkHomes.choose(8,
-                        ch.framedev.config.JdkHomes.gradleMaxJava(root), "FRAME_GRADLE_JAVA_HOME");
+                        ch.framedev.config.JdkHomes.gradleMaxJava(toolingRoot), "FRAME_GRADLE_JAVA_HOME");
                 env.put("JAVA_HOME", java.toString());
                 if (command.getFirst().equals("java"))
                     command.set(0, ch.framedev.config.JdkHomes.javaExecutable(java).toString());
             } else if (Platform.environment("JAVA_HOME") == null)
                 env.put("JAVA_HOME", System.getProperty("java.home"));
         } catch (IOException ex) {
+            if (onSuccess != null) e.projectStatus("Dependency refresh could not start; see error.", true);
             e.error(ex);
             return;
         }
-        if (onSuccess != null) e.projectStatus("Refreshing dependencies...", false);
+        if (onSuccess != null) e.projectStatus(progress, false);
         e.terminals.execute(
                 root,
                 (gradle ? "Gradle" : "Maven") + " · " + label,

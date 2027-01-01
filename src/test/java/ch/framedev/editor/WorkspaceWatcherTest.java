@@ -7,6 +7,50 @@ import java.util.concurrent.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class WorkspaceWatcherTest {
+    @Test void sameRootSubscribersShareMonitorAndClosingOneKeepsOtherAlive(@TempDir Path root)throws Exception{
+        int before=WorkspaceWatcher.monitorCount();
+        Path file=Files.writeString(root.resolve("Shared.java"),"class Shared {}");
+        var firstEvents=new LinkedBlockingQueue<Path>();
+        var secondEvents=new LinkedBlockingQueue<WorkspaceChanges.Change>();
+        try(var first=new WorkspaceWatcher(root,(path,kind)->firstEvents.add(path));
+            var second=WorkspaceChanges.subscribe(root.resolve("."),secondEvents::add)){
+            assertTrue(first.ready().get(5,TimeUnit.SECONDS));
+            assertTrue(second.ready().get(5,TimeUnit.SECONDS));
+            assertEquals(before+1,WorkspaceWatcher.monitorCount());
+            Files.writeString(file,"class Shared { int first; }");
+            assertEquals(file,firstEvents.poll(5,TimeUnit.SECONDS));
+            WorkspaceChanges.Change got=secondEvents.poll(5,TimeUnit.SECONDS);
+            assertNotNull(got);assertEquals(file,got.path());assertFalse(got.uncertain());
+            first.close();
+            firstEvents.clear();secondEvents.clear();
+            Files.writeString(file,"class Shared { long second; }");
+            assertNotNull(secondEvents.poll(5,TimeUnit.SECONDS),"Remaining subscriber still receives real events");
+            assertNull(firstEvents.poll(250,TimeUnit.MILLISECONDS),"Closed subscriber receives no further events");
+            assertEquals(before+1,WorkspaceWatcher.monitorCount());
+        }
+        assertEquals(before,WorkspaceWatcher.monitorCount());
+    }
+
+    @Test void deletingKnownDirectoryInvalidatesWithoutPretendingCoverageFailed(@TempDir Path root)throws Exception{
+        Path dir=Files.createDirectory(root.resolve("src"));
+        Path source=Files.writeString(dir.resolve("Old.java"),"class Old {}");
+        var events=new LinkedBlockingQueue<WorkspaceChanges.Change>();
+        try(var lease=WorkspaceChanges.subscribe(root,events::add)){
+            assertTrue(lease.ready().get(5,TimeUnit.SECONDS));
+            Files.delete(source);Files.delete(dir);
+            long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(6);
+            boolean rootChange=false;
+            while(System.nanoTime()<deadline&&!rootChange){
+                var event=events.poll(200,TimeUnit.MILLISECONDS);
+                if(event!=null){
+                    assertFalse(event.uncertain(),"Normal directory deletion is not watcher overflow or failed registration");
+                    if(event.path().equals(root))rootChange=true;
+                }
+            }
+            assertTrue(rootChange,"Deleted directory invalidates surviving results");
+        }
+    }
+
     @Test void reportsChangedManifestWithoutScanningBuildOutputs(@TempDir Path root) throws Exception {
         Path manifest = Files.writeString(root.resolve("pom.xml"), "<project/>");
         Path generated = Files.createDirectories(root.resolve("target"));

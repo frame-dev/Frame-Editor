@@ -4,6 +4,7 @@ import static ch.framedev.config.InterfaceScale.px;
 
 import ch.framedev.actions.Actions;
 import ch.framedev.config.Yaml;
+import ch.framedev.theme.ThemePalette;
 
 import java.awt.*;
 import java.awt.event.*;
@@ -47,11 +48,14 @@ final class Workspace {
         }
         if (id.equals("stopRun")) b.setText("Stop");
         if (id.equals("runConfig")) b.setText("Run Config");
-        b.setToolTipText(action.getValue(Action.NAME) + "  " + shortcut(action));
+        String name=String.valueOf(action.getValue(Action.NAME));
+        String shortcut=shortcut(action);
+        b.setToolTipText(shortcut.isBlank()?name:name+"  "+shortcut);
+        b.getAccessibleContext().setAccessibleName(name);
         b.putClientProperty("JButton.buttonType", "toolBarButton");
         b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         b.setMargin(new Insets(px(6), px(9), px(6), px(9)));
-        b.setFocusable(false);
+        b.setFocusable(true);
         return b;
     }
 
@@ -73,79 +77,105 @@ final class Workspace {
             if(Boolean.TRUE.equals(action.getValue(EXTENSION_TOOLBAR)))if(!ids.contains(id))ids.add(id);
         });
         var tools = Box.createHorizontalBox();
+        var glue=Box.createHorizontalGlue();
         var compact = new JMenu("Tools");
         var more = new JMenu("More");
-        var extras = new java.util.ArrayList<JMenu>();
-        var bar =
-                new JMenuBar() {
-                    @Override
-                    public void doLayout() {
-                        int width = getInsets().left + getInsets().right;
-                        for (var item : getComponents()) {
-                            if (item != compact && item != more && item != tools)
-                                width += item.getPreferredSize().width;
+        var moreTools = new JMenu("Tools");
+        more.setName("workbenchMoreMenu");more.setToolTipText("Additional menus and commands");
+        more.getAccessibleContext().setAccessibleName("More menus");
+        compact.setName("workbenchToolsMenu");
+        var copies = new java.util.LinkedHashMap<JMenu,JMenu>();
+        var brand = label("Frame", 16, Font.BOLD);
+        var bar = new JMenuBar() {
+            @Override public void doLayout() {
+                int available=Math.max(0,getWidth()-getInsets().left-getInsets().right);
+                int brandWidth=brand.getPreferredSize().width;
+                brand.setVisible(true);copies.keySet().forEach(menu->menu.setVisible(true));
+                more.setVisible(false);moreTools.setVisible(false);
+                int menuWidth=copies.keySet().stream().mapToInt(menu->menu.getPreferredSize().width).sum();
+                int compactWidth=ids.isEmpty()?0:compact.getPreferredSize().width;
+                boolean fullToolbar=brandWidth+menuWidth+tools.getPreferredSize().width<=available;
+                tools.setVisible(fullToolbar&&!ids.isEmpty());compact.setVisible(!fullToolbar&&!ids.isEmpty());
+                int toolbarWidth=fullToolbar?tools.getPreferredSize().width:compactWidth;
+                if(brandWidth+menuWidth+toolbarWidth>available){
+                    // First collapse secondary menus, preserving File, Edit, View
+                    // and especially Help/Updates. Very narrow frames always retain
+                    // a More menu, with hidden primary items and commands inside.
+                    var candidates=new java.util.ArrayList<>(copies.keySet());
+                    candidates.sort(java.util.Comparator.comparingInt(menu->switch(menu.getText()){
+                        case "Help"->3;case "File"->2;case "Edit","View"->1;default->0;
+                    }));
+                    int moreWidth=more.getPreferredSize().width;
+                    for(JMenu menu:candidates){
+                        if(brandWidth+menuWidth+toolbarWidth+moreWidth<=available)break;
+                        if(menu.getText().equals("Help")&&brand.isVisible()){
+                            brand.setVisible(false);brandWidth=0;
+                            if(brandWidth+menuWidth+toolbarWidth+moreWidth<=available)break;
                         }
-                        boolean narrow =
-                                width + compact.getPreferredSize().width > getWidth()
-                                        && !extras.isEmpty();
-                        for (var m : extras) m.setVisible(!narrow);
-                        more.setVisible(narrow);
-                        width += tools.getPreferredSize().width;
-                        boolean overflow = !ids.isEmpty() && (narrow || width > getWidth());
-                        tools.setVisible(!overflow);
-                        compact.setVisible(overflow);
-                        super.doLayout();
-                        int right = getWidth() - getInsets().right;
-                        for (var item : getComponents())
-                            if (item.isVisible() && item.getX() + item.getWidth() > right)
-                                item.setSize(Math.max(0, right - item.getX()), item.getHeight());
+                        menu.setVisible(false);menuWidth-=menu.getPreferredSize().width;
                     }
-                };
+                    if(brandWidth+menuWidth+toolbarWidth+moreWidth>available){brand.setVisible(false);brandWidth=0;}
+                    if(brandWidth+menuWidth+toolbarWidth+moreWidth>available&&!ids.isEmpty()){
+                        tools.setVisible(false);compact.setVisible(false);moreTools.setVisible(true);
+                    }
+                    more.setVisible(copies.keySet().stream().anyMatch(menu->!menu.isVisible())||moreTools.isVisible());
+                }
+                copies.forEach((menu,copy)->copy.setVisible(!menu.isVisible()));
+                // Deterministic menu widths, with a single flexible spacer before
+                // the tool cluster. BoxLayout can retain the previous wide layout
+                // when visibility changes during doLayout; never clip a More menu.
+                Insets insets=getInsets();
+                int fixed=0;
+                for(Component item:getComponents())if(item!=glue&&item.isVisible())fixed+=item.getPreferredSize().width;
+                int space=Math.max(0,available-fixed),x=insets.left,h=Math.max(0,getHeight()-insets.top-insets.bottom);
+                for(Component item:getComponents()){
+                    if(!item.isVisible()){item.setBounds(x,insets.top,0,0);continue;}
+                    int wanted=item==glue?space:item.getPreferredSize().width;
+                    int width=Math.max(0,Math.min(wanted,getWidth()-insets.right-x));
+                    item.setBounds(x,insets.top,width,h);
+                    x+=width;
+                }
+            }
+        };
         bar.setBorder(
                 BorderFactory.createCompoundBorder(
-                        BorderFactory.createMatteBorder(
-                                0, 0, 1, 0, UIManager.getColor("Component.borderColor")),
+                        DockStyle.divider(0,0,1,0),
                         BorderFactory.createEmptyBorder(px(7), px(14), px(7), px(14))));
-        var brand = label("Frame", 16, Font.BOLD);
         brand.setIcon(new Glyph("brand", 26));
         brand.setIconTextGap(px(8));
         brand.setBorder(BorderFactory.createEmptyBorder(px(0), px(0), px(0), px(20)));
         bar.add(brand);
         var menus = layout.group("menus");
-        for (String title : menus.data().keySet()) {
-            var menu = bar.add(new JMenu(title));
-            if (bar.getMenuCount() > 4) {
-                extras.add(menu);
-                var copy = new JMenu(title);
-                for (String id : menus.list(title)) copy.add(actions.get(id));
-                more.add(copy);
-            }
-            for (String id : menus.list(title)) {
-                var action = actions.get(id);
-                if (action.getValue(Action.SELECTED_KEY) != null)
-                    menu.add(new JCheckBoxMenuItem(action));
-                else menu.add(action);
+        for(String title:menus.data().keySet()){
+            var menu=new JMenu(title);var copy=new JMenu(title);
+            bar.add(menu);more.add(copy);copies.put(menu,copy);
+            for(String id:menus.list(title)){
+                var action=actions.get(id);
+                if(action.getValue(Action.SELECTED_KEY)!=null){
+                    menu.add(new JCheckBoxMenuItem(action));copy.add(new JCheckBoxMenuItem(action));
+                }else{menu.add(action);copy.add(action);}
             }
         }
         if(!extensionIds.isEmpty()){
             var menu=new JMenu("Extension Actions");var copy=new JMenu("Extension Actions");
             var contributions=extensionIds.stream().map(actions::get).toList();
             addExtensionActions(menu,contributions,JMenuItem::new);addExtensionActions(copy,contributions,JMenuItem::new);
-            bar.add(menu);extras.add(menu);more.add(copy);
+            bar.add(menu);more.add(copy);copies.put(menu,copy);
         }
+        more.add(moreTools);
         bar.add(more);
-        bar.add(Box.createHorizontalGlue());
+        bar.add(glue);
         var runActions = List.of("run", "runProject", "runConfig", "debug", "stopRun", "stopDebug");
         boolean grouped = ids.contains("run");
         for (String id : ids) {
             if (id.equals("undo") || id.equals("find") || id.equals("run"))
                 tools.add(Box.createHorizontalStrut(px(12)));
-            compact.add(actions.get(id));
+            compact.add(actions.get(id));moreTools.add(actions.get(id));
             if (grouped && runActions.contains(id)) {
                 if (id.equals("run")) tools.add(runGroup(actions, ids, editor));
             } else tools.add(tool(actions, id));
         }
-        if (grouped) compact.add(RunConfigurations.savedMenu(editor));
+        if (grouped) {compact.add(RunConfigurations.savedMenu(editor));moreTools.add(RunConfigurations.savedMenu(editor));}
         compact.setVisible(false);
         bar.add(tools);
         bar.add(compact);
@@ -169,7 +199,7 @@ final class Workspace {
         var group = Box.createHorizontalBox();
         group.setName("frameRunGroup");
         group.add(tool(actions, "run"));
-        var dropdown = new JButton("▾");
+        var dropdown = new JButton(new Glyph("chevronDown",14));
         dropdown.setName("frameRunDropdown");
         dropdown.getAccessibleContext().setAccessibleName("Run options");
         dropdown.setToolTipText("Run project, configurations, debug and stop");
@@ -177,7 +207,7 @@ final class Workspace {
         dropdown.setMargin(new Insets(px(5), px(9), px(5), px(9)));
         dropdown.setFont(dropdown.getFont().deriveFont(Font.BOLD, px(18f)));
         dropdown.setPreferredSize(new Dimension(px(34), Math.max(px(30), dropdown.getPreferredSize().height)));
-        dropdown.setFocusable(false);
+        dropdown.setFocusable(true);
         dropdown.addActionListener(event -> {
             var popup = new JPopupMenu("Run options");
             if (ids.contains("runProject")) popup.add(actions.get("runProject"));
@@ -200,13 +230,12 @@ final class Workspace {
         var header = new JPanel(new BorderLayout());
         header.setBorder(
                 BorderFactory.createCompoundBorder(
-                        BorderFactory.createMatteBorder(
-                                0, 0, 1, 0, UIManager.getColor("Component.borderColor")),
+                        DockStyle.divider(0,0,1,0),
                         BorderFactory.createEmptyBorder(px(7), px(16), px(7), px(7))));
         var names = new JPanel();
         names.setLayout(new BoxLayout(names, BoxLayout.Y_AXIS));
-        var heading = label("EXPLORER", 11, Font.BOLD);
-        heading.setForeground(UIManager.getColor("Frame.muted"));
+        var heading = new JLabel("EXPLORER") { @Override public Color getForeground(){return ThemePalette.muted(ThemePalette.surface());} };
+        heading.setFont(heading.getFont().deriveFont(Font.BOLD,px(12f)));
         var path = explorer.directory();
         var projectName = label(path == null ? "Project" : path.getFileName() == null ? path.toString() : path.getFileName().toString(), 14, Font.BOLD);
         projectName.setToolTipText(path == null ? "" : path.toString());
@@ -229,18 +258,32 @@ final class Workspace {
             returnPanel.add(back);
             top.add(returnPanel,BorderLayout.CENTER);
         }
-        var controls = new JPanel(new GridLayout(1, 3, 5, 0));
+        var controls = new JPanel(new GridLayout(1, 3, px(5), 0)){
+            @Override public void doLayout(){
+                // Compact sidebar controls keep the icon and accessible name;
+                // the label returns when the user widens the dock.
+                boolean compact=getWidth()<px(245);
+                for(Component c:getComponents())if(c instanceof JButton b){
+                    String text=(String)b.getClientProperty("frame.controlLabel");
+                    if(text!=null)b.setText(compact?"":text);
+                }
+                super.doLayout();
+            }
+        };
         controls.setBorder(BorderFactory.createEmptyBorder(px(3), px(12), px(10), px(12)));
-        var search = new JButton("Find");
+        var search = new JButton("Find",new Glyph("find",14));
         search.setToolTipText("Search files and actions (Ctrl+P)");
         search.addActionListener(event -> actions.get("quickOpen").actionPerformed(null));
-        var refresh = new JButton("Reload");
+        var refresh = new JButton("Reload",new Glyph("refresh",14));
         refresh.setToolTipText("Refresh project files");
         refresh.addActionListener(event -> explorer.refresh(null));
-        var collapse = new JButton("Fold");
+        var collapse = new JButton("Fold",new Glyph("collapse",14));
         collapse.setToolTipText("Collapse all project folders");
         collapse.addActionListener(event -> explorer.collapseAll());
-        for (JButton button : List.of(search, refresh, collapse)) button.setMargin(new Insets(px(4), px(3), px(4), px(3)));
+        for (JButton button : List.of(search, refresh, collapse)) {
+            button.putClientProperty("frame.controlLabel",button.getText());button.getAccessibleContext().setAccessibleName(button.getText());
+            button.setMargin(new Insets(px(4), px(3), px(4), px(3)));button.setIconTextGap(px(3));
+        }
         controls.add(search);
         controls.add(refresh);
         controls.add(collapse);
@@ -326,7 +369,7 @@ final class Workspace {
                                             new Color(a.getRed(), a.getGreen(), a.getBlue(), 0)
                                         }));
                         g.fillRect(0, 0, w, h);
-                        g.setColor(new Color(a.getRed(), a.getGreen(), a.getBlue(), 35));
+                        g.setColor(new Color(a.getRed(), a.getGreen(), a.getBlue(), 16));
                         for (int x = w / 2 % 22; x < w; x += 22)
                             for (int y = 0; y < h; y += 22) g.fillOval(x, y, 2, 2);
                         g.dispose();
@@ -382,7 +425,7 @@ final class Workspace {
                     new JLabel(shortcut(action)) {
                         @Override
                         public Color getForeground() {
-                            return UIManager.getColor("Frame.muted");
+                            return ThemePalette.muted(ThemePalette.surface());
                         }
                     };
             binding.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, px(12)));

@@ -3,10 +3,10 @@
 **Public Java package:** `ch.framedev.extensions`  
 **API version:** 1  
 **Required build runtime:** JDK 25 or compatible later JDK; compile with release 25.  
-**Artifact:** `ch.framedev:frame-editor:1.0.4` (provided dependency).
+**Artifact:** `ch.framedev:frame-editor:1.0.5` (provided dependency installed locally from the upcoming 1.0.5 source tree; not published yet).
 **Compatibility:** Frame's own Java API, not the VS Code extension API or IntelliJ Platform SDK.
 
-This is the normative reference for the public interfaces in the current source tree. See [Language extension developer guide](../extensions/README.md) for a full Maven project and examples of language-server adapters.
+This is the normative reference for the current **1.0.5 development source tree**, not a claim that the published 1.0.4 Build 27 contains the methods labelled 1.0.5. The numeric API remains 1: all additions since Build 27 are default interface methods and new nested types; existing API-1 providers keep their original activation and linkage contract. See [Language extension developer guide](../extensions/README.md) for a full Maven project and examples of language-server adapters.
 
 ## 1. Extension lifecycle
 
@@ -28,7 +28,7 @@ Each line is the fully qualified name of a public class with an accessible no-ar
 
 All extension commands and UI activation run on the Swing event dispatch thread. Keep them responsive; use background work for expensive tasks, then return to the EDT for context calls that affect the UI. Do not retain an editor reference from reflection or access private implementation classes. The public context is the supported contract.
 
-## 2. ExtensionContext: complete method reference
+## 2. ExtensionContext: method reference (additional workbench APIs below)
 
 | Signature | Behavior and constraints |
 | --- | --- |
@@ -45,6 +45,12 @@ All extension commands and UI activation run on the Swing event dispatch thread.
 | `void registerNpmLanguageServer(String language, List<String> command, List<String> packages)` | Registers a language server plus npm package installation metadata. Package names may be scoped, and may include a pinned version; shell flags, URLs and arbitrary scripts are rejected. Frame installs packages locally after explicit user confirmation. |
 | `void registerFormatter(String language, String title, ExtensionContext.Formatter formatter)` | Adds a background source formatter for a language. See section 7. |
 | `void openLanguageExtensions(String language)` | Opens Frame's language-extension manager with the requested language selected. It does not install software without confirmation. |
+| `Optional<DocumentSelection> activeSelection()` | 1.0.5: immutable active document plus nonempty UTF-16 selection; empty on no selection. |
+| `Optional<String> activeProfileName()` | 1.0.5: current extension profile on EDT; empty when unavailable. Storage remains shared unless the extension scopes its own records. |
+| `Optional<InlineSuggestionRequest> beginInlineSuggestion(Runnable onCancel)` / `beginInlineSuggestion(Consumer<InlineSuggestionCancelReason> onCancel)` | 1.0.5: capture one eligible editor caret and immutable snapshot. Consumer receives a source-free invalidation reason. |
+| `boolean showInlineSuggestion(InlineSuggestionRequest request,String insertion)` / `void cancelInlineSuggestion(InlineSuggestionRequest request)` | 1.0.5: show or invalidate a bounded, revision-checked preview. No automatic edits. |
+| `void onInlineSuggestionTrigger(Runnable callback)` / `void onInlineSuggestionTriggerRetry(BooleanSupplier callback)` | 1.0.5: register an automatic typing-pause callback at activation. True consumes/skips; false requests a bounded retry of the unchanged caret. No source copied by the trigger itself. |
+| `void registerConfiguration(String id,String title,ConfigurationFactory factory)` / `void showConfiguration(String id)` | 1.0.5: register a custom configuration during activation; open/reveal on EDT after activation. |
 
 Registered command IDs are scoped by plugin ID. A registered server becomes usable only while its optional extension is enabled and language servers are enabled in settings. Explicit user-configured server commands take priority over contributed defaults. Avoid shipping multiple extensions that compete for the same language ID; Frame's current map-based registry is not a prioritised multi-server system.
 
@@ -78,24 +84,37 @@ Return a **new, unparented** `JComponent` from every factory invocation. Frame s
 
 The extension controls validation and explicit saving via its own public settings/data APIs. Closing the window does not save automatically. This API does not grant access to internal editor components or allow replacing Frame's settings dialog. IDs are scoped to the extension, max 64 custom pages per JAR, and duplicate IDs are rejected during activation. On older hosts these additive methods are unavailable; use `registerSetting` or a registered panel command as a fallback when supporting earlier Frame versions.
 
-### Explicit inline code suggestions
+### Inline code suggestions (explicit or consented automatic)
 
-The 1.0.5 host offers `beginInlineSuggestion(Runnable onCancel)`, `showInlineSuggestion(InlineSuggestionRequest request, String insertion)`, and `cancelInlineSuggestion(request)`. These are EDT-only, scoped to the calling extension and token, and do not send source code anywhere. An inline request contains an immutable `DocumentSnapshot` and a UTF-16 `caretOffset`; the request is available only in an active editable document with a single, unselected caret (source length at most 1,000,000 characters).
+The upcoming 1.0.5 host offers `beginInlineSuggestion(Runnable onCancel)`, its reason-aware overload `beginInlineSuggestion(Consumer<InlineSuggestionCancelReason> onCancel)`, `showInlineSuggestion(InlineSuggestionRequest request, String insertion)`, and `cancelInlineSuggestion(request)`. These are EDT-only, scoped to the calling extension and token, and do not send source code anywhere. A request contains an immutable `DocumentSnapshot`, UTF-16 `caretOffset`, and opaque request ID; it is available only for a writable active document with a single unselected caret (source length at most 1,000,000 characters).
 
 ```java
-context.registerCommand("suggest", "Suggest code", () -> {
-    // Local sample; a remote provider should first explicitly ask the user
-    // what bounded source context they approve sending, then work off the EDT.
-    context.beginInlineSuggestion(() -> {}).ifPresent(request -> {
-        context.showInlineSuggestion(request, " // example insertion");
-    });
+context.registerCommand("suggest", "Suggest code", () ->
+    context.beginInlineSuggestion(reason -> {
+        // Cancel your local worker without blocking; reasons contain no source text.
+    }).ifPresent(request -> context.showInlineSuggestion(request, " // example insertion")));
+```
+
+For an asynchronous provider, keep the returned token and cancellation handle, compute off the EDT, and call `context.runOnUiThread(() -> context.showInlineSuggestion(request, insertion))`. Cancellation reasons cover caret/selection change, document edit, focus loss, workspace/tab change, Escape, completion interaction, provider replacement or cancellation, extension closure, stale context, and unavailable preview. Cancellation cannot undo accepted text; normal edits use editor Undo. Do not keep source or a request after it is invalidated.
+
+Automatic providers register `onInlineSuggestionTrigger(Runnable)` or the retry-capable `onInlineSuggestionTriggerRetry(BooleanSupplier)` **during activation**. These callbacks run on the EDT after ordinary typing settles and receive no source. Return true after handling/skipping (including disabled/unconsented state); return false only to retry briefly at the same still-valid caret while an old worker cancels or a rate limit expires. Always check your provider's independent enable/consent before calling begin. The current host uses a 250 ms typing idle delay, 100 ms retries limited to 10 s from the edit; these are implementation parameters, not promised timing or a remote model latency guarantee. A new edit, lost focus, tab/project change or disabled provider invalidates the old anchor. Only one active suggestion owns the caret.
+
+```java
+// A local example; a network provider must not send until informed opt-in.
+context.onInlineSuggestionTriggerRetry(() -> {
+    if (!localSuggestionsEnabled()) return true;
+    if (localWorkerBusy()) return false;
+    context.beginInlineSuggestion(reason -> cancelLocalWorker())
+        .ifPresent(request -> startLocalWorker(request));
+    return true;
 });
 ```
 
-For an asynchronous provider, keep the returned request and cancellation handle, compute the insertion off the EDT, and call `context.runOnUiThread(() -> context.showInlineSuggestion(request, insertion))`. Do not invoke from caret, document, or automatic keystroke listeners. The cancellation callback runs on the EDT and should only cancel local work without blocking or touching an invalid extension context.
+The named helpers in this snippet belong to your extension. Remote providers must disclose the bounded excerpt, file/language metadata, destination/account and usage implications, obtain explicit consent (one-time informed automatic opt-in or per-request manual confirmation), filter sensitive content, and allow revocation at any time. Disabling must cancel in-flight work. Do not automatically send all document text simply because the snapshot contains it. The host is not a network proxy, authentication provider, or security sandbox.
 
-The host accepts a bounded insertion of at most 1,200 characters and 12 lines; characters that make the preview misleading (controls other than tabs/newlines and formatting characters) are rejected. Line endings are normalized to LF. A local themed inline overlay must display the entire proposed insertion; if it does not fit the active viewport, the host declines it. The preview never changes the buffer. **Ctrl+Alt+Enter** accepts it into one undoable edit, **Escape** rejects; normal Tab and Ctrl+Space completion are unchanged and a visible LSP completion popup takes precedence. Moving the caret, selecting or editing text, switching document/project, superseding/cancelling the request, disabling or unloading the provider invalidates the token so late results are ignored. The host never performs an automatic insertion. Use an extension-specific configuration toggle to enable/disable the provider and cancel any outstanding request when disabled.
+The host accepts at most 1,200 characters and 12 lines, normalizes LF and rejects misleading controls/formatting characters. The ghost/compact preview must show the complete insertion safely; it never changes the buffer until accepted. **Tab** (or **Ctrl+Alt+Enter**) accepts a visible valid suggestion in one undoable edit; **Escape** dismisses. An explicit/navigated normal LSP popup or snippet has priority, and normal Tab/indent/completion remains unchanged when no ghost can be accepted. A passive automatic completion may yield to a ready ghost. Late or stale results cannot modify the document.
 
+On pre-1.0.5 binaries, the new methods/classes may be absent. Catch `LinkageError` as well as `UnsupportedOperationException` around optional feature registration/use, or require `minFrameVersion=1.0.5` in the eventual release metadata. The reason-aware and retry overloads have defaults for older implementations of the new contract; do not use `apiVersion()` alone to detect feature availability.
 ## 3. Command extension example
 
 ```java
@@ -362,7 +381,7 @@ The official Frame example is in [extensions/python-formatting](../extensions/py
 
 ### Build and try your own formatter
 
-1. Create a Maven Java 25 project with `ch.framedev:frame-editor:1.0.4` as a **provided** dependency. Build Frame first with `mvn install`.
+1. Create a Maven Java 25 project with `ch.framedev:frame-editor:1.0.5` as a **provided** dependency. Build Frame first with `mvn install`.
 2. Put the provider class in `src/main/java/example/formatting/`.
 3. Put its fully-qualified name, e.g. `example.formatting.NativeFormatters`, in `src/main/resources/META-INF/services/ch.framedev.extensions.FrameExtension`.
 4. Run `mvn package` and install the JAR via View > Extensions > Install JAR. Review and enable it.

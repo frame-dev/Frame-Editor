@@ -86,6 +86,25 @@ class ReleaseGateTest(unittest.TestCase):
             with zipfile.ZipFile(output / "FrameEditor-Language-Extensions.zip") as archive:
                 self.assertEqual(archive.namelist(), [artifact + ".jar"])
 
+    def test_upcoming_ai_extension_floors_and_host_range(self):
+        metadata = {"minFrameVersion": "1.0.4", "maxFrameVersion": "2.0.0",
+                    "minApiVersion": "1", "maxApiVersion": "2"}
+        for artifact in ("frame-codex", "frame-copilot"):
+            with self.assertRaisesRegex(ValueError, "requires minFrameVersion=1.0.5"):
+                release.validate_extension_compatibility(artifact, metadata, "1.0.4")
+            with self.assertRaisesRegex(ValueError, "requires minFrameVersion=1.0.5"):
+                release.validate_extension_compatibility(artifact, metadata, "1.0.5")
+            future = dict(metadata, minFrameVersion="1.0.5")
+            with self.assertRaisesRegex(ValueError, "does not support Frame"):
+                release.validate_extension_compatibility(artifact, future, "1.0.4")
+            release.validate_extension_compatibility(artifact, future, "1.0.5")
+            with self.assertRaisesRegex(ValueError, "does not support Frame"):
+                release.validate_extension_compatibility(artifact, future, "2.0.0")
+            with self.assertRaisesRegex(ValueError, "current extension API 1"):
+                release.validate_extension_compatibility(artifact, dict(future, minApiVersion="2"), "1.0.5")
+        # Existing non-AI extensions without new required API keep older compatibility.
+        release.validate_extension_compatibility("frame-python-lsp", metadata, "1.0.5")
+
     def test_incomplete_native_archive(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "FrameEditor-Windows-x64.zip"

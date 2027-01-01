@@ -4,6 +4,8 @@ Frame Editor separates a language **server** (completion, diagnostics, navigatio
 
 When language servers and automatic language-server updates are enabled in Settings, Frame prepares missing core servers and enabled trusted language extensions in the background, including when the extension is activated. Optional extension installation/enablement remains a user decision. Frame uses checksummed, platform-specific archives or its isolated package-manager directories, and preserves explicit executable overrides and existing external servers. It does not silently install anything as administrator, update system PATH, accept SDK licenses, or run arbitrary project setup scripts. Progress appears in the editor status bar; errors identify the affected integration and offer the Language server manager for retry or configuration.
 
+The official Extension Browser offers **Install & Enable** with one explicit trust confirmation showing the exact official SHA-256 and selected profile. Once the verified JAR is installed and enabled, Frame queues every managed language server registered by that extension, even before a document is opened (for example both HTML and CSS, or both JavaScript and TypeScript). **Install only (disabled)** deliberately does not activate code or provision its servers. A profile change while downloading never silently enables the extension in a different profile.
+
 ## Runtime/OS matrix
 
 | Language(s) | Language server setup | Windows | Linux | macOS | Additional project/runtime requirements |
@@ -11,6 +13,7 @@ When language servers and automatic language-server updates are enabled in Setti
 | Java | Bundled Eclipse JDT LS | Bundled | Bundled | Bundled | Maven/Gradle and project JDK/version requirements are separate |
 | JSON, YAML | Managed npm packages | x64/ARM64 | x64/ARM64 | x64/ARM64 | Frame provisions local Node/npm if absent |
 | XML | Pinned Eclipse LemMinX JAR | Managed | Managed | Managed | Uses Frame Java runtime |
+| Java Properties | Frame-bundled offline LSP | Bundled | Bundled | Bundled | Uses Frame Java runtime; no SDK or package-manager install needed for editing |
 | Python | Pyright (npm) | x64/ARM64 | x64/ARM64 | x64/ARM64 | Frame can provision portable CPython separately; project interpreter/venv and dependencies still matter |
 | JavaScript, TypeScript, HTML, CSS, PHP, Shell | Managed npm packages | x64/ARM64 | x64/ARM64 | x64/ARM64 | Frame provisions local Node/npm if absent; running projects may require PHP or shell runtime and project dependencies |
 | Rust | rust-analyzer binary | x64/ARM64 | x64/ARM64 | x64/ARM64 | rustc/Cargo/target SDK for build and full project analysis |
@@ -27,6 +30,12 @@ When language servers and automatic language-server updates are enabled in Setti
 | Swift | SourceKit-LSP from installed Swift SDK/Xcode developer tools | Requires compatible SDK | Requires compatible SDK | Requires Swift SDK/Xcode developer tools | Swift distributions are OS/version/SDK-specific. No silent SDK installation, administrator installer, Apple license acceptance, or platform crossover |
 
 The matrix describes implementation paths and current pinned catalog availability, not a claim that every OS/architecture has been live-tested. An already-installed compatible external server can also be used where a managed asset is unavailable. Do not conflate installation of an LSP executable with verified project-level semantics.
+
+### Java Properties (.properties)
+
+Frame automatically recognizes ordinary Java Properties files and uses the bundled stdio server for duplicate-key warnings, malformed Unicode-escape errors, outline symbols and key completions drawn from currently open Properties documents. Parsing follows [Java SE 25 Properties.load(Reader)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Properties.html), including escaped separators and continued lines. No property values are used in completion labels or diagnostic messages, no project classes are loaded, and no network or account is required. This is generic Properties editing, not Spring Boot metadata validation (the official [Spring Tools language server](https://github.com/spring-projects/spring-tools/blob/main/vscode-extensions/vscode-spring-boot/README.md) specializes in Spring configuration).
+
+New profiles include `properties: [frame-properties-lsp]` in servers.yml. Existing block-mapping configurations receive the missing default once without rewriting other commands or comments, and deliberate later removal remains removed. Existing custom Properties commands are preserved. For unusual custom flow-style or explicit-end-marker YAML that cannot be safely appended, add the mapping manually using the Language Server Manager. The global language-server toggle remains authoritative; no optional extension trust or download setting changes.
 
 ## Validation
 

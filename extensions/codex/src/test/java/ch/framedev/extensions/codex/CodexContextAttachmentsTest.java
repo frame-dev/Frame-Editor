@@ -112,6 +112,118 @@ class CodexContextAttachmentsTest {
             }finally{edt(()->{extension.close();frame.dispose();return null;});}
         }
     }
+    @Test void openTabChooserSavedFileAndSnippetAreExplicitAndScopeBound(@TempDir Path root)throws Exception{
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        Path project=Files.createDirectory(root.resolve("project"));
+        Path first=Files.writeString(project.resolve("first.txt"),"first disk"),second=Files.writeString(project.resolve("second.txt"),"second disk");
+        Path outside=Files.writeString(root.resolve("outside.txt"),"outside private");
+        Path secret=Files.writeString(project.resolve("secret.txt"),"secret private");
+        var scope=new CodexHistory.Scope("Default",project);
+        var documents=List.of(new ExtensionContext.DocumentSnapshot("a",Optional.of(first),"text","first unsaved",3,false),
+                new ExtensionContext.DocumentSnapshot("b",Optional.of(second),"text","second unsaved",4,false),
+                new ExtensionContext.DocumentSnapshot("x",Optional.of(outside),"text","outside private",1,false),
+                new ExtensionContext.DocumentSnapshot("s",Optional.of(secret),"text","secret private",1,false));
+        ExtensionContext context=(ExtensionContext)Proxy.newProxyInstance(ExtensionContext.class.getClassLoader(),new Class<?>[]{ExtensionContext.class},(p,m,args)->switch(m.getName()){
+            case "openDocuments"->documents;
+            default->throw new UnsupportedOperationException(m.getName());
+        });
+        var activeScope=new AtomicReference<>(scope);var composer=edt(()->new CodexContextAttachments(()->context,activeScope::get,ignored->{}));
+        var frame=edt(()->{var f=new JFrame("Additional context fixture");f.add(composer.component());f.setSize(440,400);f.setVisible(true);composer.setEnabled(true);return f;});
+        try{
+            SwingUtilities.invokeLater(()->menu(composer,"attachOpen").doClick(0));
+            await(()->dialog("Attach open editor files")!=null);
+            edt(()->{
+                var d=dialog("Attach open editor files");var list=(JList<?>)find(d,"codexOpenContextList");
+                assertEquals(2,list.getModel().getSize());assertEquals(0,list.getSelectedIndices().length);
+                list.setSelectedIndex(1);((JButton)find(d,"codexDialogAllow")).doClick(0);return null;
+            });
+            await(()->composer.snapshot(scope).size()==1);
+            assertTrue(CodexContextAttachments.payload(scope,edt(()->composer.snapshot(scope))).contains("second unsaved"));
+            assertFalse(CodexContextAttachments.payload(scope,edt(()->composer.snapshot(scope))).contains("outside private"));
+            SwingUtilities.invokeLater(()->menu(composer,"attachProject").doClick(0));
+            await(()->dialog("Attach one saved project file (read-only snapshot)")!=null);
+            edt(()->{
+                var chooser=findType(dialog("Attach one saved project file (read-only snapshot)"),JFileChooser.class);
+                assertNotNull(chooser);chooser.setSelectedFile(first.toFile());chooser.approveSelection();return null;
+            });
+            await(()->{try{return composer.snapshot(scope).size()==2;}catch(IllegalStateException loading){return false;}});
+            var entries=edt(()->composer.snapshot(scope));assertEquals(CodexContextAttachments.Kind.PROJECT_FILE,entries.getLast().kind());
+            assertEquals("first disk",entries.getLast().text());
+            assertFalse(CodexContextAttachments.payload(scope,entries).contains("first unsaved"));
+            edt(()->{composer.clear();activeScope.set(new CodexHistory.Scope("Default",null));return null;});
+            SwingUtilities.invokeLater(()->menu(composer,"attachSnippet").doClick(0));
+            await(()->dialog("Attach pasted snippet")!=null);
+            edt(()->{var d=dialog("Attach pasted snippet");((JTextArea)find(d,"codexSnippetInput")).setText("user pasted snippet");((JButton)find(d,"codexDialogAllow")).doClick(0);return null;});
+            await(()->composer.snapshot(activeScope.get()).size()==1);
+            var snippet=edt(()->composer.snapshot(activeScope.get()));String payload=CodexContextAttachments.payload(activeScope.get(),snippet);
+            assertTrue(payload.contains("user pasted snippet"));assertFalse(payload.contains("\"path\""));assertThrows(IOException.class,()->CodexContextAttachments.payload(scope,snippet));
+        }finally{edt(()->{for(Window w:Window.getWindows())if(w instanceof JDialog d&&d.isShowing())d.dispose();composer.clear();frame.dispose();return null;});}
+    }
+    @Test void savedFileAndSnippetDisallowForbiddenPathsAndKnownCredentials(@TempDir Path root)throws Exception{
+        Path project=Files.createDirectory(root.resolve("project"));var scope=new CodexHistory.Scope("Default",project);
+        Files.writeString(project.resolve("safe.txt"),"saved snapshot");var entry=CodexContextAttachments.snapshotSaved(scope,Path.of("safe.txt"));
+        assertEquals("saved snapshot",entry.text());assertEquals(CodexContextAttachments.Kind.PROJECT_FILE,entry.kind());
+        assertThrows(IOException.class,()->CodexContextAttachments.snapshotSaved(scope,Path.of("..","outside.txt")));
+        Files.writeString(project.resolve(".env"),"private");assertThrows(IOException.class,()->CodexContextAttachments.snapshotSaved(scope,Path.of(".env")));
+        assertThrows(IllegalArgumentException.class,()->new CodexContextAttachments.Entry(new CodexHistory.Scope("Default",null),null,CodexContextAttachments.Kind.SNIPPET,"password = secretPassword123",0,28,-1));
+        Path bad=Files.write(project.resolve("bad.txt"),new byte[]{(byte)0xC3,(byte)0x28});
+        assertThrows(IOException.class,()->CodexContextAttachments.snapshotSaved(scope,project.relativize(bad)));
+    }
+    @Test void noProjectSnippetUsesToolFreeChatAndRequiresExplicitSharing(@TempDir Path root)throws Exception{
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        var scope=new CodexHistory.Scope("Default",null);var extension=new CodexExtension();
+        ExtensionContext context=(ExtensionContext)Proxy.newProxyInstance(ExtensionContext.class.getClassLoader(),new Class<?>[]{ExtensionContext.class},(p,m,args)->switch(m.getName()){
+            case "runOnUiThread"->{SwingUtilities.invokeLater((Runnable)args[0]);yield null;}
+            case "projectFolder"->null;
+            case "activeProfileName"->Optional.of("Default");
+            case "dataDirectory"->root;
+            case "readSetting"->Optional.empty();
+            case "writeSetting"->null;
+            default->throw new UnsupportedOperationException(m.getName());
+        });
+        Path calls=root.resolve("snippet-calls.jsonl");
+        var event=CodexExtension.class.getDeclaredMethod("event",CodexProcess.class,JsonObject.class);event.setAccessible(true);
+        var owner=new AtomicReference<CodexProcess>();
+        String java=Path.of(System.getProperty("java.home"),"bin",System.getProperty("os.name").startsWith("Windows")?"java.exe":"java").toString();
+        try(var transport=new CodexProcess(List.of(java,"-cp",System.getProperty("java.class.path"),Fixture.class.getName(),calls.toString()),root.resolve("server"),message->{
+            try{event.invoke(extension,owner.get(),message);}catch(Exception error){throw new RuntimeException(error);}
+        })){
+            owner.set(transport);
+            var frame=edt(()->{set(extension,"context",context);invoke(extension,"build");set(extension,"client",transport);set(extension,"authenticated",true);invoke(extension,"updateButtons");
+                var f=new JFrame("No-project snippet fixture");f.setContentPane((JPanel)field(extension,"panel"));f.setSize(440,850);f.setVisible(true);return f;});
+            try{
+                await(()->!Boolean.TRUE.equals(field(extension,"historyLoading")));
+                var composer=(CodexContextAttachments)field(extension,"composerContext");
+                SwingUtilities.invokeLater(()->menu(composer,"attachSnippet").doClick(0));
+                await(()->dialog("Attach pasted snippet")!=null);
+                edt(()->{var d=dialog("Attach pasted snippet");((JTextArea)find(d,"codexSnippetInput")).setText("explicitSnippetOnly");((JButton)find(d,"codexDialogAllow")).doClick(0);return null;});
+                await(()->composer.snapshot(scope).size()==1);
+                assertFalse(Files.exists(calls));
+                edt(()->{((JTextArea)field(extension,"prompt")).setText("Explain the snippet");return null;});
+                var send=(JButton)field(extension,"send");SwingUtilities.invokeLater(()->send.doClick(0));
+                await(()->dialog("Tool-free Chat")!=null);
+                edt(()->{var d=dialog("Tool-free Chat");String summary=((JTextArea)find(d,"codexDialogDetails")).getText();
+                    assertTrue(summary.contains("No project files will be shared"));assertTrue(summary.contains("Pasted snippet"));
+                    ((JButton)find(d,"codexDialogDeny")).doClick(0);return null;});
+                await(()->dialog("Tool-free Chat")==null);assertFalse(Files.exists(calls));
+                SwingUtilities.invokeLater(()->send.doClick(0));
+                await(()->dialog("Tool-free Chat")!=null);
+                edt(()->{((JButton)find(dialog("Tool-free Chat"),"codexDialogAllow")).doClick(0);return null;});
+                await(()->!Boolean.TRUE.equals(field(extension,"busy"))&&!Boolean.TRUE.equals(field(extension,"runningStage"))&&Files.exists(calls));
+                var requests=Files.readAllLines(calls).stream().map(line->JsonParser.parseString(line).getAsJsonObject()).toList();
+                assertEquals(List.of("thread/start","turn/start"),requests.stream().map(r->r.get("method").getAsString()).toList());
+                assertEquals(CodexProcess.CHAT_PROFILE,requests.getFirst().getAsJsonObject("params").get("permissions").getAsString());
+                String text=requests.getLast().getAsJsonObject("params").getAsJsonArray("input").get(0).getAsJsonObject().get("text").getAsString();
+                assertTrue(text.contains("explicitSnippetOnly"),text);assertFalse(text.contains("snippet-calls.jsonl"));
+                assertFalse(new CodexHistory(root,scope).list().chats().getFirst().context().contains("explicitSnippetOnly"));
+            }finally{edt(()->{extension.close();frame.dispose();return null;});}
+        }
+    }
+
+    private static JMenuItem menu(CodexContextAttachments composer,String name){try{return (JMenuItem)field(composer,name);}catch(Exception failure){throw new AssertionError(failure);}}
+    static JDialog dialog(String title){for(Window w:Window.getWindows())if(w instanceof JDialog d&&d.isShowing()&&d.getTitle().equals(title))return d;return null;}
+    static <T extends Component>T findType(Container parent,Class<T> type){for(Component child:parent.getComponents()){if(type.isInstance(child))return type.cast(child);if(child instanceof Container c){var got=findType(c,type);if(got!=null)return got;}}return null;}
+
     static JDialog scopeDialog(){for(Window window:Window.getWindows())if(window instanceof JDialog dialog&&dialog.isShowing()&&dialog.getTitle().equals("Chat scope (read-only copy)"))return dialog;return null;}
     static Component find(Container parent,String name){
         for(Component child:parent.getComponents()){

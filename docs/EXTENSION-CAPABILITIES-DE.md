@@ -1,6 +1,6 @@
 # Frame Editor 1.0.3 — Handbuch für eigene Extensions
 
-Dieses Handbuch beschreibt die tatsächlich vorhandene öffentliche Java-API von Frame Editor 1.0.3. Es unterscheidet die unterstützten Erweiterungspunkte von eingebauten Editorfunktionen und nicht unterstützten internen Schnittstellen. Quellcode, vollständige Beispiele und die API befinden sich im Repository [frame-dev/Frame-Editor](https://github.com/frame-dev/Frame-Editor).
+Dieses Handbuch beschreibt die öffentliche Java-API im kommenden 1.0.5-Quellstand. Als 1.0.5 bezeichnete Methoden sind nicht im veröffentlichten 1.0.4 Build 27 enthalten. Die API-Nummer bleibt 1; die lokalen Maven-Koordinaten des Entwicklungsstands lauten jetzt 1.0.5, noch nicht veröffentlicht. Es unterscheidet die unterstützten Erweiterungspunkte von eingebauten Editorfunktionen und nicht unterstützten internen Schnittstellen. Quellcode, vollständige Beispiele und die API befinden sich im Repository [frame-dev/Frame-Editor](https://github.com/frame-dev/Frame-Editor).
 
 ## 1. Was lässt sich mit Extensions entwickeln?
 
@@ -10,11 +10,12 @@ Dieses Handbuch beschreibt die tatsächlich vorhandene öffentliche Java-API von
 | Eigene Aktionen für Menü, Toolbar, Activity Bar oder Editor-Kontextmenü | Workbench-Aktionen, optionale Gruppe, Icon und Tastenkürzel |
 | Eigener Projekt-Browser, Assistent, Datenbank-Betrachter, Werkzeugbereich | Eigene Swing-Panels innerhalb der Workbench |
 | Build-Ausgabe, Werkzeugkonsole, Zeileneingabe | ExtensionConsole mit explizitem Prozessstart und Stop |
-| Anbindung einer Programmiersprache | Stdio-LSP-Adapter; lokale Sprach-YAML für neue Dateitypen |
+| Anbindung einer Programmiersprache | Stdio-LSP-Adapter; lokale Sprach-YAML oder aktivierungsgebundene Syntaxregistrierung (1.0.5) |
 | Formatierungswerkzeug | Formatter-Callback, optional mit lokal verwaltetem Werkzeug |
 | Eigene Build-, Run- und Debug-Funktion | ProjectRunner mit unveränderlichen, vom Host ausgeführten Befehlsplänen |
-| Einstellungen und Benutzerpräferenzen | Typisiertes ExtensionSetting-Schema oder privater Legacy-Schlüssel/Wert-Speicher |
-| Auf Projekt- und Dateiänderungen reagieren | Workspace-Events und Dokument-API |
+| Einstellungen und Benutzerpräferenzen | Typisierte Einstellungen, eigenes Konfigurationsfenster (1.0.5) oder privater Schlüssel/Wert-Speicher |
+| Auf Projekt- und Dateiänderungen reagieren | Workspace-Events, Dokument-/Auswahl-Snapshots und aktives Profil (Auswahl/Profil: 1.0.5) |
+| Lokale oder asynchrone Einfügevorschläge | Zustimmungsabhängiger Tipp-Callback, revisionsgeprüfter Ghost-Text, Tab/Escape (1.0.5) |
 | Optionale Werkzeuge installieren | Verwaltete native Werkzeuge, npm-Sprachserver, Provisioner |
 | Designs bereitstellen | Validierte Frame-YAML-Themes |
 | Benutzer informieren | Statusmeldungen und Benachrichtigungen mit Aktion |
@@ -45,7 +46,7 @@ Erstelle danach ein eigenes Maven-Projekt. Name und Version gehören der Extensi
     <dependency>
       <groupId>ch.framedev</groupId>
       <artifactId>frame-editor</artifactId>
-      <version>1.0.4</version>
+      <version>1.0.5</version>
       <scope>provided</scope>
     </dependency>
   </dependencies>
@@ -93,7 +94,7 @@ minApiVersion=1
 maxApiVersion=2
 ```
 
-`apiVersion()` hat standardmäßig den Wert 1. Die ID muss stabil bleiben und zur tatsächlichen Provider-ID passen. Die eigenständige semantische Extension-Version ist unabhängig von der Frame-Version. Beide Minimalgrenzen sind inklusiv, beide Maximalgrenzen exklusiv. Nutzt du erstmals Methoden aus 1.0.3, deklarierst du minFrameVersion=1.0.3, auch wenn die API-Nummer 1 unverändert ist. Bereits kompatible 1.0.2-Extensions bleiben unterstützt; ältere API-1-JARs ohne Metadaten unterliegen weiterhin der Vertrauens- und Kompatibilitätsprüfung. Erhöhe die Mindestversion nicht unnötig bei Code, der keine neueren Methoden benutzt.
+`apiVersion()` hat standardmäßig den Wert 1. Die ID muss stabil bleiben und zur tatsächlichen Provider-ID passen. Die eigenständige semantische Extension-Version ist unabhängig von der Frame-Version. Beide Minimalgrenzen sind inklusiv, beide Maximalgrenzen exklusiv. Nutzt du erstmals Methoden aus 1.0.3, deklarierst du minFrameVersion=1.0.3, auch wenn die API-Nummer 1 unverändert ist. Bereits kompatible 1.0.2-Extensions bleiben unterstützt; ältere API-1-JARs ohne Metadaten unterliegen weiterhin der Vertrauens- und Kompatibilitätsprüfung. Erhöhe die Mindestversion nicht unnötig bei Code, der keine neueren Methoden benutzt. Für zwingend benötigte 1.0.5-APIs muss die spätere Release-JAR minFrameVersion=1.0.5 deklarieren; optionale, abgesicherte Funktionen dürfen die ältere Mindestversion behalten. Die lokalen Entwicklungskoordinaten lauten jetzt 1.0.5; die Veröffentlichung bleibt ein eigener Schritt. Siehe [Kompatibilitätsplan](EXTENSION-COMPATIBILITY-1.0.5.md).
 
 Baue die JAR mit `mvn clean package` und kontrolliere den Inhalt mit `jar tf target/hello-frame-1.0.0.jar`. In Frame wählst du **View > Extensions > Install JAR**, prüfst die Vertrauensfrage und aktivierst die JAR im gewünschten Profil ausdrücklich. In der Command Palette findest du **Hello Frame: Insert greeting**. Deaktivieren entfernt die zugehörigen Beiträge, erneutes Aktivieren lädt sie wieder. Für ein Update erhöhst du die Extension-Version im POM und in den Metadaten, behältst dieselbe ID und installierst die neue JAR bewusst als Ersatz. Inkompatible Extensions bleiben installiert, aber inaktiv.
 
@@ -241,18 +242,17 @@ Die Factory läuft erst beim Öffnen auf dem EDT und liefert jedes Mal eine neue
 
 ### Inline-Codevorschläge (Frame 1.0.5)
 
-Eine Extension kann über einen ausdrücklich ausgelösten Benutzerbefehl einen lokalen oder asynchronen Einfügevorschlag anbieten. `beginInlineSuggestion(onCancel)` erfasst auf dem EDT das aktive beschreibbare Dokument und die Cursorposition. `showInlineSuggestion(request, insertion)` zeigt den fertigen Vorschlag im thematisch passenden Inline-Vorschaubereich, ohne den Text zu verändern. **Ctrl+Alt+Enter** übernimmt ihn als einen rückgängig machbaren Edit, **Escape** verwirft ihn. Tabulator und reguläre LSP-Vervollständigung bleiben unverändert.
-
-Lokales Beispiel:
+Eine Extension kann einen lokalen oder asynchronen Einfügevorschlag über einen ausdrücklichen Befehl oder eine unabhängig aktivierte automatische Funktion anbieten. `beginInlineSuggestion(onCancel)` erfasst auf dem EDT das beschreibbare Dokument und die Cursorposition, die Berechnung läuft im Hintergrund, `showInlineSuggestion(request, insertion)` zeigt den Vorschlag auf dem EDT. Der Abbruch-Callback kann einen Grund ohne Quelltext liefern. Frame überträgt keinen Quelltext und fügt nichts automatisch ein. **Tab** oder **Ctrl+Alt+Enter** übernimmt nur einen sichtbaren, gültigen Ghost-Text als rückgängig machbaren Edit; **Escape** verwirft ihn. Explizite normale Completion und Snippets haben Vorrang; ohne sichtbaren gültigen Vorschlag bleibt Tab unverändert.
 
 ```java
 context.registerCommand("suggest", "Code vorschlagen", () ->
-    context.beginInlineSuggestion(() -> {}).ifPresent(request ->
-        context.showInlineSuggestion(request, " // Beispiel")));
+    context.beginInlineSuggestion(reason -> {}).ifPresent(request ->
+        context.showInlineSuggestion(request, " // Beispielvorschlag")));
 ```
 
-Cursorbewegung, Auswahl, Textänderung, Datei-/Projektwechsel, ein neuer oder abgebrochener Request, Profilentladen, Deaktivieren oder Deinstallieren machen den Token ungültig. Verspätete Ergebnisse können nichts verändern; ein sichtbares LSP-Fenster hat Vorrang. Die API überträgt keine Daten und löst nicht automatisch beim Tippen eine Anfrage aus. Externe Anbieter müssen den konkret begrenzten Quelltext vor dem Senden offenlegen und bestätigen lassen, im Hintergrund arbeiten und ihre Ein-/Aus-Einstellung beachten. Ergebnisse über `runOnUiThread` zurückgeben; `cancelInlineSuggestion(request)` bricht den Request ab. Grenzen und Annahmebedingungen stehen in der API-Referenz.
+Registriere `onInlineSuggestionTrigger(Runnable)` oder `onInlineSuggestionTriggerRetry(BooleanSupplier)` während der Aktivierung. Der Callback nach einer Tipp-Pause wird ohne Quelltext aufgerufen. Bei der Retry-Variante bedeutet false einen kurzen erneuten Versuch am unveränderten Cursor (z.B. bei laufendem Abbruch oder Rate-Limit); true verbraucht oder überspringt den Trigger. Frame beendet die Wiederholung bei geänderter Revision, Fokus oder Cursor beziehungsweise nach einer begrenzten Frist. Externe Anbieter müssen vor jeder automatischen Übertragung eine ausdrückliche informierte Zustimmung haben: Ziel/Account, begrenzter Textausschnitt und Verbrauch erläutern, sensible Inhalte herausfiltern und eine unabhängige Abschaltmöglichkeit anbieten. Ein Snapshot ist keine Erlaubnis zum Hochladen. Deaktivieren, Abbruch, Projekt- oder Cursorwechsel machen alte Ergebnisse ungültig. Ergebnisse über `runOnUiThread` zurückgeben; `cancelInlineSuggestion` bricht den Request ab.
 
+`activeSelection()` und `activeProfileName()` liefern auf dem EDT eine unveränderliche Auswahl und das aktuelle Profil. Der Datenspeicher bleibt profilübergreifend; Histories und Einstellungen müssen selbst passend abgegrenzt werden. Optionale neue Funktionen auf älteren Hosts absichern, oder in der späteren 1.0.5-Release-JAR die passende Mindestversion deklarieren. Details: [API-Referenz](EXTENSION-API.md).
 ## 8. Programmiersprachen, eigene Syntax und Themes
 
 Frame 1.0.5 bietet `registerSyntax(String yaml)` für die automatische Registrierung eigener Syntax beim Aktivieren einer Extension. Dieselbe Sprach-YAML kann auch manuell verwendet werden. Lege diese im Ordner `languages/` der Konfiguration ab (View > Show Configuration Folder, danach Back to Project). Beispiel `example.yml`:

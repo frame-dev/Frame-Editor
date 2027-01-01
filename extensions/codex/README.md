@@ -42,16 +42,14 @@ Opt in under **Codex Settings > Chat > Enable on-demand Codex inline suggestions
 
 ## Explicit editor context (Frame 1.0.5)
 
-Use **Attach… → Current editor file** or **Selected code** in the composer. Each
-chip is a read-only snapshot of the original editor revision (including unsaved
-text). Review with **View**, or remove it with **×**. No attachment is sent until
+Use **Attach… → Current editor file**, **Selected code**, or **Open editor files…** in the composer. Each editor chip is a read-only snapshot of the original editor revision (including unsaved text). **Saved project file…** explicitly chooses and reads one small UTF-8 disk file inside the project, separately from editor buffers. **Paste snippet…** accepts only explicitly typed/pasted text (also in no-project, tool-free Chat). Review with **View**, or remove it with **×**. No attachment is sent until
 you confirm the subsequent sharing prompt. In Chat mode, attaching code does
 not automatically select the entire active disk file; the existing project-file
 scope remains a separate explicit selection. In Edit mode, attachments are
 context only and never expand the staged writable file scope. Full access
 still requires its separate per-turn high-risk confirmation.
 
-Only named project files are accepted; outside-project, hidden, excluded and
+File snapshots must be named project files; outside-project, hidden, excluded and
 credential-like paths, path escapes, binary text and recognized secret patterns
 are rejected. Attachments are limited to four snapshots, at most 30,000
 characters each and 60,000 total. Secret detection is not exhaustive: verify
@@ -60,6 +58,10 @@ not as a permission grant. Attachments clear on accepted send, new chat or
 project/profile change; a cancelled sharing prompt keeps the chips. Raw
 attachment data is not added to local history or subsequent prompt replay,
 although the assistant's saved reply may quote the text.
+
+## Hunk navigation in proposed changes (Frame 1.0.5)
+
+Restricted Edit review shows changed files with independent whole-file selection, original/proposed text and Previous/Next file or hunk navigation. Changed ranges are computed as bounded line diffs off the UI thread. Large unique-line changes are partitioned by unchanged anchors; excessive/repetitive ranges may be marked **coarse** rather than claiming a precise hunk. Every original and proposed file remains fully inspectable. Hunk navigation is not a partial-file editing operation: Apply selected accepts entire checked files only, and unsaved files are excluded from the review selection. The original staged transaction still checks dirty buffers, external/revision changes and exact selected project files before writing. Close leaves the proposal pending; only explicit Apply selected modifies approved live files. Full access is unchanged and does not imply staged review.
 
 ## Local conversations (Frame 1.0.5)
 

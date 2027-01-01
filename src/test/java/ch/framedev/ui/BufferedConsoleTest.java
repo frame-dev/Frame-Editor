@@ -36,4 +36,24 @@ class BufferedConsoleTest {
         });
         SwingUtilities.invokeAndWait(() -> assertEquals("NEW", text.get().getText()));
     }
+    @Test void splitAnsiSequencesAreRemovedAndSelectionSurvivesStreaming()throws Exception{
+        var console=new AtomicReference<BufferedConsole>();var text=new AtomicReference<JTextArea>();
+        SwingUtilities.invokeAndWait(()->{
+            var area=new JTextArea();text.set(area);var buffer=new BufferedConsole(area);console.set(buffer);
+            buffer.reset(1,"");
+            buffer.append(1,"start \u001b[3");
+            buffer.append(1,"1mRED\u001b[0m\r");
+            buffer.append(1,"\n\u001b]0;hidden-title");
+            buffer.append(1,"\u001b\\end\u0000");
+        });
+        SwingUtilities.invokeAndWait(()->{
+            assertEquals("start RED\nend",text.get().getText());
+            text.get().select(6,9);
+            console.get().append(1,"\nmore");
+        });
+        SwingUtilities.invokeAndWait(()->{
+            assertEquals("RED",text.get().getSelectedText());
+            assertTrue(text.get().getText().endsWith("\nmore"));
+        });
+    }
 }

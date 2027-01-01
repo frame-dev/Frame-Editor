@@ -30,6 +30,23 @@ class TestExplorerGuiTest {
     }
 
     @Test void testExplorerRunsRealJUnitAndShowsFailure() throws Exception {
+        verifyRealJUnitAndSourceInvalidation(project);
+    }
+
+    @Test void testExplorerTracksUnsavedSourceThroughAliasedProjectRoot() throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        Path real=Files.createDirectory(project.resolve("real-project"));
+        Path alias=project.resolve("aliased-project");
+        try { Files.createSymbolicLink(alias,real); }
+        catch (java.io.IOException | UnsupportedOperationException | SecurityException unavailable) {
+            Assumptions.assumeTrue(false,"Directory symlinks unavailable on this executor");
+        }
+        assertNotEquals(alias.toAbsolutePath().normalize(),alias.toRealPath());
+        // Editor documents use canonical paths while the project selection can retain a symlink alias.
+        verifyRealJUnitAndSourceInvalidation(alias);
+    }
+
+    private void verifyRealJUnitAndSourceInvalidation(Path project) throws Exception {
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
         Files.writeString(project.resolve("pom.xml"), """
                 <project xmlns="http://maven.apache.org/POM/4.0.0">
@@ -88,11 +105,144 @@ class TestExplorerGuiTest {
                         + "\n" + output.get().getText());
                 assertTrue(output.get().getText().contains("intentional failure"), output.get().getText());
             });
+            var testPanel=new AtomicReference<JPanel>();
+            var testsTree=new AtomicReference<JTree>();
+            var failedButton=new AtomicReference<JButton>();
+            SwingUtilities.invokeAndWait(()->{
+                testPanel.set((JPanel)component(editor.terminals,"testExplorer"));
+                testsTree.set((JTree)component(testPanel.get(),"testExplorerTree"));
+                var byState=(JComboBox<?>)component(testPanel.get(),"testExplorerStateFilter");
+                byState.setSelectedIndex(1);
+                failedButton.set(button(testPanel.get(),"testExplorerRunFailed"));
+                assertTrue(failedButton.get().isEnabled());
+                assertEquals(1,caseRows(testsTree.get()).size());
+                int row=caseRows(testsTree.get()).getFirst();
+                testsTree.get().setSelectionRow(row);
+                var detail=(JTextArea)component(testPanel.get(),"testExplorerDetails");
+                assertTrue(detail.getText().contains("intentional failure"),detail.getText());
+                assertTrue(detail.getText().contains("Failure details / stack trace"),detail.getText());
+                var search=(JTextField)component(testPanel.get(),"testExplorerOutputSearch");
+                search.setText("intentional failure");search.postActionEvent();
+                assertEquals("intentional failure",output.get().getSelectedText());
+                failedButton.get().doClick();
+                assertTrue(editor.tests.hasActiveRun());
+                var progress=(JProgressBar)component(testPanel.get(),"testExplorerProgress");
+                assertTrue(progress.isVisible());assertEquals(1,progress.getMaximum());
+            });
+            waitEdt(()->!editor.tests.hasActiveRun()&&status.get().getText().contains("0 passed | 1 failed"),120_000);
+            SwingUtilities.invokeAndWait(()->{
+                var byState=(JComboBox<?>)component(testPanel.get(),"testExplorerStateFilter");
+                byState.setSelectedIndex(0);
+                assertEquals(2,caseRows(testsTree.get()).size());
+                var filter=(JTextField)component(testPanel.get(),"testExplorerFilter");
+                filter.setText("passes");
+            });
+            waitEdt(()->caseRows(testsTree.get()).size()==1,5000);
+            SwingUtilities.invokeAndWait(()->{
+                var filter=(JTextField)component(testPanel.get(),"testExplorerFilter");filter.setText("");
+            });
+            waitEdt(()->caseRows(testsTree.get()).size()==2,5000);
             verifyDockThemes(editor, output.get());
+            Path generated=project.resolve("target/generated-noise.java");
+            Files.createDirectories(generated.getParent());Files.writeString(generated,"// build artifact");
+            Thread.sleep(400);
+            SwingUtilities.invokeAndWait(()->assertTrue(failedButton.get().isEnabled(),"Build output must not invalidate results"));
+            Files.writeString(file,Files.readString(file)+"\n// externally modified test source\n");
+            waitEdt(()->status.get().getText().contains("Project changed; rerun tests"),10000);
+            SwingUtilities.invokeAndWait(()->{
+                assertFalse(failedButton.get().isEnabled());
+                button(testPanel.get(),"testExplorerRerunLast").doClick();
+            });
+            waitEdt(()->!editor.tests.hasActiveRun()&&status.get().getText().contains("0 passed | 1 failed"),120_000);
+            SwingUtilities.invokeAndWait(()->{
+                editor.open(file);
+                editor.current().area.append("\n// edit after test run\n");
+                assertEquals("Project changed; rerun tests to refresh results.",status.get().getText());
+                assertFalse(failedButton.get().isEnabled());
+            });
+            SwingUtilities.invokeAndWait(()->button(testPanel.get(),"Refresh").doClick());
+            waitEdt(()->status.get().getText().equals("2 tests discovered"),15000);
+            SwingUtilities.invokeAndWait(()->{
+                for(int row:caseRows(testsTree.get())){
+                    Object node=testsTree.get().getPathForRow(row).getLastPathComponent();
+                    var rendered=(DockStyle.Row)testsTree.get().getCellRenderer().getTreeCellRendererComponent(testsTree.get(),node,false,false,true,row,false);
+                    assertEquals("Stale",rendered.detail.getText(),"Refresh must not present old successful results as current");
+                }
+                assertFalse(failedButton.get().isEnabled());
+            });
             System.out.println("TEST EXPLORER REAL JUNIT PASS/FAIL AND DARK/LIGHT DOCKS VERIFIED");
         } finally {
             if (ref.get() != null) SwingUtilities.invokeAndWait(() -> ref.get().dispose());
         }
+    }
+
+    @Test void cancellingRealJUnitRunNeverShowsPass() throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        Files.writeString(project.resolve("pom.xml"),"""
+                <project xmlns="http://maven.apache.org/POM/4.0.0">
+                  <modelVersion>4.0.0</modelVersion>
+                  <groupId>frame.test</groupId><artifactId>explorer-cancel</artifactId><version>1</version>
+                  <properties><maven.compiler.release>17</maven.compiler.release></properties>
+                  <dependencies><dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId>
+                  <version>5.11.4</version><scope>test</scope></dependency></dependencies>
+                  <build><plugins>
+                    <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId><version>3.16.0</version></plugin>
+                    <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId><version>3.5.2</version></plugin>
+                  </plugins></build>
+                </project>
+                """);
+        Path file=project.resolve("src/test/java/example/SlowTest.java");
+        Files.createDirectories(file.getParent());
+        Files.writeString(file,"""
+                package example;
+                import org.junit.jupiter.api.Test;
+                class SlowTest {
+                    @Test void slow() throws Exception {
+                        java.nio.file.Files.writeString(java.nio.file.Path.of("test-started"),"fixture");
+                        Thread.sleep(30000);
+                    }
+                }
+                """);
+        var ref=new AtomicReference<Editor>();
+        try{
+            SwingUtilities.invokeAndWait(()->{
+                try{var editor=new Editor(new String[0]);ref.set(editor);editor.folder(project);editor.actions.get("testExplorer").actionPerformed(null);}
+                catch(Exception ex){throw new AssertionError(ex);}
+            });
+            var editor=ref.get();
+            var panel=new AtomicReference<JPanel>();
+            var status=new AtomicReference<JLabel>();
+            var run=new AtomicReference<JButton>();
+            SwingUtilities.invokeAndWait(()->{
+                panel.set((JPanel)component(editor.terminals,"testExplorer"));
+                status.set((JLabel)component(panel.get(),"testExplorerStatus"));
+                run.set(button(panel.get(),"Run all"));
+            });
+            waitEdt(()->run.get().isEnabled(),15000);
+            SwingUtilities.invokeAndWait(()->run.get().doClick());
+            waitEdt(()->Files.isRegularFile(project.resolve("test-started")),60000);
+            SwingUtilities.invokeAndWait(()->{
+                assertTrue(editor.tests.hasActiveRun());
+                button(panel.get(),"Stop").doClick();
+                assertFalse(button(panel.get(),"Stop").isEnabled());
+            });
+            waitEdt(()->!editor.tests.hasActiveRun()&&status.get().getText().contains("1 cancelled"),20000);
+            SwingUtilities.invokeAndWait(()->{
+                assertTrue(status.get().getText().contains("0 passed"),status.get().getText());
+                JTree tree=(JTree)component(panel.get(),"testExplorerTree");
+                int row=caseRows(tree).getFirst();
+                Object node=tree.getPathForRow(row).getLastPathComponent();
+                var rendered=(DockStyle.Row)tree.getCellRenderer().getTreeCellRendererComponent(tree,node,false,false,true,row,false);
+                assertEquals("Cancelled",rendered.detail.getText());
+            });
+            System.out.println("REAL JUNIT CANCELLATION VERIFIED; NO PASS REPORTED");
+        }finally{if(ref.get()!=null)SwingUtilities.invokeAndWait(()->ref.get().dispose());}
+    }
+
+    private static java.util.List<Integer> caseRows(JTree tree){
+        var rows=new java.util.ArrayList<Integer>();
+        for(int row=0;row<tree.getRowCount();row++)if(((DefaultMutableTreeNode)tree.getPathForRow(row).getLastPathComponent()).getUserObject() instanceof TestDiscovery.Case)rows.add(row);
+        return rows;
     }
 
     private void verifyDockThemes(Editor editor, JTextArea output) throws Exception {
@@ -147,7 +297,9 @@ class TestExplorerGuiTest {
                     for (boolean selected : new boolean[] {false, true}) {
                         var rendered = (DockStyle.Row) testsTree.getCellRenderer().getTreeCellRendererComponent(
                                 testsTree, node, selected, false, true, row, false);
-                        states.add(rendered.detail.getText());
+                        String label=rendered.detail.getText();
+                        assertTrue(label.matches("(Passed|Failed) \\| [0-9.]+ (ms|s)"),label);
+                        states.add(label.substring(0,label.indexOf(" | ")));
                         assertNotNull(rendered.name.getIcon());
                         assertPaintedRow(rendered);
                         assertTrue(DockStyle.contrast(rendered.detail.getForeground(), rendered.getBackground()) >= 4.5);

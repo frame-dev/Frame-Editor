@@ -391,6 +391,14 @@ public final class LanguageServers implements AutoCloseable {
             request(text, position, display, error -> {});
         }
 
+        /** Query the real workspace index for this document's server; null means unavailable. */
+        public CompletableFuture<org.eclipse.lsp4j.jsonrpc.messages.Either<List<? extends SymbolInformation>,List<? extends WorkspaceSymbol>>> workspaceSymbols(String text,String name) {
+            return query(text,(service,id)->{
+                var connection=session.connection;
+                if(connection==null||!connection.workspaceSymbols)return CompletableFuture.completedFuture(null);
+                return connection.server.getWorkspaceService().symbol(new WorkspaceSymbolParams(name));
+            },12);
+        }
         public CompletableFuture<String> classFileContents(String uri) {
             if (!"jdt".equals(java.net.URI.create(uri).getScheme()) || closed || latestText == null)
                 return CompletableFuture.failedFuture(new IllegalArgumentException("External Java source unavailable"));
@@ -491,7 +499,7 @@ public final class LanguageServers implements AutoCloseable {
         volatile org.eclipse.lsp4j.jsonrpc.Endpoint endpoint;
         volatile Future<?> listening;
         volatile boolean ready;
-        boolean incremental, prepareRename;
+        boolean incremental, prepareRename, workspaceSymbols;
 
         Connection(long generation, Process process) {
             this.generation = generation;
@@ -807,6 +815,8 @@ public final class LanguageServers implements AutoCloseable {
                 var renameProvider = capabilities.getRenameProvider();
                 child.prepareRename = renameProvider != null && renameProvider.isRight()
                         && Boolean.TRUE.equals(renameProvider.getRight().getPrepareProvider());
+                var symbolProvider=capabilities.getWorkspaceSymbolProvider();
+                child.workspaceSymbols=symbolProvider!=null&&(symbolProvider.isRight()||Boolean.TRUE.equals(symbolProvider.getLeft()));
                 var sync = capabilities.getTextDocumentSync();
                 if (sync != null)
                     child.incremental = (sync.isLeft() ? sync.getLeft() : sync.getRight().getChange()) == TextDocumentSyncKind.Incremental;
