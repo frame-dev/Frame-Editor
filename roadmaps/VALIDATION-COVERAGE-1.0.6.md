@@ -242,3 +242,7 @@ Windows, JDK 25.0.5.1: first clean-output compile and run passed 14 Maven cases,
 ## JVM reuse candidate comparison
 
 Windows, 2027-01-01: same 15 classes (45 identical testcase identifiers, zero failures/errors/skips), isolated build homes. Existing 11 reusable classes plus candidates FrameLauncherTest, WorkspaceSearchTest, ExtensionApiContractTest and WorkspaceCacheTest. Default execution: 15 distinct JVM launch commands, Maven compile+test 37.695s, summed testcase durations 14.574s. Explicit reusable execution: one JVM launch command, compile+test 21.576s, summed testcase durations 6.439s. Real Gradle TestExplorer fixture ran in both. Its 10.72s versus 3.97s duration indicates warm-cache confounding. This is promising evidence for reduced JVM starts, not a reliable release-wall-time speedup. Repeat with comparable cache/ordering and confirm native Mac/Linux before expanding the default release reuse list. No test is removed.
+
+## Hosted first branch smoke, 2027-01-01
+
+[Fast validation #1](https://github.com/frame-dev/Frame-Editor/actions/runs/53173141759), source `827b66a181b58698824d44a05e995762b0dc8649`, roadmap/1.0.6. Ubuntu hosted job complete success. 14 Maven tests plus 7 Python policy tests, zero failures/errors/skips. Check 19.57s including compilation; Maven 14.976s; job log span approximately 31s including setup and cleanup. No release assets, no draft/tag/publication, no changes to main. Changed-area mode remains opt-in and refuses unknown coverage; full native release remains mandatory.
