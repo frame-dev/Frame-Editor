@@ -30,7 +30,7 @@ AREAS = {
 }
 PREFIX = "src/main/java/ch/framedev/"
 TEST_PREFIX = "src/test/java/"
-POLICY = {"scripts/fast_validate.py", "scripts/test_fast_validate.py"}
+POLICY = {"scripts/fast_validate.py", "scripts/test_fast_validate.py", "scripts/test_test_scheduling.py"}
 
 
 def git(*args: str, root: Path = ROOT) -> bytes:
@@ -104,6 +104,7 @@ def main() -> int:
             return 0
         start = time.monotonic()
         subprocess.run([sys.executable, "-B", str(ROOT / "scripts/test_fast_validate.py")], cwd=ROOT, check=True)
+        subprocess.run([sys.executable, "-B", str(ROOT / "scripts/test_test_scheduling.py")], cwd=ROOT, check=True)
         # Unique build directory means old reports or the user's real profile
         # can never make this run pass. Maven's default per-class fork stays intact.
         build = ROOT / "target" / ("fast-validation-" + uuid.uuid4().hex)

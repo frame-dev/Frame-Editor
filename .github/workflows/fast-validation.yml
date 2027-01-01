@@ -10,6 +10,7 @@ on:
       - 'pom.xml'
       - 'scripts/fast_validate.py'
       - 'scripts/test_fast_validate.py'
+      - 'scripts/test_test_scheduling.py'
       - '.github/workflows/fast-validation.yml'
   workflow_dispatch:
     inputs:

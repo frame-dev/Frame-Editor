@@ -151,6 +151,7 @@ jobs:
           python -B scripts/test_release_metadata.py
           python -B scripts/test_cleanup_release_drafts.py
           python -B scripts/test_ci_test_summary.py
+          python -B scripts/test_test_scheduling.py
       - name: Verify native archive integrity and contents
         run: python scripts/release_metadata.py verify
       - name: Build and verify optional extensions (Linux)

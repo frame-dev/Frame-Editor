@@ -51,8 +51,6 @@ def run(mode, classes):
     artifact = ROOT / "target" / f"fork-probe-{mode}-{uuid.uuid4().hex}"
     maven = "mvn.cmd" if os.name == "nt" else "mvn"
     common = [maven, "-B", "-Dframe.build.directory=" + str(artifact), "-Dtest=" + ",".join(classes)]
-    if mode == "parallel":
-        common += ["-P", "parallel-integration-experiment"]
     subprocess.run(common + ["test-compile"], cwd=ROOT, check=True)
     start = time.monotonic()
     goal = "surefire:test@parallel-integration" if mode == "parallel" else "surefire:test@default-test"

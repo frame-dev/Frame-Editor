@@ -1,4 +1,4 @@
-# Experimental only; no visible windows or physical input; separate per-fork homes.
+# Reviewed native integration tests without visible windows or physical input; separate per-fork homes.
 ch/framedev/config/ManagedLanguageServersTest.java
 ch/framedev/editor/LanguageServerLifecycleTest.java
 ch/framedev/editor/LanguageServerRecoveryTest.java
