@@ -97,7 +97,7 @@ class WorkspaceNavigationGuiTest {
         var running=new java.util.concurrent.atomic.AtomicBoolean(true);
         var scans=new java.util.concurrent.atomic.AtomicInteger();var indexFailure=new java.util.concurrent.atomic.AtomicReference<Throwable>();
         var ready=new CountDownLatch(1);
-        var worker=Thread.startVirtualThread(()->{
+        var worker=Thread.ofVirtual().unstarted(()->{
             try{while(running.get()){
                 var index=ProjectFiles.index(files,()->!running.get());
                 if(!running.get())break;
@@ -109,10 +109,16 @@ class WorkspaceNavigationGuiTest {
         var command=java.util.Map.of("test",List.of(javaExe,"-cp",System.getProperty("surefire.test.class.path",System.getProperty("java.class.path")),CrashLspFixture.class.getName(),log.toString(),"completionCancellation"));
         var callbacks=new CopyOnWriteArrayList<String>();var fresh=new CountDownLatch(1);int firstScans;
         try(var servers=new LanguageServers();var doc=servers.connect(source,root,"test",command)){
+            // Establish wire readiness before stressing cancellation. Startup has its own tests;
+            // otherwise a slow process launch competes with indexing and obscures the failure.
+            var initial=doc.query("start",(service,id)->service.completion(new CompletionParams(id,new Position(0,5)))).get(15,TimeUnit.SECONDS);
+            assertTrue(initial.isLeft());assertTrue(initial.getLeft().stream().anyMatch(item->"launch1".equals(item.getLabel())));
+            worker.start();
             assertTrue(ready.await(10,TimeUnit.SECONDS));assertNull(indexFailure.get());firstScans=scans.get();
-            edt(()->{doc.request("slowResponse",new Position(0,12),items->callbacks.add("obsolete"),error->callbacks.add("obsolete error"));return null;});
+            var obsoleteFailure=new java.util.concurrent.atomic.AtomicReference<Throwable>();
+            edt(()->{doc.request("slowResponse",new Position(0,12),items->callbacks.add("obsolete"),error->{obsoleteFailure.set(error);callbacks.add("obsolete error");});return null;});
             Path events=root.resolve("launch.log.events");
-            waitFor(()->Files.exists(events)&&Files.readString(events).contains("start:slowResponse"));
+            waitFor(()->{assertNull(obsoleteFailure.get(),"Slow request failed before cancellation");assertTrue(callbacks.isEmpty(),"Slow request completed unexpectedly");return Files.exists(events)&&Files.readString(events).contains("start:slowResponse");});
             edt(()->{
                 doc.request("newText",new Position(0,7),items->{callbacks.add(items.getFirst().getLabel());fresh.countDown();},error->{callbacks.add("error");fresh.countDown();});
                 return null;

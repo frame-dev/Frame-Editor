@@ -173,3 +173,31 @@ The index-concurrent measurements are part of a 24-JVM three-pair overlay compar
 Mixed timing/runner variance; an overlapping native test compile affected early second-pair load. The isolated final packaged comparison (additional eight JVMs, after final last-line-index cache and regression changes) confirmed large concurrent completion 243.27→1.40 ms, P95 248.82→2.42 ms, ordinary concurrent 2.02→0.82 ms. Large concurrent scroll was again slower in that one pair (5.13→10.42 ms); no change to scrolling code and no proven general scroll or typing acceleration. Do not present these as whole-editor speedups. [Raw local observations, including all three experiments and final JAR hashes](editor-responsiveness-1.0.6-macos.json).
 
 Focused native Mac package: 16 tests passed, zero failures/errors/skips (LspEditsTest 4, CompletionPresentationTest 5, WorkspaceNavigationGuiTest 3, LanguageServerRecoveryTest 4). New regression explicitly verifies quoted/hyphenated range selection and malformed positions, server snapshot rejection at unchanged caret, UTF-16 equivalence incl. CRLF/astral characters, and actual wire cancellation of obsolete completion during ongoing real generated-project indexing; fresh result arrives, canceled response stays absent, owned fixture child and index worker stop. New native three-platform focused workflow runs these tests and one paired responsiveness comparison per OS, not a release. Item 2.4 stays open until that matrix passes.
+
+### 2.4 First hosted responsiveness run, 2027-01-01
+
+[53208551085](https://github.com/frame-dev/Frame-Editor/actions/runs/53208551085): Windows and Ubuntu each passed all 16 focused tests and eight probe JVMs; 300 exact completion labels in each of four indexing cases per OS; completed the verified generated index and released workers. Hosted quick check 53208550895 passed all 15 cases. [Raw measurements](editor-responsiveness-1.0.6-hosted-first.json). A single paired observation on each runner, not a universal speedup claim.
+
+#### Ubuntu
+
+- **1200, idle, baseline** (1 runs): edit_paint_median_ms=1.49, edit_paint_p95_ms=2.43, scroll_paint_median_ms=2.58, scroll_paint_p95_ms=5.24
+- **1200, idle, candidate** (1 runs): edit_paint_median_ms=1.63, edit_paint_p95_ms=2.73, scroll_paint_median_ms=2.7, scroll_paint_p95_ms=4.97
+- **1200, index, baseline** (1 runs): edit_paint_median_ms=1.81, edit_paint_p95_ms=3.54, scroll_paint_median_ms=6.06, scroll_paint_p95_ms=10.02, completion_median_ms=2.41, completion_p95_ms=2.79
+- **1200, index, candidate** (1 runs): edit_paint_median_ms=2.77, edit_paint_p95_ms=3.32, scroll_paint_median_ms=5.88, scroll_paint_p95_ms=12.56, completion_median_ms=1.93, completion_p95_ms=2.21
+- **12000, idle, baseline** (1 runs): edit_paint_median_ms=1.64, edit_paint_p95_ms=2.07, scroll_paint_median_ms=2.62, scroll_paint_p95_ms=5.03
+- **12000, idle, candidate** (1 runs): edit_paint_median_ms=1.7, edit_paint_p95_ms=3.3, scroll_paint_median_ms=2.97, scroll_paint_p95_ms=4.86
+- **12000, index, baseline** (1 runs): edit_paint_median_ms=2.43, edit_paint_p95_ms=5.32, scroll_paint_median_ms=4.7, scroll_paint_p95_ms=11.84, completion_median_ms=201.05, completion_p95_ms=204.6
+- **12000, index, candidate** (1 runs): edit_paint_median_ms=2.42, edit_paint_p95_ms=4.05, scroll_paint_median_ms=3.26, scroll_paint_p95_ms=7.62, completion_median_ms=2.45, completion_p95_ms=3.21
+
+#### Windows
+
+- **1200, idle, baseline** (1 runs): edit_paint_median_ms=2.57, edit_paint_p95_ms=4.25, scroll_paint_median_ms=6.51, scroll_paint_p95_ms=9.08
+- **1200, idle, candidate** (1 runs): edit_paint_median_ms=2.73, edit_paint_p95_ms=4.93, scroll_paint_median_ms=6.97, scroll_paint_p95_ms=8.96
+- **1200, index, baseline** (1 runs): edit_paint_median_ms=3.89, edit_paint_p95_ms=11.81, scroll_paint_median_ms=7.77, scroll_paint_p95_ms=11.8, completion_median_ms=3.77, completion_p95_ms=5.99
+- **1200, index, candidate** (1 runs): edit_paint_median_ms=3.59, edit_paint_p95_ms=17.12, scroll_paint_median_ms=7.52, scroll_paint_p95_ms=13.06, completion_median_ms=2.52, completion_p95_ms=2.71
+- **12000, idle, baseline** (1 runs): edit_paint_median_ms=2.83, edit_paint_p95_ms=5.08, scroll_paint_median_ms=6.68, scroll_paint_p95_ms=8.15
+- **12000, idle, candidate** (1 runs): edit_paint_median_ms=2.7, edit_paint_p95_ms=5.04, scroll_paint_median_ms=6.32, scroll_paint_p95_ms=8.49
+- **12000, index, baseline** (1 runs): edit_paint_median_ms=3.8, edit_paint_p95_ms=16.51, scroll_paint_median_ms=7.73, scroll_paint_p95_ms=22.83, completion_median_ms=251.88, completion_p95_ms=259.2
+- **12000, index, candidate** (1 runs): edit_paint_median_ms=4.48, edit_paint_p95_ms=11.95, scroll_paint_median_ms=7.41, scroll_paint_p95_ms=13.35, completion_median_ms=3.54, completion_p95_ms=3.98
+
+Hosted macOS passed 15/16 tests; WorkspaceNavigationGuiTest timed out before observing the slow request start (line 115), so cancellation and benchmark results for that runner are not established. The test originally launched a server while the tight index loop was running, without first proving the connection was ready. Isolate the actual cancellation scenario by requiring a successful initial real completion before starting the index worker; the subsequent slow wire request, actual cancellation event, fresh callback, concurrent index count and child/worker cleanup assertions remain. Fail promptly if the slow request reports a failure instead of waiting for its marker. No timeout was increased and no production assertion or functionality changed. Native Mac focused retest 16/16 passed with this readiness barrier. Re-run the native matrix before marking 2.4.

@@ -7,6 +7,13 @@ on:
       - 'scripts/compare_responsiveness.py'
       - 'scripts/EditorResponsivenessProbe.java'
       - 'scripts/CompletionFilterPerformanceProbe.java'
+      - 'src/main/java/ch/framedev/editor/CodeCompletion.java'
+      - 'src/main/java/ch/framedev/editor/LspEdits.java'
+      - 'src/test/java/ch/framedev/ui/WorkspaceNavigationGuiTest.java'
+      - 'src/test/java/ch/framedev/editor/CompletionPresentationTest.java'
+      - 'src/test/java/ch/framedev/editor/LspEditsTest.java'
+      - 'src/test/java/ch/framedev/editor/CrashLspFixture.java'
+      - 'src/test/java/ch/framedev/editor/LanguageServerRecoveryTest.java'
   workflow_dispatch:
 permissions:
   contents: read
