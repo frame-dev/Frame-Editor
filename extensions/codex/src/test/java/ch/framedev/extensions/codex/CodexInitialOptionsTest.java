@@ -10,7 +10,6 @@ import java.lang.reflect.Proxy;
 import java.nio.file.*;
 import java.util.*;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Simulates login status and live account model catalog; never sends a user prompt. */

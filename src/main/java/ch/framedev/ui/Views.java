@@ -644,6 +644,8 @@ final class Views {
         epoch++;
     }
 
+    // Runtime-only Swing component; Frame persists data, not the live component graph.
+    @SuppressWarnings("serial")
     private final class MiniMap extends JComponent {
         private java.awt.image.BufferedImage image;
         private DocumentTab imageTab;

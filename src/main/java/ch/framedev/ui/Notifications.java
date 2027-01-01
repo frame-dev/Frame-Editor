@@ -61,6 +61,8 @@ final class Notifications {
         refreshHistory();
     }
 
+    // Runtime-only Swing component; Frame persists data, not the live component graph.
+    @SuppressWarnings("serial")
     private static final class NoticeCards extends JPanel implements Scrollable {
         NoticeCards(){setLayout(new BoxLayout(this,BoxLayout.Y_AXIS));setOpaque(false);}
         public Dimension getPreferredScrollableViewportSize(){return new Dimension(px(340),px(450));}

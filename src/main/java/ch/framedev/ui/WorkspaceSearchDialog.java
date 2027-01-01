@@ -131,6 +131,8 @@ final class WorkspaceSearchDialog {
         content.registerKeyboardAction(event->close(),KeyStroke.getKeyStroke("ESCAPE"),JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT);
         updateControls();
     }
+    // Runtime-only Swing component; Frame persists data, not the live component graph.
+    @SuppressWarnings("serial")
     private static final class FormPanel extends JPanel implements Scrollable {
         FormPanel(){super(new BorderLayout(0,px(6)));}
         public Dimension getPreferredScrollableViewportSize(){return getPreferredSize();}
@@ -338,6 +340,8 @@ final class WorkspaceSearchDialog {
     }
     private static JPanel column(String label,JTextArea area){var panel=new JPanel(new BorderLayout());panel.add(new JLabel(label),BorderLayout.NORTH);panel.add(new JScrollPane(area),BorderLayout.CENTER);return panel;}
 
+    // Runtime-only Swing component; Frame persists data, not the live component graph.
+    @SuppressWarnings("serial")
     private final class Results extends AbstractTableModel{
         final ArrayList<Row> rows=new ArrayList<>();int fileCount;
         public int getRowCount(){return rows.size();}public int getColumnCount(){return 4;}

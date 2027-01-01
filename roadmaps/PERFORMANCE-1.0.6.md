@@ -253,3 +253,25 @@ Three alternating native Mac package pairs, five repetitions per JVM, 100 source
 | Ubuntu | 47.83 → 30.28 | 20.71 → 3.75 |
 
 These are generated-fixture measurements, not universal project timings. Additional [responsiveness matrix 53214751881](https://github.com/frame-dev/Frame-Editor/actions/runs/53214751881) succeeded, 48/48 focused tests and 24 probe JVMs, and [quick-check 53214751798](https://github.com/frame-dev/Frame-Editor/actions/runs/53214751798) passed 15/15 Java tests. No release. Item 2.6 is complete; full native validation remains mandatory.
+
+## 2.7 Source cleanup and warnings (in progress)
+
+Read-only inventory of 345 tracked Java sources (editor, tests, extensions, examples, scripts); explicit import names occurring only in their own import statement, retaining comments/Javadocs/strings conservatively. Removed 16 imports, including two in the Codex module, and one private obsolete TestExplorer section-layout helper with no calls or reflective references in the repository. JDK compiler parse-only audit of 1,360 private unannotated methods before changes identified that one single-file candidate; 1,358 methods considered after changes (the private installation lock method is now annotated and not in the unannotated candidate set), zero remaining single-file candidates. Reproducible read-only audit: `python -B scripts/audit_source_cleanup.py --check-imports`. Never treats public/protected methods, ServiceLoader, reflection, wildcard imports, dynamic resources or dependency bytecode omissions as proof of dead code.
+
+JDK25 direct `javac -Xlint:all -Xmaxwarns 1000 --release 25` with the Maven dependency classpath, separate production/test output directories, same source inventory before/after. Maven 3.8.1 dependency:analyze-only failed because its analyzer cannot parse Java 25 class version 69; used JDK25 jdeps summary plus source/API inspection instead. No libraries removed: JavaFX/native libraries, logging runtime provider and dynamic extension support are required; FrameDev utility JARs have no direct host bytecode references but the existing shaded host and parent-first extension class loader expose them to external extensions. Cannot prove those consumers do not exist, so preserve binary compatibility. No SDK or build-tool dependency removed.
+
+| Category | Main before → after | Tests before → after |
+|---|---:|---:|
+| serial | 129 → 0 | 1 → 0 |
+| this-escape | 14 → 14 | 0 → 0 |
+| deprecation | 10 → 0 | 1 → 0 |
+| unchecked | 2 → 0 | 12 → 0 |
+| try | 5 → 1 | 18 → 15 |
+| cast | 0 → 0 | 1 → 0 |
+| path | 1 → 1 | 1 → 1 |
+| internal API (uncategorized) | 0 → 0 | 2 → 2 |
+| Total | 161 → 16 | 36 → 18 |
+
+[Machine-readable summary](source-cleanup-1.0.6.json). Serial warnings are specifically suppressed on runtime-only Swing widgets/action registry, not claimed as serialization defects fixed; private exception serial UIDs added. Legacy LSP rootUri/flat symbol responses and JediTerm style compatibility are retained with narrow deprecation annotations; WorkspaceEditCapabilities uses its supported setter. Checked actual reflection fixture model contents before generic casts, preserve inherited completion-renderer contract through one documented raw-API boundary; no unchecked compiler diagnostics remain. Lock lifetime suppressions are precise, and intentional Windows sharing-lock tests retain their internal API diagnostics (the actual Windows regression requires the deny-delete option). Remaining this-escape warnings are not hidden: constructor/lifecycle changes need a dedicated compatibility review rather than blanket suppression. Remaining try and upstream manifest-path warnings are visible, not global-disabled. Existing packaging/shading/native access notices remain distinct from javac lint.
+
+Clean compile and test-compile succeeded before; direct production and test compilations passed afterward. Local targeted Mac 33 cases, 31 passed, two pre-existing Windows-only sharing-lock skips, no failures/errors, including real completion, workspace navigation, LSP recovery, search, session recovery, workbench and settings. Full validation-only native workflow still required, including official extensions and examples, before marking 2.7.

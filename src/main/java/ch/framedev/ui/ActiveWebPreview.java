@@ -12,6 +12,8 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 /** Lazily embeds an opt-in active browser for an approved site. No Java object bridge. */
+// Runtime-only Swing component; Frame persists data, not the live component graph.
+@SuppressWarnings("serial")
 final class ActiveWebPreview extends JPanel implements AutoCloseable {
     private final ActiveWebSite site;
     private final JFXPanel panel;

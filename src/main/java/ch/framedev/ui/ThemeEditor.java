@@ -13,6 +13,8 @@ import java.util.List;
 
 import javax.swing.*;
 
+// Runtime-only Swing component; Frame persists data, not the live component graph.
+@SuppressWarnings("serial")
 class ThemeEditor extends JDialog {
     final Editor editor;
     final JTabbedPane sections = new JTabbedPane();

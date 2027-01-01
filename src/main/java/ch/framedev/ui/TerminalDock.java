@@ -33,6 +33,8 @@ import java.util.concurrent.ExecutionException;
 
 import javax.swing.*;
 
+// Runtime-only Swing component; Frame persists data, not the live component graph.
+@SuppressWarnings("serial")
 final class TerminalDock extends JTabbedPane {
     private final Editor editor;
     final DockManager docks;
@@ -575,6 +577,7 @@ final class TerminalDock extends JTabbedPane {
 
         // JediTerm initializes its text buffer from this style and the panel from the two colors.
         @Override
+        @SuppressWarnings("deprecation") // JediTerm still initializes the buffer through this compatibility hook.
         public TextStyle getDefaultStyle() {
             return new TextStyle(foreground, background);
         }

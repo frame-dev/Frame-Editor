@@ -7,6 +7,8 @@ import javax.swing.*;
 import java.awt.*;
 
 /** A reusable, single-row renderer; all language-specific metadata comes from the proposal. */
+// Runtime-only Swing component; Frame persists data, not the live component graph.
+@SuppressWarnings("serial")
 final class CompletionCell extends JPanel implements ListCellRenderer<Object> {
     private CodeCompletion.Presentation presentation=new CodeCompletion.Presentation("","","Suggestion","?");
     private boolean selected;

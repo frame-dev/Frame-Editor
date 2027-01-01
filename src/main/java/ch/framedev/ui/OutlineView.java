@@ -18,6 +18,8 @@ import javax.swing.tree.*;
 import org.eclipse.lsp4j.*;
 
 /** Project outline: real document symbols when available, lexical fallback otherwise. */
+// Runtime-only Swing component; Frame persists data, not the live component graph.
+@SuppressWarnings("serial")
 final class OutlineView extends JPanel {
     record Symbol(String name,String kind,int line,int character,List<Symbol> children) {}
     record LocalResult(List<Symbol> symbols,boolean partial) {}
@@ -288,9 +290,9 @@ final class OutlineView extends JPanel {
             var parsed=new ArrayList<Symbol>();
             for(var item:response){
                 if(item.isRight())parsed.add(fromLsp(item.getRight()));
-                else if(item.getLeft()!=null&&item.getLeft().getLocation()!=null){
-                    var info=item.getLeft();var pos=info.getLocation().getRange().getStart();
-                    parsed.add(new Symbol(info.getName(),Objects.toString(info.getKind(),"Symbol"),pos.getLine(),pos.getCharacter(),List.of()));
+                else {
+                    var legacy=flatSymbol(item.getLeft());
+                    if(legacy!=null)parsed.add(legacy);
                 }
             }
             if(!parsed.isEmpty()){
@@ -300,6 +302,13 @@ final class OutlineView extends JPanel {
     }
     private void publishLocal(LocalResult local,boolean clipped,int count){
         waitingForLexical=false;symbols=local.symbols();partial=clipped||local.partial();totalSymbols=count;rebuild();
+    }
+    // LSP still permits the older flat SymbolInformation response alongside DocumentSymbol.
+    @SuppressWarnings("deprecation")
+    private static Symbol flatSymbol(SymbolInformation info){
+        if(info==null||info.getLocation()==null)return null;
+        var pos=info.getLocation().getRange().getStart();
+        return new Symbol(info.getName(),Objects.toString(info.getKind(),"Symbol"),pos.getLine(),pos.getCharacter(),List.of());
     }
     private static Symbol fromLsp(DocumentSymbol value){
         var position=(value.getSelectionRange()==null?value.getRange():value.getSelectionRange()).getStart();

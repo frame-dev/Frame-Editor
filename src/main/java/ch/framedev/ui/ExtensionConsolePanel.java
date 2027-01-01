@@ -12,6 +12,8 @@ import java.util.concurrent.atomic.*;
 import java.util.function.Consumer;
 
 /** Separate console with coalesced, bounded UTF-8 output and an owned child process. */
+// Runtime-only Swing component; Frame persists data, not the live component graph.
+@SuppressWarnings("serial")
 final class ExtensionConsolePanel extends JPanel implements ExtensionConsole {
     static final int LIMIT=128*1024;
     private final JTextArea output=new JTextArea();

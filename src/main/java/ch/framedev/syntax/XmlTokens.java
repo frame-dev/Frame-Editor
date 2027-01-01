@@ -4,7 +4,6 @@ import static org.fife.ui.rsyntaxtextarea.TokenTypes.*;
 
 import java.util.regex.Pattern;
 import javax.swing.text.Segment;
-import org.fife.ui.rsyntaxtextarea.Token;
 import org.fife.ui.rsyntaxtextarea.modes.XMLTokenMaker;
 
 /** Retain the stateful XML lexer; distinguish Maven/property references within XML values. */

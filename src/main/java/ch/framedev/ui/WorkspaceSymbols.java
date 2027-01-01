@@ -60,7 +60,7 @@ final class WorkspaceSymbols {
             pending.add(future.handleAsync((value,error)->{
                 if(!valid(ticket)||error!=null||value==null||d.server!=server||d.revision!=draft.revision())return List.of();
                 var items=new ArrayList<ProjectTools.Item>();
-                if(value.isLeft())for(var symbol:value.getLeft())add(items,symbol.getName(),symbol.getKind(),symbol.getLocation(),ticket,docs);
+                if(value.isLeft())for(var symbol:value.getLeft())addLegacy(items,symbol,ticket,docs);
                 else if(value.getRight()!=null)for(var symbol:value.getRight())if(symbol.getLocation()!=null&&symbol.getLocation().isLeft())add(items,symbol.getName(),symbol.getKind(),symbol.getLocation().getLeft(),ticket,docs);
                 return List.copyOf(items);
             },SwingUtilities::invokeLater));
@@ -130,7 +130,12 @@ final class WorkspaceSymbols {
     }
     private static void collect(List<LocalHit> hits,Draft draft,List<OutlineView.Symbol> symbols,String name){
         for(var symbol:symbols){if(hits.size()>=500)return;if(symbol.name().toLowerCase(Locale.ROOT).contains(name))hits.add(new LocalHit(draft,symbol));collect(hits,draft,symbol.children(),name);}
-    }    private void add(List<ProjectTools.Item> items,String name,SymbolKind kind,Location location,long ticket,List<Draft> docs){
+    }    // Preserve workspace/symbol responses from LSP servers implementing the older result shape.
+    @SuppressWarnings("deprecation")
+    private void addLegacy(List<ProjectTools.Item> items,SymbolInformation symbol,long ticket,List<Draft> docs){
+        add(items,symbol.getName(),symbol.getKind(),symbol.getLocation(),ticket,docs);
+    }
+    private void add(List<ProjectTools.Item> items,String name,SymbolKind kind,Location location,long ticket,List<Draft> docs){
         if(items.size()>=500||name==null||location==null||location.getRange()==null||location.getRange().getStart()==null)return;
         try{
             java.net.URI uri=java.net.URI.create(location.getUri());if(!"file".equalsIgnoreCase(uri.getScheme()))return;

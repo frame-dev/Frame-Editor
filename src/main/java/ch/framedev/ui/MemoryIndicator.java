@@ -10,6 +10,8 @@ import java.awt.event.WindowStateListener;
 import java.io.IOException;
 
 /** Compact, non-invasive Frame JVM heap meter. Sampling does not induce garbage collection. */
+// Runtime-only Swing component; Frame persists data, not the live component graph.
+@SuppressWarnings("serial")
 final class MemoryIndicator extends JButton {
     private final Timer timer = new Timer(1500, e -> sample());
     private Frame frame;

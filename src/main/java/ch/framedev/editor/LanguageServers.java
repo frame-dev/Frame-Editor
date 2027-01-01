@@ -508,6 +508,12 @@ public final class LanguageServers implements AutoCloseable {
     }
 
     /** Scope every notification to the child that emitted it. */
+    // Older language servers still consume rootUri even when workspaceFolders is present.
+    @SuppressWarnings("deprecation")
+    private static void legacyRootUri(InitializeParams params, String root) {
+        params.setRootUri(root);
+    }
+
     private record ClientRelay(Session owner, Connection connection) implements Client {
         private boolean current() { return owner.isCurrent(connection); }
         @Override public void publishDiagnostics(PublishDiagnosticsParams value) {
@@ -763,7 +769,7 @@ public final class LanguageServers implements AutoCloseable {
                 var params = new InitializeParams();
                 params.setProcessId((int) ProcessHandle.current().pid());
                 String root = key.root().toUri().toString();
-                params.setRootUri(root);
+                legacyRootUri(params, root);
                 params.setWorkspaceFolders(
                         List.of(new WorkspaceFolder(root, key.root().toString())));
                 var caps = new ClientCapabilities();
@@ -790,7 +796,8 @@ public final class LanguageServers implements AutoCloseable {
                 rename.setPrepareSupport(true);
                 text.setRename(rename);
                 var workspace = new WorkspaceClientCapabilities();
-                var workspaceEdit = new WorkspaceEditCapabilities(true);
+                var workspaceEdit = new WorkspaceEditCapabilities();
+                workspaceEdit.setDocumentChanges(true);
                 // JDT LS checks all three operations together, even for its rename response.
                 // Frame validates each returned operation before preview/apply and rejects
                 // unsupported create/delete, so a server cannot silently change the filesystem.

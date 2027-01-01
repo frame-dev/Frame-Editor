@@ -81,7 +81,7 @@ class CompletionPresentationTest {
         var area=new RSyntaxTextArea();var frame=new JFrame("Completion renderer test");
         var popup=edt(()->{
             frame.add(new JScrollPane(area));frame.setSize(720,450);frame.setVisible(true);frame.toFront();area.requestFocusInWindow();
-            return new InlineCompletionPopup(area,new CodeCompletion().getListCellRenderer(),()->List.of(method,variable),accepted::set,c->docs.computeIfAbsent(c,ignored->new CompletableFuture<>()));
+            return new InlineCompletionPopup(area,new CodeCompletion().rendererForCompletion(),()->List.of(method,variable),accepted::set,c->docs.computeIfAbsent(c,ignored->new CompletableFuture<>()));
         });
         try{
             long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(8);

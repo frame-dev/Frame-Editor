@@ -19,6 +19,8 @@ import javax.swing.text.Segment;
 import java.awt.geom.Rectangle2D;
 
 /** Add context-sensitive colors without changing the tokens used by folding and navigation. */
+// Runtime-only Swing component; Frame persists data, not the live component graph.
+@SuppressWarnings("serial")
 public final class CodeArea extends RSyntaxTextArea {
     private final ArrayList<Integer> extras = new ArrayList<>();
     // A byte per source offset avoids boxed HashMap entries and gives constant-time

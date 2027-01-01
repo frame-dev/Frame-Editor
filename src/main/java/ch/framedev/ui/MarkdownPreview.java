@@ -15,7 +15,6 @@ import org.commonmark.renderer.html.HtmlRenderer;
 import org.fife.ui.rsyntaxtextarea.*;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Element;
-import org.jsoup.nodes.TextNode;
 import org.jsoup.safety.Cleaner;
 import org.jsoup.safety.Safelist;
 import javax.imageio.ImageIO;
@@ -179,6 +178,8 @@ final class MarkdownPreview {
             }
         }catch(IOException|RuntimeException failed){return null;}
     }
+    // Runtime-only Swing component; Frame persists data, not the live component graph.
+    @SuppressWarnings("serial")
     static final class Pane extends JEditorPane {
         private final HTMLEditorKit safeKit=new HTMLEditorKit(){
             private final ViewFactory delegate=super.getViewFactory();

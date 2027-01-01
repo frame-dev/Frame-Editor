@@ -561,6 +561,8 @@ final class DockManager {
     }
 
     /** Non-interactive overlay in the same window: input continues to be delivered to source tab. */
+    // Runtime-only Swing component; Frame persists data, not the live component graph.
+    @SuppressWarnings("serial")
     private final class DropOverlay extends JComponent {
         private Position hovered;
         DropOverlay(){setName("toolDockDropOverlay");setOpaque(false);setFocusable(false);}

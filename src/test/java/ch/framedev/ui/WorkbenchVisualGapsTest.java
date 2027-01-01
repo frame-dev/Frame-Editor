@@ -47,20 +47,20 @@ class WorkbenchVisualGapsTest {
                 var e=new Editor(new String[0]);ref.set(e);
                 e.setAutoRequestFocus(false);e.setFocusableWindowState(false);e.setSize(1450,900);e.addNotify();e.validate();assertFalse(e.isShowing());
                 e.folder(project);e.open(source);e.validate();
-                var stackModel=field(e.debugger,"stackModel",DefaultListModel.class);
+                var stackModel=modelField(e.debugger,"stackModel",Debugger.FrameView.class);
                 stackModel.addElement(new Debugger.FrameView("Sample.run()","Sample.java",null,1,List.of(
                         new Debugger.VariableView("value","int","7"),new Debugger.VariableView("message","String","fixture response"),
                         new Debugger.VariableView("items","String[]","3 elements"))));
                 stackModel.addElement(new Debugger.FrameView("Sample.main()","Sample.java",null,3,List.of()));
-                var points=field(e.debugger,"pointModel",DefaultListModel.class);points.addElement(new Debugger.Breakpoint(source,1));
-                var watches=field(e.debugger,"watches",Set.class);watches.add("value");watches.add("message");
+                var points=modelField(e.debugger,"pointModel",Debugger.Breakpoint.class);points.addElement(new Debugger.Breakpoint(source,1));
+                var watches=watchesField(e.debugger);watches.add("value");watches.add("message");
                 var stack=field(e.debugger,"stack",JList.class);stack.setSelectedIndex(0);
                 field(e.debugger,"sessionStatus",JLabel.class).setText("Paused – synthetic snapshot (no process)");
                 field(e.debugger,"output",JTextArea.class).setText("Synthetic debugger console\nPaused at Sample.java:1\n");
                 var variables=field(e.debugger,"variablesModel",DefaultTableModel.class);
                 assertEquals(3,variables.getRowCount());assertEquals(2,field(e.debugger,"watchModel",DefaultTableModel.class).getRowCount());
                 e.terminals.panel("Debug",field(e.debugger,"panel",JPanel.class));
-                var diagnostics=field(e.projectRunners,"diagnostics",DefaultListModel.class);
+                var diagnostics=modelField(e.projectRunners,"diagnostics",ProjectRunner.Diagnostic.class);
                 diagnostics.addElement(new ProjectRunner.Diagnostic(source,1,10,ProjectRunner.Severity.ERROR,"Fixture compiler error"));
                 diagnostics.addElement(new ProjectRunner.Diagnostic(source,1,20,ProjectRunner.Severity.WARNING,"Fixture warning"));
                 diagnostics.addElement(new ProjectRunner.Diagnostic(source,1,1,ProjectRunner.Severity.INFO,"Fixture informational diagnostic"));
@@ -127,6 +127,7 @@ class WorkbenchVisualGapsTest {
                 UIManager.setLookAndFeel(UIManager.getCrossPlatformLookAndFeelClassName());
                 // Deterministically model the native delegate behavior that
                 // replaces the local maps rather than only its UI parents.
+                @SuppressWarnings("serial") // Test widget is never persisted.
                 class ResetList extends JList<String>{
                     boolean reset;
                     @Override public void updateUI(){
@@ -143,7 +144,7 @@ class WorkbenchVisualGapsTest {
                 var editor=new Editor(new String[0]);editorRef.set(editor);editor.setAutoRequestFocus(false);editor.setFocusableWindowState(false);
                 editor.setSize(900,700);editor.addNotify();editor.validate();assertFalse(editor.isShowing());editor.folder(project);
                 var picker=new WorkspaceSymbols(editor,project);
-                JDialog dialog=field(picker,"dialog",JDialog.class);var results=field(picker,"results",JList.class);
+                JDialog dialog=field(picker,"dialog",JDialog.class);var results=listField(picker,"results",ProjectTools.Item.class);
                 dialog.setAutoRequestFocus(false);dialog.setFocusableWindowState(false);dialog.addNotify();dialog.validate();assertFalse(dialog.isShowing());
                 try{
                     results.setListData(new ProjectTools.Item[]{new ProjectTools.Item("Actual workspace symbol",()->count.incrementAndGet())});results.setSelectedIndex(0);
@@ -161,6 +162,25 @@ class WorkbenchVisualGapsTest {
     }
     private static <T>T field(Object target,String name,Class<T> type)throws Exception{
         var field=target.getClass().getDeclaredField(name);field.setAccessible(true);return type.cast(field.get(target));
+    }
+    // Reflective fixture access checks existing element types before making the generic cast.
+    @SuppressWarnings("unchecked")
+    private static <T>DefaultListModel<T> modelField(Object target,String name,Class<T> element)throws Exception{
+        DefaultListModel<?> model=field(target,name,DefaultListModel.class);
+        for(int i=0;i<model.getSize();i++)assertTrue(element.isInstance(model.get(i)));
+        return (DefaultListModel<T>)model;
+    }
+    @SuppressWarnings("unchecked")
+    private static Set<String> watchesField(Debugger debugger)throws Exception{
+        Set<?> watches=field(debugger,"watches",Set.class);
+        assertTrue(watches.stream().allMatch(String.class::isInstance));
+        return (Set<String>)watches;
+    }
+    @SuppressWarnings("unchecked")
+    private static <T>JList<T> listField(Object target,String name,Class<T> element)throws Exception{
+        JList<?> list=field(target,name,JList.class);
+        for(int i=0;i<list.getModel().getSize();i++)assertTrue(element.isInstance(list.getModel().getElementAt(i)));
+        return (JList<T>)list;
     }
     private static void inspect(Component c,String context){
         if(!c.isVisible())return;

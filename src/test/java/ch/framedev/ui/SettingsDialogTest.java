@@ -97,7 +97,7 @@ class SettingsDialogTest {
                     assertTrue(expected.size() > 1);
                     String removed = expected.removeFirst();
                     entries.setSelectedIndex(0);
-                    var layoutEditor = (Container) SwingUtilities.getAncestorOfClass(WorkbenchLayoutEditor.class, entries);
+                    var layoutEditor = SwingUtilities.getAncestorOfClass(WorkbenchLayoutEditor.class, entries);
                     assertNotNull(layoutEditor);
                     // The first Remove is for menu groups, so locate the list controls rather than the group controls.
                     var remove = findEntryRemove(layoutEditor);

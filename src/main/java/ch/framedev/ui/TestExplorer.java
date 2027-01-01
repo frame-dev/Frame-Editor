@@ -207,14 +207,6 @@ final class TestExplorer {
         buttons();
     }
 
-    private static JPanel section(JLabel heading, JScrollPane content) {
-        var panel = new JPanel(new BorderLayout());
-        content.setBorder(BorderFactory.createEmptyBorder());
-        panel.add(heading, BorderLayout.NORTH);
-        panel.add(content);
-        return panel;
-    }
-
     private void adaptToolbar(int width) {
         if (width <= 0) return;
         title.setVisible(width >= 350);

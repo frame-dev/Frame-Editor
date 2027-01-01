@@ -1,0 +1,55 @@
+{
+  "main": {
+    "before": {
+      "total": 161,
+      "categories": {
+        "path": 1,
+        "serial": 129,
+        "try": 5,
+        "this-escape": 14,
+        "deprecation": 10,
+        "unchecked": 2
+      }
+    },
+    "after": {
+      "total": 16,
+      "categories": {
+        "path": 1,
+        "this-escape": 14,
+        "try": 1
+      }
+    }
+  },
+  "tests": {
+    "before": {
+      "total": 36,
+      "categories": {
+        "path": 1,
+        "try": 18,
+        "unchecked": 12,
+        "deprecation": 1,
+        "uncategorized": 2,
+        "cast": 1,
+        "serial": 1
+      }
+    },
+    "after": {
+      "total": 18,
+      "categories": {
+        "path": 1,
+        "try": 15,
+        "uncategorized": 2
+      }
+    }
+  },
+  "removed_explicit_imports": 16,
+  "removed_private_helpers": 1,
+  "audited_tracked_java_files": 345,
+  "focus": {
+    "cases": 33,
+    "passed": 31,
+    "skips": 2,
+    "failures": 0,
+    "errors": 0
+  }
+}

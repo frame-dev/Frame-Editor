@@ -3,14 +3,11 @@ package ch.framedev.editor;
 import ch.framedev.config.Completions.Vocabulary;
 
 import org.eclipse.lsp4j.CompletionItem;
-import org.eclipse.lsp4j.CompletionItemKind;
-import org.eclipse.lsp4j.InsertTextFormat;
 import org.eclipse.lsp4j.Position;
 import org.fife.ui.autocomplete.*;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.fife.ui.rsyntaxtextarea.TokenTypes;
 
-import java.awt.Component;
 import java.util.*;
 import java.util.regex.Pattern;
 
@@ -131,10 +128,17 @@ public final class CodeCompletion extends AutoCompletion {
         component.addCaretListener(caretGuard);
         component.addFocusListener(focusGuard);
         if (component instanceof RSyntaxTextArea area) {
-            inline = new InlineCompletionPopup(area, getListCellRenderer(),
+            inline = new InlineCompletionPopup(area, rendererForCompletion(),
                     () -> getCompletionProvider().getCompletions(area), this::insertCompletion, this::documentation);
             inline.onInteraction(()->priorityPopup=true);
         }
+    }
+
+    // AutoCompletion exposes a raw renderer; its documented list values are Completion objects.
+    // Retain custom renderers supplied through the inherited setter as well as the default.
+    @SuppressWarnings("unchecked")
+    ListCellRenderer<? super Completion> rendererForCompletion() {
+        return (ListCellRenderer<? super Completion>) getListCellRenderer();
     }
 
     private java.util.concurrent.CompletableFuture<String> documentation(Completion completion) {

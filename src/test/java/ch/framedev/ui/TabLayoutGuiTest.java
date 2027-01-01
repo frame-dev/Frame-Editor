@@ -1,7 +1,6 @@
 package ch.framedev.ui;
 
 import ch.framedev.config.Yaml;
-import ch.framedev.editor.DocumentTab;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
 import javax.swing.*;

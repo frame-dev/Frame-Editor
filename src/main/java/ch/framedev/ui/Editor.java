@@ -23,6 +23,8 @@ import java.util.*;
 import javax.swing.*;
 import javax.swing.event.*;
 
+// Runtime-only Swing component; Frame persists data, not the live component graph.
+@SuppressWarnings("serial")
 public class Editor extends JFrame {
     final Actions actions = new Actions();
     final JTabbedPane tabs = new JTabbedPane();

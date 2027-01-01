@@ -77,6 +77,7 @@ public final class ManagedToolDownloads {
         return install(new DownloadSpec(os, arch, url, sha512, executable, "SHA-512"), base);
     }
 
+    @SuppressWarnings("try") // Holding the inter-process installation lock is the purpose of this resource.
     private static synchronized Path install(DownloadSpec artifact, Path base) throws Exception {
         validate(artifact);
         base = base.toAbsolutePath().normalize();

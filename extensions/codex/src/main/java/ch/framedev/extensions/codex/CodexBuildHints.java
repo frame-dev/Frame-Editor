@@ -3,7 +3,6 @@ package ch.framedev.extensions.codex;
 import com.google.gson.Gson;
 import java.io.File;
 import java.nio.file.*;
-import java.util.Locale;
 import java.util.Optional;
 import java.util.regex.Pattern;
 

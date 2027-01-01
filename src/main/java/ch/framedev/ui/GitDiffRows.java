@@ -5,6 +5,8 @@ import java.util.regex.Pattern;
 import javax.swing.table.AbstractTableModel;
 
 /** Aligned unified patch rows, with actual old/new hunk line numbers. */
+// Runtime-only Swing component; Frame persists data, not the live component graph.
+@SuppressWarnings("serial")
 final class GitDiffRows extends AbstractTableModel {
     private static final Pattern HUNK=Pattern.compile("^@@ -(\\d+)(?:,\\d+)? \\+(\\d+)(?:,\\d+)? @@.*$");
     record Cell(String text,GitDiffSyntax.Kind kind,List<GitDiffSyntax.Span> spans){

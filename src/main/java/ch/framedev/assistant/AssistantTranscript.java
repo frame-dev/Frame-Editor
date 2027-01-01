@@ -20,6 +20,8 @@ import java.util.List;
  * text, never HTML or a browser document: links/images cannot load or execute.
  * Only the changed tail is re-rendered as streaming responses arrive.
  */
+// Runtime-only Swing component; Frame persists data, not the live component graph.
+@SuppressWarnings("serial")
 public final class AssistantTranscript extends JTextPane {
     private static final int LIMIT=250_000, MESSAGE_LIMIT=80_000;
     private static final int MAX_TABLE_COLUMNS=40, MAX_TABLE_CELLS=3000;

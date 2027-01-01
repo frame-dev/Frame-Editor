@@ -4,6 +4,8 @@ import javax.swing.*;
 import java.awt.*;
 
 /** A split that keeps the same children and selections when moved between docks. */
+// Runtime-only Swing component; Frame persists data, not the live component graph.
+@SuppressWarnings("serial")
 final class ResponsiveDockSplit extends JSplitPane {
     private boolean initialized;
     private double wideRatio, narrowRatio;

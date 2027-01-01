@@ -10,6 +10,8 @@ import java.util.*;
 import java.util.List;
 
 /** Ordered menu/toolbar customization, editing only the settings draft. */
+// Runtime-only Swing component; Frame persists data, not the live component graph.
+@SuppressWarnings("serial")
 final class WorkbenchLayoutEditor extends JPanel {
     private final Yaml layout;
     private final Actions actions;

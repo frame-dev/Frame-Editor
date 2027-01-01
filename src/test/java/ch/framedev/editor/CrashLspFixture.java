@@ -66,6 +66,7 @@ public final class CrashLspFixture implements LanguageServer, TextDocumentServic
         var symbol=new DocumentSymbol(text,SymbolKind.Function,range,range);
         return CompletableFuture.completedFuture(List.of(Either.forRight(symbol)));
     }
+    @SuppressWarnings("deprecation") // Deliberately exercise legacy workspace symbol responses over the wire.
     @Override public CompletableFuture<Either<List<? extends SymbolInformation>,List<? extends WorkspaceSymbol>>> symbol(WorkspaceSymbolParams p){
         if(!mode.equals("navigation"))return CompletableFuture.completedFuture(Either.forLeft(List.of()));
         var results=new ArrayList<SymbolInformation>();

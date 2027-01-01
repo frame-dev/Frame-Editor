@@ -92,6 +92,7 @@ class SessionRecoveryTest {
         }
     }
 
+    @SuppressWarnings("try") // This Windows-only sharing lock deliberately stays open across the assertion.
     @Test void transientWindowsReaderDoesNotDivertNormalRecovery(@TempDir Path root) throws Exception {
         Assumptions.assumeTrue(java.io.File.separatorChar == '\\');
         Path file=root.resolve("session.json");
@@ -118,6 +119,7 @@ class SessionRecoveryTest {
         }
     }
 
+    @SuppressWarnings("try") // Hold a Windows deny-delete sharing lock through the simulated conflicting save.
     @Test void sharingRetryNeverOverwritesConcurrentExternalChange(@TempDir Path root) throws Exception {
         Assumptions.assumeTrue(java.io.File.separatorChar == '\\');
         Path file=root.resolve("session.json");

@@ -158,7 +158,9 @@ final class WorkspaceSearch {
         return new Disk(new DocumentTab.LoadedFile(path,normalized,after.lastModifiedTime().toMillis(),digest,newline,bom),version,mixed);
     }
 
-    private static final class Abort extends RuntimeException{}
+    private static final class Abort extends RuntimeException{
+        private static final long serialVersionUID = 1L;
+    }
     private static final class Budget {
         final BooleanSupplier cancelled;final long deadline=System.nanoTime()+1_500_000_000L;int calls;
         Budget(BooleanSupplier cancelled){this.cancelled=cancelled;}

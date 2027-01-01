@@ -12,6 +12,8 @@ final class DockStyle {
     private DockStyle() {}
 
     /** Flow toolbar whose preferred height follows the available dock width. */
+    // Runtime-only Swing component; Frame persists data, not the live component graph.
+    @SuppressWarnings("serial")
     static final class WrapFlow extends FlowLayout {
         WrapFlow(int hgap, int vgap) { super(LEFT, hgap, vgap); }
 
@@ -154,6 +156,8 @@ final class DockStyle {
     }
 
     /** Reusable renderer with readable details; never uses default platform file icons. */
+    // Runtime-only Swing component; Frame persists data, not the live component graph.
+    @SuppressWarnings("serial")
     static final class Row extends JPanel {
         final JLabel name = new JLabel();
         final JLabel detail = new JLabel();

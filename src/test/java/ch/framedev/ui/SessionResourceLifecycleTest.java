@@ -6,7 +6,6 @@ import org.junit.jupiter.api.io.TempDir;
 
 import javax.swing.*;
 import java.awt.GraphicsEnvironment;
-import java.io.IOException;
 import java.nio.channels.*;
 import java.nio.file.*;
 import java.util.concurrent.*;

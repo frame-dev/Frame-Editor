@@ -11,7 +11,6 @@ import org.junit.jupiter.api.io.TempDir;
 import javax.swing.*;
 import javax.tools.ToolProvider;
 import java.awt.GraphicsEnvironment;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.List;
 import java.util.concurrent.*;

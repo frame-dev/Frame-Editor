@@ -14,6 +14,8 @@ import java.util.function.Consumer;
 import javax.swing.*;
 import javax.swing.tree.*;
 
+// Runtime-only Swing component; Frame persists data, not the live component graph.
+@SuppressWarnings("serial")
 class Explorer extends JScrollPane {
     private final Editor editor;
     final ExplorerMenu menu;
