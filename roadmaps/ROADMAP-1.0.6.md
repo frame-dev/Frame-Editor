@@ -1,6 +1,6 @@
 # Frame Editor 1.0.6 - faster, precise validation
 
-Status: in progress (2027-01-01). 1.0.5 Build 31 is published. Current focus: test performance and coverage, item 1.5 (slow prerequisites and scheduling). See [the measured release baseline](VALIDATION-BASELINE-1.0.5.md) and [coverage inventory](VALIDATION-COVERAGE-1.0.6.md). Keep the previously published 1.0.5 release and its gates unchanged. No release without separate approval.
+Status: in progress (2027-01-01). 1.0.5 Build 31 is published. Current focus: editor performance and memory, item 2.1 (same-machine baselines); section 1 is complete. See [the measured release baseline](VALIDATION-BASELINE-1.0.5.md) and [coverage inventory](VALIDATION-COVERAGE-1.0.6.md). Keep the previously published 1.0.5 release and its gates unchanged. No release without separate approval.
 
 ## 1. Test performance and coverage
 
@@ -14,7 +14,7 @@ Status: in progress (2027-01-01). 1.0.5 Build 31 is published. Current focus: te
 
 ## 2. Editor performance and memory
 
-- [ ] Establish short same-machine 1.0.5 versus 1.0.6 baselines (initial Mac 36-probe measurement and peak RSS recorded; native matrix 53189351681 running; live completion and first-view/process metrics remain open) for cold/warm startup, first useful editor view, reused profiles, large files and projects, search/index/navigation, typing and completion. Measure RSS/heap and owned processes; do not claim a speedup without repeatable evidence.
+- [ ] Establish short same-machine 1.0.5 versus 1.0.6 baselines (initial Mac 36-probe measurement and peak RSS recorded; native matrix 53189351681 failed to invoke the benchmark due to an escaped Bash array expansion on all runners; corrected workflow, rerun 53192641425 queued; live completion and first-view/process metrics remain open) for cold/warm startup, first useful editor view, reused profiles, large files and projects, search/index/navigation, typing and completion. Measure RSS/heap and owned processes; do not claim a speedup without repeatable evidence.
 - [ ] Profile slow startup and large-file editing before optimizing. Move or defer optional work only where measured benefit is reliable; preserve first-use readiness, syntax/folding, caret behavior, live previews and UI responsiveness. Retain platform-specific policy where appropriate.
 - [ ] Reduce unnecessary indexing, repeat parsing and background work through bounded caches, cancellation, debouncing and cleanup. Verify short repeated project/profile transitions with no retained owned server processes, watchers or growing unbounded caches. No multi-hour soak tests.
 
