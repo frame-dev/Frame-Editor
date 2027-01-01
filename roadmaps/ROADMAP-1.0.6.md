@@ -1,6 +1,6 @@
 # Frame Editor 1.0.6 - faster, precise validation
 
-Status: in progress (2027-01-01). 1.0.5 Build 31 is published. Current focus: test performance and coverage. See [the measured release baseline](VALIDATION-BASELINE-1.0.5.md) and [coverage inventory](VALIDATION-COVERAGE-1.0.6.md). Do not change the running 1.0.5 release gates. No release without separate approval.
+Status: in progress (2027-01-01). 1.0.5 Build 31 is published. Current focus: test performance and coverage. See [the measured release baseline](VALIDATION-BASELINE-1.0.5.md) and [coverage inventory](VALIDATION-COVERAGE-1.0.6.md). Keep the previously published 1.0.5 release and its gates unchanged. No release without separate approval.
 
 ## 1. Test performance and coverage
 
@@ -21,6 +21,8 @@ Status: in progress (2027-01-01). 1.0.5 Build 31 is published. Current focus: te
 - [ ] Measure and improve input-to-paint latency, scrolling, completion popup and cancellation under concurrent indexing or extension work. Compare short median and tail-latency measurements on ordinary and large projects; never suppress syntax, diagnostics, or completion to make measurements favorable.
 - [ ] Reduce idle CPU, memory and unnecessary watchers/process wakeups; verify many open tabs, rapid project switches and constrained heap with bounded caches, safe lazy initialization and reliable cleanup. Measure actual memory and native process ownership; avoid long-duration soak tests.
 - [ ] Audit generated/output directory exclusions and incremental indexing across Maven, Gradle, Node and other project types; avoid repeated scans while preserving correct invalidation, search results and navigation when files are created, renamed or changed.
+
+- [ ] Audit and remove demonstrably unused imports, unreachable/dead code, obsolete helpers, duplicate implementations and unnecessary dependencies where confirmed by source analysis and builds. Preserve public APIs, ServiceLoader/reflective extension hooks, dynamic resources and platform-specific paths; do not delete solely because a static search finds no direct caller. Run focused and complete native regression tests, document necessary retained code and keep changes reviewable. Resolve compiler and IDE warnings at their source wherever practical. For necessary, reviewed code with an intentional warning, use narrowly scoped @SuppressWarnings with the precise supported warning key and a short justification. Never suppress genuine null-safety, security or compatibility defects or use blanket all-warning suppression; verify warning changes in builds and tests.
 
 ## 3. Language servers, extensions and live preview reliability
 
@@ -48,6 +50,6 @@ Status: in progress (2027-01-01). 1.0.5 Build 31 is published. Current focus: te
 
 ## 7. Release acceptance
 
-- [ ] Automate concise, structured GitHub release notes in the release workflow: current-version changes from CHANGELOG, platform-specific direct downloads and sizes, runtime requirements, optional extensions/index, native validation results, documented limitations, source/roadmap/API links and checksum manifest. Generate from the exact release commit and verified assets; preserve earlier release notes and publish only after the complete three-platform release gate and explicit release authorization.
+- [ ] Automate concise, structured GitHub release notes in the release workflow: current-version changes from CHANGELOG, platform-specific direct downloads and sizes, runtime requirements, optional extensions/index, native validation results, documented limitations, source/roadmap/API links and checksum manifest. Generate from the exact release commit and verified assets; preserve earlier release notes and publish only after the complete three-platform release gate and explicit release authorization. Preliminary receipt helper has three passing policy tests; integrate it only after preceding sections are complete.
 
 - [ ] Show the measured improvement and documented retained coverage, with a local preview when production behavior changes. Obtain release authorization before publication.

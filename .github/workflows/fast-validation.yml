@@ -1,0 +1,78 @@
+name: Fast validation
+on:
+  push:
+    branches:
+      - 'roadmap/**'
+    paths:
+      - 'src/**'
+      - 'extensions/**'
+      - 'examples/**'
+      - 'pom.xml'
+      - 'scripts/fast_validate.py'
+      - 'scripts/test_fast_validate.py'
+      - '.github/workflows/fast-validation.yml'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Smoke-only feedback or reviewed changed-area validation
+        type: choice
+        options:
+          - smoke
+          - changed-area
+        default: smoke
+        required: true
+      base:
+        description: Comparison commit/ref (changed-area only)
+        type: string
+        default: HEAD^
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: frame-fast-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quick-check:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ (github.event_name == 'push' || inputs.mode == 'smoke') && 1 || 0 }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          cache-dependency-path: pom.xml
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Smoke feedback (not release coverage)
+        if: github.event_name == 'push' || inputs.mode == 'smoke'
+        shell: bash
+        run: python -B scripts/fast_validate.py --smoke
+      - name: Review changed-area coverage before setup
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'changed-area'
+        shell: bash
+        env:
+          FRAME_FAST_BASE: ${{ inputs.base }}
+        run: python -B scripts/fast_validate.py --base "$FRAME_FAST_BASE" --plan
+      - name: Reviewed changed-area regressions
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'changed-area'
+        shell: bash
+        env:
+          FRAME_FAST_BASE: ${{ inputs.base }}
+        run: |
+          if ! command -v xvfb-run >/dev/null || ! command -v Xvfb >/dev/null || ! command -v xauth >/dev/null || ! command -v openbox >/dev/null || ! command -v xprop >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb xauth openbox x11-utils
+          fi
+          xvfb-run -a -s '-screen 0 1440x1000x24' bash scripts/with-test-window-manager python -B scripts/fast_validate.py --base "$FRAME_FAST_BASE"
+      - name: Remind about the complete release gate
+        if: always()
+        shell: bash
+        run: echo "Quick checks do not replace the Desktop packages workflow; final releases require its complete Windows/macOS/Ubuntu matrix." >> "$GITHUB_STEP_SUMMARY"
