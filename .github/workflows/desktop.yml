@@ -123,6 +123,17 @@ jobs:
           done
           if [[ "$RUNNER_OS" == "Windows" ]]; then bin="$(cygpath -w "$bin")"; fi
           printf '%s\n' "$bin" >> "$GITHUB_PATH"
+      - name: Resolve package build metadata
+        shell: bash
+        env:
+          DISTRIBUTION: ${{ inputs.distribution }}
+        run: |
+          build="$GITHUB_RUN_NUMBER"
+          if [[ "$DISTRIBUTION" == validate-* ]]; then
+            build=$(python scripts/release_metadata.py validation-build --build "$build")
+          fi
+          echo "FRAME_PACKAGE_BUILD=$build" >> "$GITHUB_ENV"
+          echo "Package metadata build: $build (workflow run: $GITHUB_RUN_NUMBER)"
       - if: runner.os == 'Linux'
         env:
           FRAME_REQUIRE_NATIVE_KEYS: 'true'
@@ -131,9 +142,9 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y xvfb xauth zip g++ gdb cmake openbox x11-utils
           fi
-          xvfb-run -a -s '-screen 0 1440x1000x24' bash scripts/with-test-window-manager mvn -B -Pdesktop "-Dframe.build.number=${{ github.run_number }}" -Dframe.live.extension.activation=true -Dframe.live.managed.tools=true -Dframe.live.catalog=true -Dframe.live.xml=true install
+          xvfb-run -a -s '-screen 0 1440x1000x24' bash scripts/with-test-window-manager mvn -B -Pdesktop "-Dframe.build.number=${{ env.FRAME_PACKAGE_BUILD }}" -Dframe.live.extension.activation=true -Dframe.live.managed.tools=true -Dframe.live.catalog=true -Dframe.live.xml=true install
       - if: runner.os != 'Linux'
-        run: mvn -B -Pdesktop "-Dframe.build.number=${{ github.run_number }}" "-Dframe.live.extension.activation=true" "-Dframe.live.managed.tools=true" "-Dframe.live.xml=true" install
+        run: mvn -B -Pdesktop "-Dframe.build.number=${{ env.FRAME_PACKAGE_BUILD }}" "-Dframe.live.extension.activation=true" "-Dframe.live.managed.tools=true" "-Dframe.live.xml=true" install
       - name: Verify force-refresh against isolated dependency caches
         if: runner.os == 'Linux'
         run: python -B scripts/test_dependency_repair.py

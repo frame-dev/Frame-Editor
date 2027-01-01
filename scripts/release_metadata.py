@@ -26,6 +26,18 @@ def app_version():
     return value
 
 
+def validation_build(changelog, version, run_number):
+    """Use real run metadata for a development section; otherwise validate the published fixture."""
+    headings = {line.strip() for line in changelog.splitlines() if line.startswith("## ")}
+    if f"## Current development build ({version})" in headings:
+        return str(run_number)
+    pattern = re.compile(r"## Frame Editor " + re.escape(version) + r" \(Build (\d+)\)")
+    builds = [int(match.group(1)) for heading in headings if (match := pattern.fullmatch(heading))]
+    if not builds:
+        raise ValueError(f"No matching development or published changelog for {version}")
+    return str(max(builds))
+
+
 def extension_modules():
     pom = ET.parse(ROOT / "extensions/pom.xml")
     parent = pom.findtext("m:version", namespaces=NS)
@@ -257,7 +269,7 @@ def notes(assets, version, build, sha, repo, run_url):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("version", "verify", "notes", "stage-extensions"))
+    parser.add_argument("command", choices=("version", "validation-build", "verify", "notes", "stage-extensions"))
     parser.add_argument("--directory", type=Path, default=ROOT / "target/desktop")
     parser.add_argument("--assets", type=Path)
     parser.add_argument("--build")
@@ -268,6 +280,10 @@ def main():
     args = parser.parse_args()
     if args.command == "version":
         print(app_version())
+    elif args.command == "validation-build":
+        if not args.build or not re.fullmatch(r"[1-9]\d*", args.build):
+            raise ValueError("Expected a positive workflow run number")
+        print(validation_build((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), app_version(), args.build))
     elif args.command == "stage-extensions":
         stage_extensions(args.output)
     elif args.command == "verify":

@@ -21,6 +21,13 @@ class ReleaseGateTest(unittest.TestCase):
     def test_changelog_excludes_previous_release(self):
         value = "# Changelog\n\n## Current development build\n\n### IDE\n- New feature\n\n## Build 11\n- Old feature"
         self.assertEqual("### IDE\n- New feature", release.current_changelog(value))
+    def test_validation_build_uses_matching_published_notes(self):
+        text = "## Frame Editor 1.0.5 (Build 31)\nNotes\n## Frame Editor 1.0.5 (Build 9)\nOlder\n## Frame Editor 1.0.4 (Build 99)"
+        self.assertEqual("31", release.validation_build(text, "1.0.5", "32"))
+        with self.assertRaisesRegex(ValueError, "No matching"):
+            release.validation_build(text, "1.0.6", "32")
+        self.assertEqual("32", release.validation_build("## Current development build (1.0.6)\nNew", "1.0.6", "32"))
+
     def test_complete_release(self):
         native, _, required = release.validate_assets(self.assets())
         self.assertEqual(4, len(native))
