@@ -2,7 +2,18 @@
 
 [![Latest release](https://img.shields.io/github/v/release/frame-dev/Frame-Editor?display_name=tag)](https://github.com/frame-dev/Frame-Editor/releases/latest)
 
-**[Download the latest stable release](https://github.com/frame-dev/Frame-Editor/releases/latest)** · [All releases](https://github.com/frame-dev/Frame-Editor/releases)
+**Your code. Your workspace.** Frame Editor is a free-to-use, source-available, extensible desktop code editor for Windows, macOS and Linux, with real Java development workflows, language-server support, integrated Git, live previews and configurable themes.
+
+**[Download the latest stable release](https://github.com/frame-dev/Frame-Editor/releases/latest)** · [30-second screenshot preview](docs/marketing/frame-editor-preview.mp4) · [Report an issue or suggest a feature](https://github.com/frame-dev/Frame-Editor/issues)
+
+![Actual Frame Editor workbench with Java code, project explorer, structure and project search](docs/screenshots/editor-workbench-dark.png)
+
+- **Start immediately:** native packages include a Java runtime, compiler and debugger.
+- **Build real projects:** Java, Maven, Gradle, language-server completion, Git, run/debug and test explorer.
+- **Shape your workspace:** themes, profiles, flexible docks and official optional extensions.
+- **See changes:** local Markdown and web previews, with explicit script execution consent.
+
+[All releases](https://github.com/frame-dev/Frame-Editor/releases) · [Extension development](docs/EXTENSION-API.md) · [Changelog](CHANGELOG.md)
 
 ## Latest stable release: 1.0.5 (Build 31)
 
@@ -32,10 +43,6 @@ In IntelliJ, run `ch.framedev.Main`. The Swing integration test runs when a grap
 ## Editor preview
 
 Frame Editor **1.0.5 (Build 31)**. These screenshots show the actual Windows workbench with a fictional Java/Maven project, using the bundled Shades of Purple and Light themes. The latest stable release is linked above.
-
-**Modern workbench — dark theme**
-
-![Frame Editor workbench with Java source, project explorer, stacked Structure panel and project search](docs/screenshots/editor-workbench-dark.png)
 
 **Live Markdown preview — light theme**
 
