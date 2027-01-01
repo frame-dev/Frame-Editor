@@ -1,9 +1,9 @@
-# Frame Editor 1.0.4 – planned performance and stability fix
+# Frame Editor 1.0.4 - performance and stability
 
 - Check for Performance fixes
 - Check for Stability Issues
 
-Status: Frame Editor 1.0.4 Build 27 was officially published on 2026-12-31 following explicit user approval and successful required platform validation: <https://github.com/frame-dev/Frame-Editor/releases/tag/v1.0.4-build.27>. Unchecked exploratory performance and compatibility items remain documented rather than claiming unverified results.
+Status: Frame Editor 1.0.4 Build 27 was officially published on 2026-12-31 following release approval and successful required platform validation: <https://github.com/frame-dev/Frame-Editor/releases/tag/v1.0.4-build.27>. Unchecked exploratory performance and compatibility items remain documented rather than claiming unverified results.
 
 ## Performance
 
@@ -30,7 +30,7 @@ Status: Frame Editor 1.0.4 Build 27 was officially published on 2026-12-31 follo
 - [ ] Add regression tests for each confirmed defect; use repeated runs where timing matters and compare performance measurements against the baseline.
 - [x] Run full clean builds, required real GUI and LSP tests, optional extension builds, custom examples and packaged application smoke tests on Windows, macOS and Linux. Linux GUI fixtures ran from the console using Xvfb; Build 27 required platform jobs all passed.
 - [ ] Verify standard install/update, extension compatibility and rollback from the published 1.0.3 release. No partial publication or skipped required tests.
-- [x] Document measured improvements and limitations in the changelog, and publish only after explicit user approval and required checks pass. Build 27 published and verified.
+- [x] Document measured improvements and limitations in the changelog, and publish only after explicit release approval and required checks pass. Build 27 published and verified.
 
 ## Implementation progress (2026-12-31)
 
@@ -50,7 +50,7 @@ Status: Frame Editor 1.0.4 Build 27 was officially published on 2026-12-31 follo
 - [x] Verify new profile write locking, staged runner cleanup and large asynchronous outline in the targeted JDK 25 run: 51 tests, no failures or errors, 2 optional live catalog/update skips; JAR packaged as development version 1.0.4.
 - [x] Benchmark large asynchronous outline against the released JAR: all 8,000 expected symbols and filter results verified; EDT response and overall population improve in three alternating pairs.
 - [x] Repeat the complete Windows core suite for the final integrated candidate: 259 tests, 0 failures/errors, 21 conditional skips. Packaged JAR self-test passed. Required cross-platform release verification remains open.
-- [x] Validate workflow YAML locally: new default validate-all mode selects all three platform jobs while release/draft/asset-upload steps require explicit release or artifact mode. Actual hosted CI run remains pending.
+- [x] Validate workflow YAML locally: new default validate-all mode selects all three platform jobs while release/draft/asset-upload steps require explicit release or artifact mode. Hosted CI validation was pending at this checkpoint; final Build 27 passed all required jobs.
 
 - [x] Windows targeted test: saved run configuration PATH resolves and runs the exact tool in a path with spaces, rejects empty/missing/relative overrides, retains explicit absolute and system default behavior; no global environment edit.
 - [x] Interactive file open reads/decodes/fingerprints off the EDT using a bounded worker; 3 blocked-loader GUI regressions passed (responsiveness, FIFO, duplicate dirty tab/focus and stale switch/close handling). Internal synchronous navigation/restore contracts and EDT Swing text materialization remain.
@@ -145,7 +145,7 @@ Structure gains reproduce on Debian; mixed reused-profile typing results require
 
 ## Codex follow-up and parallel UI refinement
 
-- [ ] Review and expand the Codex extension after performance/stability verification; choose useful features based on current live and fixture behaviour. Maintain staged edit review, explicit project-boundary approvals, cancellation and fail-closed protection. Verify actual account flows only with the user's participation. No publication until explicit approval.
+- [ ] Review and expand the Codex extension after performance/stability verification; choose useful features based on current live and fixture behaviour. Maintain staged edit review, explicit project-boundary approvals, cancellation and fail-closed protection. Verify actual account flows only with explicit account consent. No publication until explicit approval.
 - [x] Redesign the Codex chat panel and all Codex approval/selection/review dialogs to match Frame's theme (compact connection/model header, legible messages/composer and coherent modal controls). Keep exact readable requested permissions and separate explicit allow-once/deny actions; never broaden granted access or auto-apply a proposal. Verify light/dark and narrow dock layout.
 
 - [x] Windows candidate: 18 targeted review, startup, workspace and session tests passed with no failures/errors/skips. Codex UI suite: 15 tests, no failures/errors, one conditional native runtime skip; dark/light approval cards and narrow chat layout verified. Native test required separately; no authenticated inference.
@@ -156,9 +156,9 @@ Structure gains reproduce on Debian; mixed reused-profile typing results require
 - [x] Fix the reproduced Windows long-path Codex launch error: retain normal managed package names, compact deeply nested Windows paths; full pinned checksum marker still required. Five managed-tool tests (one conditional skip); actual short-path app-server version and user Connect confirmed.
 - [x] Add account-provided model selection and independent Ctrl+wheel / Ctrl+plus/minus / Ctrl+0 chat zoom; validate no changes to restricted thread parameters, dark/light narrow UI and preservation of rendered content. 16 Codex tests, no failures/errors/skips (native server included); authenticated model list/turn to be verified by user.
 
-- [x] Final clean Windows JDK-25 source build after model picker, chat zoom and compact runtime fix: 260 tests, 0 failures/errors, 21 conditional skips. Packaged self-test passed, all 20 extension packages built, Codex native 16/16 with no skips. User approved the preview and conditionally authorized release; publication remains gated on required platform checks.
+- [x] Final clean Windows JDK-25 source build after model picker, chat zoom and compact runtime fix: 260 tests, 0 failures/errors, 21 conditional skips. Packaged self-test passed, all 20 extension packages built, Codex native 16/16 with no skips. Preview acceptance was recorded; release remained gated on required platform checks at this checkpoint.
 
-- [x] Build 26 XML server download failure diagnosed: old Eclipse Maven repository returns HTTP 403. Official Eclipse release URL serves the identical LemMinX 0.31.2 JAR with unchanged pinned SHA-256. Reproduced failing real XML test, then verified automatic download, schema completion, diagnostics and Maven modelVersion on Windows and Debian (1 test each, no failures/skips). Required GitHub platform rerun remains pending.
+- [x] Build 26 XML server download failure diagnosed: old Eclipse Maven repository returns HTTP 403. Official Eclipse release URL serves the identical LemMinX 0.31.2 JAR with unchanged pinned SHA-256. Reproduced failing real XML test, then verified automatic download, schema completion, diagnostics and Maven modelVersion on Windows and Debian (1 test each, no failures/skips). Required GitHub rerun was pending at this checkpoint; Build 27 subsequently passed all required jobs.
 - [x] Three-platform short performance comparison workflow succeeded for Build 26 source (Windows/macOS/Linux). No long-duration tests or release artifacts from this workflow.
 
 - [x] Build 26 Windows session checkpoint failure: deterministic real Windows sharing-lock fixture reproduced AccessDeniedException during atomic replacement, causing an unnecessary emergency snapshot. Bounded retry rechecks the exact file version before every attempt; real external changes and persistent failures still preserve emergency data. Three complete SessionRecoveryTest runs (9 tests each, 0 failures/errors/skips), including the forced JVM termination restore, short lock and concurrent external edit regressions. Previous unpublished draft cleaned by workflow.

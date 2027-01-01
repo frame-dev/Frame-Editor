@@ -60,7 +60,7 @@ Frame Editor **1.0.5 (Build 31)**. These screenshots show the actual Windows wor
 
 [Build 31](https://github.com/frame-dev/Frame-Editor/actions/runs/53083458297) completed all Windows, macOS and Ubuntu release jobs successfully. The Maven summaries report 1,349 test cases across the native matrix, reusable unit phase, extension modules and example projects: 1,311 passed, 38 conditional skips, zero failures or errors. Additional managed LSP, native package and checksum checks passed. All 27 release assets are published; the 26 payload digests match the checksum manifest itself.
 
-Local verification additionally covered EndeavourOS, actual Maven and Gradle dependency reload, browser rendering, official extension lifecycle and the 13 bundled themes. Windows C# 1.2.1 uses a verified compatible NetCoreDbg for .NET 10 and 11; native macOS LLDB/NetCoreDbg limitations remain documented. Performance results are workload-dependent rather than a universal speedup. Automated tests do not exercise personal authenticated AI inference. See the completed [1.0.5 roadmap](docs/ROADMAP-1.0.5.md) for details.
+Local verification additionally covered EndeavourOS, actual Maven and Gradle dependency reload, browser rendering, official extension lifecycle and the 13 bundled themes. Windows C# 1.2.1 uses a verified compatible NetCoreDbg for .NET 10 and 11; native macOS LLDB/NetCoreDbg limitations remain documented. Performance results are workload-dependent rather than a universal speedup. Automated tests do not exercise personal authenticated AI inference. See the completed [1.0.5 roadmap](roadmaps/ROADMAP-1.0.5.md) for details.
 
 ## What's new in 1.0.4
 
@@ -68,7 +68,7 @@ Local verification additionally covered EndeavourOS, actual Maven and Gradle dep
 - Improved project/session recovery, language-server request cancellation, extension profile consistency and runner subprocess cleanup.
 - Redesigned Codex chat, approval and review dialogs, account-provided model selection and independent Ctrl+mouse-wheel chat text zoom. Confirmations and staged file review remain explicit.
 - Fix the Windows managed Codex runtime launch path and the official LemMinX download URL, retaining full checksum verification.
-- Verified on Windows, macOS and Ubuntu; comparative performance results are documented in the [1.0.4 roadmap](docs/ROADMAP-1.0.4.md). Structure responsiveness improves substantially; other measured timings are mixed.
+- Verified on Windows, macOS and Ubuntu; comparative performance results are documented in the [1.0.4 roadmap](roadmaps/ROADMAP-1.0.4.md). Structure responsiveness improves substantially; other measured timings are mixed.
 
 See the [1.0.4 Build 27 release](https://github.com/frame-dev/Frame-Editor/releases/tag/v1.0.4-build.27) and [changelog](CHANGELOG.md).
 

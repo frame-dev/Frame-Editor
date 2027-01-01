@@ -1,4 +1,6 @@
-# Frame Editor 1.0.3 – planned extension workbench API
+# Frame Editor 1.0.3 - extension workbench API
+
+Status: released on 2026-12-31 as [Build 25](https://github.com/frame-dev/Frame-Editor/releases/tag/v1.0.3-build.25). Historical release plan; the published release and later roadmaps document verification and residual limitations.
 
 ## Workbench contributions
 
@@ -36,6 +38,6 @@
 
 - Official Plugin Discovery and installable and uninstallable browser
 
-1. Complete 1.0.2 as already agreed (App Updater, Codex/Copilot login, language runner API, independent extension versions, examples and release verification). Do not add the broader workbench API to that release.
+1. Complete 1.0.2 (App Updater, Codex/Copilot login, language runner API, independent extension versions, examples and release verification). Do not add the broader workbench API to that release.
 2. Start 1.0.3 from the verified 1.0.2 release. Implement the roadmap in tested increments; update all official extensions, example tests and docs.
 3. Publish 1.0.3 as a regular stable release only after all required checks pass.
