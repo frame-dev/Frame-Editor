@@ -275,4 +275,27 @@ Both hosted comparison runs executed the same 26 testcase identities per mode on
 | macOS | 104.78 → 84.71 s | 90.84 → 74.01 s | 18.8% |
 | Ubuntu | 80.86 → 64.46 s | 81.61 → 65.54 s | 20.0% |
 
-[Corrected full-matrix validation](https://github.com/frame-dev/Frame-Editor/actions/runs/53179288523) uses source `f10bd48377a74162d29a0676230df1a49407e21a`, validation-only metadata and the integrated full schedule, with release creation skipped. The full run remains pending; no whole-suite speedup or completed item 1.6 is claimed. Compare matching native job phases with Build31, separate cache/setup and release-only upload overhead, and reconcile every Maven class/case and conditional skip before reporting whole-suite results.
+[Corrected full-matrix validation](https://github.com/frame-dev/Frame-Editor/actions/runs/53179288523) uses source `f10bd48377a74162d29a0676230df1a49407e21a`, validation-only metadata and the integrated full schedule, with release creation skipped. The full run completed successfully on all three native platforms. All class-level case counts, failures, errors and skipped counts match the Build31 inventory exactly (phase reallocation excluded from class identity). All native packaging, LSP, official extension, runner and archive checks passed; release preparation, upload and publication were skipped. Item 1.5 is complete; item 1.6 remains open for timing investigation.
+
+### Verified full-matrix coverage (item 1.5 complete)
+
+| Platform | Class executions | Cases | Passed | Conditional skips | Errors/failures |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Windows | 143 | 447 | 436 | 11 | 0 |
+| macOS | 143 | 447 | 433 | 14 | 0 |
+| Ubuntu | 145 | 455 | 442 | 13 | 0 |
+| Total | 431 | 1,349 | 1,311 | 38 | 0 |
+
+Core each platform: 306 isolated serial, 26 isolated parallel, 37 reusable = 369. Official extensions 78 per platform; eight examples retained on Ubuntu. The 431 class executions match the baseline CSV in class name, test count, failures, errors and skipped count. No test case removed. The focused fork comparisons separately verified full testcase identifiers.
+
+### Comparable full test phase timings (item 1.6 open)
+
+Timed actual Surefire executions from their start log to aggregate results. Add the phases (serial, parallel, reusable) without double counting; the Build31 serial phase included all 332 non-reused cases. The total Maven desktop install includes compilation and packaging but not later extension/native checks.
+
+| Platform | Build31 core Surefire | Candidate core Surefire | Build31 desktop install | Candidate desktop install |
+| --- | ---: | ---: | ---: | ---: |
+| Windows | 562.75 s | 724.38 s (+28.7%) | 9:55 | 12:48 |
+| macOS | 793.39 s | 685.34 s (-13.6%) | 14:04 | 12:24 |
+| Ubuntu | 637.24 s | 499.93 s (-21.5%) | 11:41 | 9:05 |
+
+The Windows slowdown is concentrated outside the new parallel phase: StructuredLanguageServerTest 28.25 → 64.30 s, ProjectReloadTest 56.85 → 84.49 s, EditorTest 39.31 → 55.81 s and DebuggerTest 15.69 → 26.42 s. Those classes remain serial with unchanged assertions. Runner/cache and phase variation need investigation; do not claim a general speedup from one hosted run. Repeat comparable timing and distinguish release upload/setup overhead before closing item 1.6.
