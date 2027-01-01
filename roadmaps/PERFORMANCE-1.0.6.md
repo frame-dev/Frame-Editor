@@ -148,7 +148,7 @@ Local native focused Maven verification: 26 passed, 0 failed/errors/skipped acro
 
 Only count differences: OutlinePerformanceTest 3→6 and WorkspaceWatcherTest 5→6 on each OS. All other per-class counts, errors and skips unchanged (143 classes on Windows/macOS, 145 on Ubuntu). LanguageServerLifecycleTest reported eight starts and zero remaining live children separately on each OS. Native package and extension checks succeeded. No new release. Item 2.3 complete.
 
-## 2.4 Completion filtering and editor responsiveness (macOS, 2027-01-01; native matrix pending)
+## 2.4 Completion filtering and editor responsiveness (macOS and native matrix, 2027-01-01)
 
 Structured-language completion options can carry explicit LSP ranges spanning e.g. a hyphenated or quoted identifier. For nonmatching generic prefixes, the prior provider rescanned the complete prefix of the document twice per candidate on the EDT. A request-local lazy UTF-16 line index reuses offsets from the exact existing response snapshot, builds only up to requested lines, caches the last newline lookup, and is discarded after filtering. Direct label matches do not allocate an index. Existing item relevance, sorting, result limit, original edit ranges, epoch/caret/text invalidation and cancellation remain intact; malformed position overflow is rejected rather than wrapping. No suggestion, syntax, diagnostic or folding functionality was disabled.
 
@@ -201,3 +201,15 @@ Focused native Mac package: 16 tests passed, zero failures/errors/skips (LspEdit
 - **12000, index, candidate** (1 runs): edit_paint_median_ms=4.48, edit_paint_p95_ms=11.95, scroll_paint_median_ms=7.41, scroll_paint_p95_ms=13.35, completion_median_ms=3.54, completion_p95_ms=3.98
 
 Hosted macOS passed 15/16 tests; WorkspaceNavigationGuiTest timed out before observing the slow request start (line 115), so cancellation and benchmark results for that runner are not established. The test originally launched a server while the tight index loop was running, without first proving the connection was ready. Isolate the actual cancellation scenario by requiring a successful initial real completion before starting the index worker; the subsequent slow wire request, actual cancellation event, fresh callback, concurrent index count and child/worker cleanup assertions remain. Fail promptly if the slow request reports a failure instead of waiting for its marker. No timeout was increased and no production assertion or functionality changed. Native Mac focused retest 16/16 passed with this readiness barrier. Re-run the native matrix before marking 2.4.
+
+### 2.4 Corrected native matrix, 2027-01-01
+
+[53210255522](https://github.com/frame-dev/Frame-Editor/actions/runs/53210255522): all three native platforms passed all 16 focused tests (48 total; no failures, errors or skips). Eight separate probe JVMs per platform, 24 total; all four indexing cases per platform returned exactly 300 expected labels, with 60 overlapping paint samples and completed index passes. [Raw observations](editor-responsiveness-1.0.6-hosted.json).
+
+| Platform | 50-line concurrent completion median (ms) | 10,000-line concurrent completion median (ms) | Large completion P95 (ms) | Large edit-to-paint median (ms) | Large scroll-to-paint median (ms) |
+|---|---:|---:|---:|---:|---:|
+| Windows | 3.21 → 2.67 | 246.94 → 2.52 | 256.56 → 3.10 | 3.39 → 3.94 | 7.79 → 7.10 |
+| macOS | 3.91 → 1.13 | 373.39 → 2.04 | 440.55 → 10.62 | 3.95 → 3.10 | 9.80 → 6.29 |
+| Ubuntu | 2.88 → 2.06 | 200.67 → 2.71 | 202.95 → 2.87 | 2.31 → 3.03 | 4.58 → 4.79 |
+
+One pair per hosted OS, compared with the verified published baseline, corroborates the repeated local structured-completion improvement. Edit and scroll timings vary, including slower results; software painting is not physical display scanout. No claim of universal editor acceleration. Focused test and benchmark results confirm 2.4; full release validation remains mandatory before publication.
