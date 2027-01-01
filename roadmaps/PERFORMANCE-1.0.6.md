@@ -134,3 +134,16 @@ Switching among unchanged tabs previously re-parsed the same lexical outline eve
 Same Mac bundled JDK25, unchanged baseline JAR plus candidate compiled-class overlay, three alternating independent pairs. `scripts/OutlineReusePerformanceProbe.java` verifies the current symbol and absence of the previous tab's symbol on every switch. Two 4,000-symbol fixtures, 14 switches (12 measured after initial two). Exact parser calls: 14 baseline versus 2 candidate each run; median of per-run ready-time medians 6.61 ms versus 1.80 ms (72.8% reduction for this specific workload). 1 ms polling affects ready-time precision; no universal editor speedup claim. [Raw observations](outline-reuse-1.0.6-macos.json).
 
 Local native focused Maven verification: 26 passed, 0 failed/errors/skipped across OutlinePerformanceTest (6), OutlineCancellationTest (1), WorkspaceNavigationGuiTest (2), ExtensionProfilesTest (10), LanguageServerLifecycleTest (1), WorkspaceWatcherTest (6). Eight real fixture-server starts, zero remaining processes; five repeated monitor leases returned to the original monitor count. Tests exercise exact cache hits, changed content/language, entry and symbol budget eviction, cache clearing, large-document cancellation and actual native watch events. Native full validation still pending; item remains open.
+
+### 2.3 Native validation complete, 2027-01-01
+
+[Validation-only run 53204655126](https://github.com/frame-dev/Frame-Editor/actions/runs/53204655126), source dcdbff0: all three native package jobs succeeded; prepare, publish and failed-release cleanup jobs skipped. Exact class-level comparison with 53179288523:
+
+| Platform | Cases before | Cases after | Passed | Conditional skips | Failures/errors |
+|---|---:|---:|---:|---:|---:|
+| Windows | 447 | 451 | 440 | 11 | 0 |
+| macOS | 447 | 451 | 437 | 14 | 0 |
+| Ubuntu | 455 | 459 | 446 | 13 | 0 |
+| Total | 1349 | 1361 | 1323 | 38 | 0 |
+
+Only count differences: OutlinePerformanceTest 3→6 and WorkspaceWatcherTest 5→6 on each OS. All other per-class counts, errors and skips unchanged (143 classes on Windows/macOS, 145 on Ubuntu). LanguageServerLifecycleTest reported eight starts and zero remaining live children separately on each OS. Native package and extension checks succeeded. No new release. Item 2.3 complete.
