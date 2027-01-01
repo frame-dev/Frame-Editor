@@ -1,0 +1,62 @@
+name: Editor performance baseline
+on:
+  push:
+    branches: ['roadmap/1.0.6']
+    paths:
+      - '.github/workflows/editor-performance-probe.yml'
+      - 'scripts/stage_performance_baseline.py'
+      - 'scripts/compare_workbench.py'
+      - 'scripts/WorkbenchPerformanceProbe.java'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  paired:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            package: FrameEditor-Windows-x64.zip
+          - os: macos-latest
+            package: FrameEditor-macOS-arm64.zip
+          - os: ubuntu-22.04
+            package: FrameEditor-Linux-x86_64.zip
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Download and verify published baseline only
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          mkdir -p perf-inputs
+          gh release download v1.0.5-build.31 --repo "$GITHUB_REPOSITORY" --pattern "$PACKAGE" --pattern SHA256SUMS.txt --dir perf-inputs
+          python -B scripts/stage_performance_baseline.py "perf-inputs/$PACKAGE" perf-inputs/SHA256SUMS.txt perf-inputs/baseline.jar
+      - name: Build candidate for measurement only (not a release)
+        shell: bash
+        run: mvn -B -DskipTests -Dframe.build.number=31 package
+      - name: Prepare Linux graphical test display
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth openbox x11-utils
+      - name: Paired editor benchmarks
+        shell: bash
+        run: |
+          args=(python -B scripts/compare_workbench.py --baseline perf-inputs/baseline.jar --candidate target/FrameEditor.jar --java-home "$JAVA_HOME" --output perf-results --summary "$GITHUB_STEP_SUMMARY" --pairs 3)
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            xvfb-run -a -s '-screen 0 1440x1000x24' bash scripts/with-test-window-manager "\${args[@]}"
+          else
+            "\${args[@]}"
+          fi
