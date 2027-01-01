@@ -1,0 +1,239 @@
+{
+  "run": 53212344204,
+  "platforms": [
+    {
+      "platform": "Ubuntu",
+      "tests": 23,
+      "skips": 2,
+      "errors": 0,
+      "failures": 0,
+      "fixture": {
+        "tabs": 24,
+        "switches": 3,
+        "heap_limit_mib": 256,
+        "remaining_children": 0,
+        "timer_running_at_end": 0
+      },
+      "observations": [
+        {
+          "pair": 1,
+          "phases": {
+            "hidden": {
+              "cpu_ms": 0,
+              "heap_end_mib": 20.1,
+              "heap_start_mib": 20.1,
+              "max_heap_mib": 256,
+              "samples": 3,
+              "wall_ms": 4700.11
+            },
+            "restored": {
+              "cpu_ms": 10,
+              "heap_end_mib": 21.15,
+              "heap_start_mib": 21.15,
+              "max_heap_mib": 256,
+              "samples": 3,
+              "wall_ms": 4700.12
+            },
+            "visible": {
+              "cpu_ms": 40,
+              "heap_end_mib": 19.88,
+              "heap_start_mib": 19.8,
+              "max_heap_mib": 256,
+              "samples": 3,
+              "wall_ms": 4700.13
+            }
+          },
+          "sampled_editor_peak_rss_mib": 184.88,
+          "variant": "baseline"
+        },
+        {
+          "pair": 1,
+          "phases": {
+            "hidden": {
+              "cpu_ms": 0,
+              "heap_end_mib": 37.33,
+              "heap_start_mib": 37.33,
+              "max_heap_mib": 256,
+              "samples": 0,
+              "wall_ms": 4700.13
+            },
+            "restored": {
+              "cpu_ms": 10,
+              "heap_end_mib": 38.13,
+              "heap_start_mib": 38.13,
+              "max_heap_mib": 256,
+              "samples": 3,
+              "wall_ms": 4700.14
+            },
+            "visible": {
+              "cpu_ms": 70,
+              "heap_end_mib": 37.13,
+              "heap_start_mib": 37.13,
+              "max_heap_mib": 256,
+              "samples": 3,
+              "wall_ms": 4700.14
+            }
+          },
+          "sampled_editor_peak_rss_mib": 187.65,
+          "variant": "candidate"
+        }
+      ]
+    },
+    {
+      "platform": "macOS",
+      "tests": 23,
+      "skips": 2,
+      "errors": 0,
+      "failures": 0,
+      "fixture": {
+        "tabs": 24,
+        "switches": 3,
+        "heap_limit_mib": 256,
+        "remaining_children": 0,
+        "timer_running_at_end": 0
+      },
+      "observations": [
+        {
+          "pair": 1,
+          "phases": {
+            "hidden": {
+              "cpu_ms": 13.62,
+              "heap_end_mib": 25.83,
+              "heap_start_mib": 25.83,
+              "max_heap_mib": 256,
+              "samples": 3,
+              "wall_ms": 4745.38
+            },
+            "restored": {
+              "cpu_ms": 9.53,
+              "heap_end_mib": 26.5,
+              "heap_start_mib": 26.5,
+              "max_heap_mib": 256,
+              "samples": 3,
+              "wall_ms": 4775.25
+            },
+            "visible": {
+              "cpu_ms": 27.01,
+              "heap_end_mib": 25.12,
+              "heap_start_mib": 25.12,
+              "max_heap_mib": 256,
+              "samples": 3,
+              "wall_ms": 4730.47
+            }
+          },
+          "sampled_editor_peak_rss_mib": 261.42,
+          "variant": "baseline"
+        },
+        {
+          "pair": 1,
+          "phases": {
+            "hidden": {
+              "cpu_ms": 10.48,
+              "heap_end_mib": 27.58,
+              "heap_start_mib": 27.58,
+              "max_heap_mib": 256,
+              "samples": 0,
+              "wall_ms": 4773.88
+            },
+            "restored": {
+              "cpu_ms": 11.63,
+              "heap_end_mib": 28.21,
+              "heap_start_mib": 28.21,
+              "max_heap_mib": 256,
+              "samples": 3,
+              "wall_ms": 4721.18
+            },
+            "visible": {
+              "cpu_ms": 31.95,
+              "heap_end_mib": 27.07,
+              "heap_start_mib": 27.07,
+              "max_heap_mib": 256,
+              "samples": 3,
+              "wall_ms": 4725.12
+            }
+          },
+          "sampled_editor_peak_rss_mib": 266.95,
+          "variant": "candidate"
+        }
+      ]
+    },
+    {
+      "platform": "Windows",
+      "tests": 23,
+      "skips": 0,
+      "errors": 0,
+      "failures": 0,
+      "fixture": {
+        "tabs": 24,
+        "switches": 3,
+        "heap_limit_mib": 256,
+        "remaining_children": 0,
+        "timer_running_at_end": 0
+      },
+      "observations": [
+        {
+          "pair": 1,
+          "phases": {
+            "hidden": {
+              "cpu_ms": 0,
+              "heap_end_mib": 33.81,
+              "heap_start_mib": 33.81,
+              "max_heap_mib": 256,
+              "samples": 3,
+              "wall_ms": 4700.69
+            },
+            "restored": {
+              "cpu_ms": 0,
+              "heap_end_mib": 34.31,
+              "heap_start_mib": 34.31,
+              "max_heap_mib": 256,
+              "samples": 3,
+              "wall_ms": 4700.45
+            },
+            "visible": {
+              "cpu_ms": 0,
+              "heap_end_mib": 33.63,
+              "heap_start_mib": 33.63,
+              "max_heap_mib": 256,
+              "samples": 3,
+              "wall_ms": 4700.2
+            }
+          },
+          "sampled_editor_peak_rss_mib": 185.06,
+          "variant": "baseline"
+        },
+        {
+          "pair": 1,
+          "phases": {
+            "hidden": {
+              "cpu_ms": 0,
+              "heap_end_mib": 33.85,
+              "heap_start_mib": 33.85,
+              "max_heap_mib": 256,
+              "samples": 0,
+              "wall_ms": 4700.73
+            },
+            "restored": {
+              "cpu_ms": 0,
+              "heap_end_mib": 34.34,
+              "heap_start_mib": 34.34,
+              "max_heap_mib": 256,
+              "samples": 3,
+              "wall_ms": 4700.85
+            },
+            "visible": {
+              "cpu_ms": 15.63,
+              "heap_end_mib": 33.67,
+              "heap_start_mib": 33.67,
+              "max_heap_mib": 256,
+              "samples": 3,
+              "wall_ms": 4700.76
+            }
+          },
+          "sampled_editor_peak_rss_mib": 173.52,
+          "variant": "candidate"
+        }
+      ]
+    }
+  ]
+}

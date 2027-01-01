@@ -214,8 +214,22 @@ Hosted macOS passed 15/16 tests; WorkspaceNavigationGuiTest timed out before obs
 
 One pair per hosted OS, compared with the verified published baseline, corroborates the repeated local structured-completion improvement. Edit and scroll timings vary, including slower results; software painting is not physical display scanout. No claim of universal editor acceleration. Focused test and benchmark results confirm 2.4; full release validation remains mandatory before publication.
 
-## 2.5 Idle resource lifecycle (in progress)
+## 2.5 Idle resource lifecycle (verified)
 
 The heap indicator previously refreshed even while a displayable window was hidden. Stop its timer when the component/ancestor is hidden or its frame iconified, refresh immediately when visible again, and detach window listeners on removal/disposal. Keep the session recovery timers: the periodic snapshot is necessary during continuous editing and captures caret, selections and split layout; unchanged states are already deduplicated before writing. Release the closed session's last snapshot after queuing final recovery; the independent coalesced writer retains ownership of pending recovery until persisted. The recursive watcher already blocks awaiting events when idle and is shared by canonical project root; preserve that behavior.
 
 Initial same-Mac 24-tab, three project switches, fixed 256 MiB heap, overlay experiment (one pair): 4.7 s visible / hidden / restored phases produced 3 / 3 / 3 periodic samples before and 3 / 0 / 3 after. Hidden total process CPU was 16.50 vs 16.41 ms; this single pair does not show a material CPU or heap saving. Sampled heap is GC-dependent. All documents/session paths retained and zero child processes or active meter timer after disposal. Final package comparisons in alternating order and the native matrix are pending. Local focused tests: 23 cases, 21 passed, two pre-existing Windows-specific skips, zero failures or errors. An initial new recovery test shared its draft with an existing recovery test; give the new test its own isolated JUnit class/profile rather than weakening the existing assertion. Retest passed all prior active tests. Eight actual language-server starts with zero still live, six watcher tests including repeated monitor transitions; 240/240 unchanged draft strings shared. Full validation remains required before release.
+
+### Final packaged idle comparison and native matrix, 2027-01-02
+
+Two alternating Mac pairs vs the immediately preceding 1.0.6 package: all four real 24-tab fixtures, three project changes, exact file contents and session state, successful termination with no retained children. Hidden indicator samples were exactly 3→0 in each 4.7-second phase; visible and restored sampling remained 3 each. Hidden process CPU median 17.73→14.66 ms, sampled parent peak RSS 282.18→281.42 MiB. Restored CPU 19.91→33.69 ms; heap measurements vary with GC. Elimination of unnecessary UI timer work and retained final snapshot is demonstrated, not a general CPU/RAM reduction. [Raw local package comparison](editor-idle-1.0.6-macos.json).
+
+[Native matrix 53212344204](https://github.com/frame-dev/Frame-Editor/actions/runs/53212344204): Windows 23/23, macOS and Ubuntu each 21/23 with two pre-existing Windows-only skips; total 65 passes, four skips, no failures/errors. Eight language-server child starts/zero retained on each OS, six watcher tests, 240/240 shared draft strings in each run. All six published-baseline/candidate fixture JVMs validated real 24 tabs at Xmx256m, three rapid project switches, exact buffers and session paths, timer stopped and no owned children remaining.
+
+| Platform | Hidden samples (4.7 s) | Hidden process CPU ms | Sampled parent peak RSS MiB |
+|---|---:|---:|---:|
+| Windows | 3 → 0 | 0 → 0 | 185.06 → 173.52 |
+| macOS | 3 → 0 | 13.62 → 10.48 | 261.42 → 266.95 |
+| Ubuntu | 3 → 0 | 0 → 0 | 184.88 → 187.65 |
+
+One hosted pair per OS, CPU clock granularity limits the zero measurements; RSS is sampled across the parent JVM lifetime (working set on Windows), not exact peak or child RSS. No broad memory/CPU speedup claim. [Raw hosted observations](editor-idle-1.0.6-hosted.json). Item 2.5 complete; full final release validation remains mandatory.
