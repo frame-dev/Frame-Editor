@@ -85,3 +85,35 @@ Three alternating pairs with the same verified Build31 and byte-identical candid
 - **first-view, reused, candidate** (3 runs): chars=37200.0, first_document_paint_ms=1215.02, sampled_editor_peak_rss_mib=257.62
 
 Hosted live run 53198890484: first four native paint probes passed on Windows, macOS and Ubuntu; baseline JDT completion failed on all three. The probes were mistakenly generated under the repository checkout. LanguageServers.javaWorkspace walks ancestor directories and selected the checkout's pom.xml instead of the generated unmanaged workspace. Local negative reproduction now rejects that exact nested layout before starting a server; an equivalent isolated external fixture passed with 12 expected warm completions and zero remaining observed child processes. Corrected hosted output to RUNNER_TEMP; added explicit workspace-root guard. No application source or correctness assertion was weakened. Rerun required before closure of 2.1.
+
+
+## Hosted native live first-view and completion, 2027-01-01
+
+Corrected run [53201912850](https://github.com/frame-dev/Frame-Editor/actions/runs/53201912850) succeeded on Windows, macOS and Ubuntu. 54 JVMs (18 per OS) across three alternating pairs per OS: 216 verified warm JDT completion requests plus 18 verified first-use requests; every observed owned child exited (zero remaining in every completion probe). Each first-view case painted the complete visible document; fresh/reused isolated profiles. The RSS metric is sampled every 200 ms for the editor process, not an OS-reported peak and excludes child/server RSS. Synthetic fixtures, no real profiles or accounts. No physical display scanout claim. Raw observations in [hosted live JSON](editor-live-performance-1.0.6-hosted.json). No application source optimization or release occurred; these are baselines for subsequent work.
+
+### Ubuntu
+
+- **completion, fresh, baseline** (3 runs): attempts=1.0, editor_heap_used_mib=17.96, first_completion_ms=4047.31, owned_children=1.0, provision_ms=733.21, remaining=0.0, sampled_editor_peak_rss_mib=107.19, shutdown_ms=1.65, warm_median_ms=25.62, warm_p95_ms=243.95, warm_verified=12.0
+- **completion, fresh, candidate** (3 runs): attempts=1.0, editor_heap_used_mib=18.02, first_completion_ms=3933.12, owned_children=1.0, provision_ms=732.31, remaining=0.0, sampled_editor_peak_rss_mib=107.55, shutdown_ms=2.03, warm_median_ms=31.02, warm_p95_ms=177.37, warm_verified=12.0
+- **first-view, fresh, baseline** (3 runs): chars=37200.0, first_document_paint_ms=1208.16, sampled_editor_peak_rss_mib=161.26
+- **first-view, fresh, candidate** (3 runs): chars=37200.0, first_document_paint_ms=1251.06, sampled_editor_peak_rss_mib=157.49
+- **first-view, reused, baseline** (3 runs): chars=37200.0, first_document_paint_ms=1227.42, sampled_editor_peak_rss_mib=166.87
+- **first-view, reused, candidate** (3 runs): chars=37200.0, first_document_paint_ms=1254.32, sampled_editor_peak_rss_mib=165.91
+
+### Windows
+
+- **completion, fresh, baseline** (3 runs): attempts=1.0, editor_heap_used_mib=20.48, first_completion_ms=6974.55, owned_children=37.0, provision_ms=1056.85, remaining=0.0, sampled_editor_peak_rss_mib=95.66, shutdown_ms=2.76, warm_median_ms=21.9, warm_p95_ms=393.52, warm_verified=12.0
+- **completion, fresh, candidate** (3 runs): attempts=1.0, editor_heap_used_mib=19.92, first_completion_ms=6978.43, owned_children=39.0, provision_ms=1069.18, remaining=0.0, sampled_editor_peak_rss_mib=95.56, shutdown_ms=2.17, warm_median_ms=20.01, warm_p95_ms=258.97, warm_verified=12.0
+- **first-view, fresh, baseline** (3 runs): chars=37200.0, first_document_paint_ms=1802.46, sampled_editor_peak_rss_mib=165.58
+- **first-view, fresh, candidate** (3 runs): chars=37200.0, first_document_paint_ms=1811.72, sampled_editor_peak_rss_mib=157.52
+- **first-view, reused, baseline** (3 runs): chars=37200.0, first_document_paint_ms=1891.0, sampled_editor_peak_rss_mib=165.03
+- **first-view, reused, candidate** (3 runs): chars=37200.0, first_document_paint_ms=1890.67, sampled_editor_peak_rss_mib=162.73
+
+### macOS
+
+- **completion, fresh, baseline** (3 runs): attempts=1.0, editor_heap_used_mib=16.88, first_completion_ms=2736.48, owned_children=1.0, provision_ms=682.45, remaining=0.0, sampled_editor_peak_rss_mib=163.67, shutdown_ms=1.25, warm_median_ms=8.98, warm_p95_ms=100.94, warm_verified=12.0
+- **completion, fresh, candidate** (3 runs): attempts=1.0, editor_heap_used_mib=18.06, first_completion_ms=2553.53, owned_children=1.0, provision_ms=628.05, remaining=0.0, sampled_editor_peak_rss_mib=163.58, shutdown_ms=1.26, warm_median_ms=9.07, warm_p95_ms=105.63, warm_verified=12.0
+- **first-view, fresh, baseline** (3 runs): chars=37200.0, first_document_paint_ms=1287.94, sampled_editor_peak_rss_mib=261.2
+- **first-view, fresh, candidate** (3 runs): chars=37200.0, first_document_paint_ms=1228.1, sampled_editor_peak_rss_mib=260.89
+- **first-view, reused, baseline** (3 runs): chars=37200.0, first_document_paint_ms=1201.15, sampled_editor_peak_rss_mib=264.39
+- **first-view, reused, candidate** (3 runs): chars=37200.0, first_document_paint_ms=1247.3, sampled_editor_peak_rss_mib=260.11
