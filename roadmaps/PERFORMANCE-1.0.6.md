@@ -72,3 +72,14 @@ All three native runners completed 36 probe JVMs each (108 total), with identica
 - **workbench, 12000, fresh, candidate** (3 runs): caret_3000_median_ms=10.65, chars=372000.0, heap_max_mib=1024.0, heap_used_mib=22.07, isolated_home_bytes=56105.0, open_ms=162.33, process_cpu_ms=3110.0, project_ready_ms=28.11, startup_ms=652.74, typing_pair_median_ms=3.26, typing_pair_p95_ms=5.84
 - **workbench, 12000, reused, baseline** (3 runs): caret_3000_median_ms=8.2, chars=372000.0, heap_max_mib=1024.0, heap_used_mib=30.62, isolated_home_bytes=56105.0, open_ms=163.3, process_cpu_ms=3170.0, project_ready_ms=27.73, startup_ms=653.19, typing_pair_median_ms=3.15, typing_pair_p95_ms=4.82
 - **workbench, 12000, reused, candidate** (3 runs): caret_3000_median_ms=11.47, chars=372000.0, heap_max_mib=1024.0, heap_used_mib=29.84, isolated_home_bytes=56105.0, open_ms=170.76, process_cpu_ms=3300.0, project_ready_ms=26.89, startup_ms=690.42, typing_pair_median_ms=4.54, typing_pair_p95_ms=7.18
+
+## Native Mac live first-view and completion, 2027-01-01
+
+Three alternating pairs with the same verified Build31 and byte-identical candidate JAR, bundled JDK25, fresh and reused isolated profiles for first view, fresh extracted verified bundled JDT LS 1.64.0 for completion. 18 JVMs; 72 successful warm completion requests plus six first-use checks. All observed owned child processes exited. 200 ms sampled editor RSS excludes language-server RSS; not a true OS peak. Native Swing paint includes the complete visible document view, not physical display scanout. Timing differences are baseline noise; no source optimization yet. [Raw data](editor-live-performance-1.0.6-macos.json). Hosted native follow-up [53198890484](https://github.com/frame-dev/Frame-Editor/actions/runs/53198890484).
+
+- **completion, fresh, baseline** (3 runs): attempts=1.0, editor_heap_used_mib=45.5, first_completion_ms=2801.13, owned_children=5.0, provision_ms=717.96, remaining=0.0, sampled_editor_peak_rss_mib=178.42, shutdown_ms=1.25, warm_median_ms=13.04, warm_p95_ms=95.12, warm_verified=12.0
+- **completion, fresh, candidate** (3 runs): attempts=1.0, editor_heap_used_mib=45.5, first_completion_ms=2771.38, owned_children=5.0, provision_ms=711.37, remaining=0.0, sampled_editor_peak_rss_mib=180.0, shutdown_ms=1.48, warm_median_ms=12.43, warm_p95_ms=110.97, warm_verified=12.0
+- **first-view, fresh, baseline** (3 runs): chars=37200.0, first_document_paint_ms=1266.81, sampled_editor_peak_rss_mib=250.11
+- **first-view, fresh, candidate** (3 runs): chars=37200.0, first_document_paint_ms=1241.5, sampled_editor_peak_rss_mib=248.05
+- **first-view, reused, baseline** (3 runs): chars=37200.0, first_document_paint_ms=1220.67, sampled_editor_peak_rss_mib=259.89
+- **first-view, reused, candidate** (3 runs): chars=37200.0, first_document_paint_ms=1215.02, sampled_editor_peak_rss_mib=257.62
