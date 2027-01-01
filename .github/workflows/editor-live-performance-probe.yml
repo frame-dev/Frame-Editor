@@ -55,7 +55,7 @@ jobs:
       - name: Paired native paint and JDT completion
         shell: bash
         run: |
-          args=(python -B scripts/compare_editor_live.py --baseline perf-inputs/baseline.jar --candidate target/FrameEditor.jar --java-home "$JAVA_HOME" --output live-perf-results --summary "$GITHUB_STEP_SUMMARY" --pairs 3)
+          args=(python -B scripts/compare_editor_live.py --baseline perf-inputs/baseline.jar --candidate target/FrameEditor.jar --java-home "$JAVA_HOME" --output "$RUNNER_TEMP/live-perf-results" --summary "$GITHUB_STEP_SUMMARY" --pairs 3)
           if [[ "$RUNNER_OS" == Linux ]]; then
             xvfb-run -a -s '-screen 0 1440x1000x24' bash scripts/with-test-window-manager "${args[@]}"
           else

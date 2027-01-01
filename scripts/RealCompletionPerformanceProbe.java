@@ -25,6 +25,8 @@ public final class RealCompletionPerformanceProbe {
                 "package demo; public class Helper { public String customProjectMethod() { return \"ok\"; } }");
         String text = "package demo; class Main { void run() { new Helper().customPro } }";
         Path file = Files.writeString(src.resolve("Main.java"), text);
+        if (!LanguageServers.javaWorkspace(file, project).equals(project))
+            throw new IllegalStateException("Fixture is inside an ancestor build root; use a directory outside the repository");
         Set<ProcessHandle> children = ConcurrentHashMap.newKeySet();
         Set<Long> original = new HashSet<>();
         ProcessHandle.current().descendants().forEach(p -> original.add(p.pid()));
