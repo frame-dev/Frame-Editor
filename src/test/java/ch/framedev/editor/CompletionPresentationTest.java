@@ -107,6 +107,41 @@ class CompletionPresentationTest {
             });
         }finally{edt(()->{popup.dispose();frame.dispose();return null;});}
     }
+    @Test void structuredRangesKeepExactEligibleLabelsAndRejectObsoleteSnapshot()throws Exception{
+        edt(()->{
+            String text="field: value\n".repeat(10000)+"key: foo-bar";
+            var area=new RSyntaxTextArea(text);area.setCaretPosition(text.length());
+            var completion=new CodeCompletion();
+            completion.configure(new ch.framedev.config.Completions.Vocabulary(java.util.Set.of(),java.util.Map.of(),java.util.Map.of()),java.util.Set.of(),false,null);
+            var provider=completion.getCompletionProvider();
+            var items=new java.util.ArrayList<CompletionItem>();
+            for(int i=0;i<400;i++){
+                String label=String.format(java.util.Locale.ROOT,"foo-bar%04d",i);var item=new CompletionItem(label);
+                item.setSortText(String.format(java.util.Locale.ROOT,"%04d",399-i));
+                var range=new org.eclipse.lsp4j.Range(new org.eclipse.lsp4j.Position(10000,5),new org.eclipse.lsp4j.Position(10000,12));
+                if(i==399)item.setTextEdit(org.eclipse.lsp4j.jsonrpc.messages.Either.forRight(new org.eclipse.lsp4j.InsertReplaceEdit(label,range,range)));
+                else item.setTextEdit(org.eclipse.lsp4j.jsonrpc.messages.Either.forLeft(new org.eclipse.lsp4j.TextEdit(range,label)));
+                items.add(item);
+            }
+            var invalid=new CompletionItem("foo-bar-invalid");invalid.setSortText("0000");
+            invalid.setTextEdit(org.eclipse.lsp4j.jsonrpc.messages.Either.forLeft(new org.eclipse.lsp4j.TextEdit(new org.eclipse.lsp4j.Range(new org.eclipse.lsp4j.Position(10000,5),new org.eclipse.lsp4j.Position(10000,Integer.MAX_VALUE)),"invalid")));
+            items.add(invalid);
+            inject(provider,"serverItems",List.copyOf(items));inject(provider,"serverStart",text.length()-3);
+            inject(provider,"serverCaret",text.length());inject(provider,"serverEpoch",1L);
+            inject(provider,"currentEpoch",(java.util.function.LongSupplier)()->1L);inject(provider,"snapshot",text);inject(provider,"hasServer",true);
+            var rows=provider.getCompletions(area);
+            var labels=rows.stream().map(Completion::getInputText).collect(java.util.stream.Collectors.toSet());
+            assertEquals(300,rows.size());assertEquals(300,labels.size());assertTrue(labels.contains("foo-bar0399"));
+            assertTrue(labels.contains("foo-bar0100"));assertFalse(labels.contains("foo-bar0099"));assertFalse(labels.contains("foo-bar-invalid"));
+            area.setText(text.replaceFirst("field", "other"));area.setCaretPosition(text.length());
+            assertTrue(provider.getCompletions(area).stream().noneMatch(c->c.getInputText().startsWith("foo-bar")),"Obsolete snapshot must not be reused even at identical caret");
+            return null;
+        });
+    }
+    private static void inject(Object target,String name,Object value)throws Exception{
+        var field=target.getClass().getDeclaredField(name);field.setAccessible(true);field.set(target,value);
+    }
+
     private static JList<?> find(Container parent){
         for(Component child:parent.getComponents()){
             if(child instanceof JList<?> l&&"completionChoices".equals(l.getName()))return l;

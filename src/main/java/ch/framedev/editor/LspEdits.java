@@ -38,8 +38,35 @@ final class LspEdits {
         }
         int end=text.indexOf('\n',start);
         if(end<0)end=text.length();
-        if(start+p.getCharacter()>end)throw new IllegalArgumentException("Character outside line");
+        if(p.getCharacter()>end-start)throw new IllegalArgumentException("Character outside line");
         return start+p.getCharacter();
+    }
+    /** Request-scoped UTF-16 line starts, extended only as far as a requested range needs. */
+    static final class LineIndex {
+        private final String text;
+        private int[] starts=new int[32];
+        private int size=1,lastEnd=-2;
+        LineIndex(String text){this.text=Objects.requireNonNull(text);}
+        private int lastLineEnd(){
+            if(lastEnd==-2)lastEnd=text.indexOf('\n',starts[size-1]);
+            return lastEnd;
+        }
+        int offset(Position p){
+            if(p==null||p.getLine()<0||p.getCharacter()<0)throw new IllegalArgumentException("Invalid LSP position");
+            int line=p.getLine();
+            if(line>text.length())throw new IllegalArgumentException("Line outside document");
+            while(size<=line){
+                int end=lastLineEnd();
+                if(end<0)throw new IllegalArgumentException("Line outside document");
+                if(size==starts.length)starts=Arrays.copyOf(starts,Math.multiplyExact(size,2));
+                starts[size++]=end+1;lastEnd=-2;
+            }
+            int start=starts[line];
+            int end=line+1<size?starts[line+1]-1:lastLineEnd();
+            if(end<0)end=text.length();
+            if(p.getCharacter()>end-start)throw new IllegalArgumentException("Character outside line");
+            return start+p.getCharacter();
+        }
     }
     static Plan plan(String snapshot,CompletionItem item,int prefixStart,int caret) {
         String replacement=item.getInsertText();

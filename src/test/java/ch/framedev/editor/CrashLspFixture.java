@@ -119,7 +119,14 @@ public final class CrashLspFixture implements LanguageServer, TextDocumentServic
             System.out.close();
             return new CompletableFuture<>();
         }
-        if (text.contains("slowResponse")) return new CompletableFuture<>();
+        if (text.contains("slowResponse")) {
+            var pending=new CompletableFuture<Either<List<CompletionItem>,CompletionList>>();
+            if(mode.equals("completionCancellation")){
+                event("start:"+text);
+                pending.whenComplete((value,error)->{if(pending.isCancelled())event("cancel:"+text);});
+            }
+            return pending;
+        }
         return CompletableFuture.completedFuture(Either.forLeft(List.of(
                 new CompletionItem("launch"+launch),
                 new CompletionItem("docs:"+String.join("|",new TreeSet<>(docs.values()))))));

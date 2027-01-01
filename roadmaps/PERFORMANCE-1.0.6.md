@@ -147,3 +147,29 @@ Local native focused Maven verification: 26 passed, 0 failed/errors/skipped acro
 | Total | 1349 | 1361 | 1323 | 38 | 0 |
 
 Only count differences: OutlinePerformanceTest 3→6 and WorkspaceWatcherTest 5→6 on each OS. All other per-class counts, errors and skips unchanged (143 classes on Windows/macOS, 145 on Ubuntu). LanguageServerLifecycleTest reported eight starts and zero remaining live children separately on each OS. Native package and extension checks succeeded. No new release. Item 2.3 complete.
+
+## 2.4 Completion filtering and editor responsiveness (macOS, 2027-01-01; native matrix pending)
+
+Structured-language completion options can carry explicit LSP ranges spanning e.g. a hyphenated or quoted identifier. For nonmatching generic prefixes, the prior provider rescanned the complete prefix of the document twice per candidate on the EDT. A request-local lazy UTF-16 line index reuses offsets from the exact existing response snapshot, builds only up to requested lines, caches the last newline lookup, and is discarded after filtering. Direct label matches do not allocate an index. Existing item relevance, sorting, result limit, original edit ranges, epoch/caret/text invalidation and cancellation remain intact; malformed position overflow is rejected rather than wrapping. No suggestion, syntax, diagnostic or folding functionality was disabled.
+
+Three alternating same-Mac pairs on bundled JDK25, identical generated fixtures and 1,500 supplied structured completion items (1,200 eligible, 300 unrelated; 300 selected under the existing limit). Every measurement verifies the exact set of 300 selected labels. Baseline JAR vs compiled candidate overlay; no live API or accounts. Medians of per-run medians/P95 (ms):
+
+| Workload | Baseline median / P95 | Candidate median / P95 |
+|---|---:|---:|
+| 50 lines, 662 characters | 1.90 / 2.24 | 0.86 / 1.08 |
+| 10,000 lines, 130,012 characters | 231.23 / 232.19 | 0.96 / 1.19 |
+| 50-line completion while indexing 1,501 files | 1.96 / 2.49 | 0.75 / 1.49 |
+| 10,000-line completion while indexing 5,001 files | 242.37 / 245.90 | 1.04 / 2.13 |
+
+The index-concurrent measurements are part of a 24-JVM three-pair overlay comparison containing 30 measured edit pairs and 30 scroll events per JVM. All source and disk snapshots were restored exactly, the worker verified complete file inventory, every measured concurrent event overlapped the index worker, and every worker terminated. Event queue to completed Swing viewport image paint, not physical scanout or keyboard/device latency. Ordinary and large projects: medians of run medians/P95 (ms):
+
+| Workload | Baseline edit / P95 | Candidate edit / P95 | Baseline scroll / P95 | Candidate scroll / P95 |
+|---|---:|---:|---:|---:|
+| 1,200 repetitions, idle | 1.47 / 9.38 | 1.56 / 8.65 | 4.38 / 13.55 | 4.03 / 13.09 |
+| 1,200 repetitions, indexing | 1.91 / 8.74 | 1.85 / 10.07 | 10.09 / 14.16 | 7.32 / 14.18 |
+| 12,000 repetitions, idle | 1.63 / 9.53 | 1.57 / 8.44 | 3.82 / 12.12 | 4.26 / 12.27 |
+| 12,000 repetitions, indexing | 1.71 / 9.37 | 1.75 / 9.46 | 7.80 / 14.02 | 10.13 / 15.53 |
+
+Mixed timing/runner variance; an overlapping native test compile affected early second-pair load. The isolated final packaged comparison (additional eight JVMs, after final last-line-index cache and regression changes) confirmed large concurrent completion 243.27→1.40 ms, P95 248.82→2.42 ms, ordinary concurrent 2.02→0.82 ms. Large concurrent scroll was again slower in that one pair (5.13→10.42 ms); no change to scrolling code and no proven general scroll or typing acceleration. Do not present these as whole-editor speedups. [Raw local observations, including all three experiments and final JAR hashes](editor-responsiveness-1.0.6-macos.json).
+
+Focused native Mac package: 16 tests passed, zero failures/errors/skips (LspEditsTest 4, CompletionPresentationTest 5, WorkspaceNavigationGuiTest 3, LanguageServerRecoveryTest 4). New regression explicitly verifies quoted/hyphenated range selection and malformed positions, server snapshot rejection at unchanged caret, UTF-16 equivalence incl. CRLF/astral characters, and actual wire cancellation of obsolete completion during ongoing real generated-project indexing; fresh result arrives, canceled response stays absent, owned fixture child and index worker stop. New native three-platform focused workflow runs these tests and one paired responsiveness comparison per OS, not a release. Item 2.4 stays open until that matrix passes.

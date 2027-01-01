@@ -551,6 +551,9 @@ public final class CodeCompletion extends AutoCompletion {
             // Preserve matches anywhere in a large server response, but sort only a bounded
             // number of eligible suggestions on the event thread.
             var ordered = new ArrayList<CompletionItem>();
+            // Reuse line offsets for structured-language edit ranges within this exact response.
+            // Direct label matches need no index, and nothing survives a popup refresh.
+            LspEdits.LineIndex lineIndex=null;
             for (var item : serverItems) {
                 if (item == null) continue;
                 String label = item.getLabel();
@@ -564,7 +567,8 @@ public final class CodeCompletion extends AutoCompletion {
                         var edit=item.getTextEdit();
                         if(edit!=null){
                             var range=edit.isLeft()?edit.getLeft().getRange():edit.getRight().getInsert();
-                            int from=LspEdits.offset(snapshot,range.getStart()),to=LspEdits.offset(snapshot,range.getEnd());
+                            if(lineIndex==null)lineIndex=new LspEdits.LineIndex(snapshot);
+                            int from=lineIndex.offset(range.getStart()),to=lineIndex.offset(range.getEnd());
                             if(from<=start&&serverCaret<=to&&serverCaret-from<=256)replacedPrefix=snapshot.substring(from,serverCaret);
                         }
                     }catch(RuntimeException ignored){}
