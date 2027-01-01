@@ -28,6 +28,37 @@ class WorkspaceSearchTest {
         files.clear();summary=WorkspaceSearch.scan(root,options("needle",true,true,false,"*.java","src",100,200,1000),Map.of(),()->false,files::add);
         assertEquals(1,summary.matches());assertEquals(7,files.getFirst().matches().getFirst().column());
     }
+    @Test void excludedSubtreesPrunedWithoutHidingAmbiguousSourceOrNewFiles(@TempDir Path folder)throws Exception{
+        Path root=folder.toRealPath();
+        for(String name:List.of("target","build","node_modules",".next",".nuxt",".svelte-kit",".gradle",".pytest_cache")){
+            Path dir=Files.createDirectories(root.resolve(name+"/nested"));
+            Files.writeString(dir.resolve("ignored.java"),"needle");
+        }
+        for(String name:List.of("dist","out","vendor","src/main/generated")){
+            Path dir=Files.createDirectories(root.resolve(name));
+            Files.writeString(dir.resolve("source.java"),"needle");
+        }
+        Path excluded=Files.createDirectories(root.resolve("archive/old"));
+        for(int i=0;i<120;i++)Files.writeString(excluded.resolve(i+".java"),"needle");
+        Path current=Files.writeString(root.resolve("current.java"),"needle");
+        var opts=options("needle",true,false,false,"**/*.java","archive",100,100,10);
+        var found=new ArrayList<WorkspaceSearch.FileResult>();
+        var summary=WorkspaceSearch.scan(root,opts,Map.of(),()->false,found::add);
+        assertEquals(5,summary.visited());assertEquals(5,summary.matches());assertFalse(summary.limited());
+        assertEquals(5,found.size());assertTrue(found.stream().noneMatch(f->f.path().startsWith(root.resolve("archive"))));
+        // A project explicitly opened at an otherwise excluded directory is not silently skipped.
+        var explicit=ProjectFiles.index(root.resolve(".next"),()->false);
+        assertEquals(1,explicit.files().size());
+        var renamed=Files.move(current,root.resolve("renamed.java"));
+        Files.writeString(root.resolve("vendor/source.java"),"changed");
+        Files.delete(root.resolve("dist/source.java"));
+        Path created=Files.writeString(root.resolve("new.java"),"needle");
+        found.clear();summary=WorkspaceSearch.scan(root,opts,Map.of(),()->false,found::add);
+        assertEquals(4,summary.matches());
+        assertEquals(Set.of(root.resolve("out/source.java"),root.resolve("src/main/generated/source.java"),renamed,created),
+                new HashSet<>(found.stream().map(WorkspaceSearch.FileResult::path).toList()));
+    }
+
     @Test void exactSelectedRegexGroupsFingerprintAndEncoding(@TempDir Path folder)throws Exception{
         Path root=folder.toRealPath();Path file=Files.writeString(root.resolve("source.txt"),"\uFEFFname=one\r\nname=two\r\n");
         byte[] original=Files.readAllBytes(file);

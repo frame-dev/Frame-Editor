@@ -13,8 +13,7 @@ import java.util.function.BiConsumer;
 
 /** Recursive, bounded source/manifest watching away from the Swing event thread. */
 final class WorkspaceWatcher implements AutoCloseable {
-    private static final Set<String> EXCLUDED = Set.of("node_modules", "target", "build", "dist",
-            "out", "vendor", "__pycache__", ".git", ".gradle", ".idea", ".venv", ".cache", ".framedev");
+    private static final Set<String> WATCH_ONLY_EXCLUDED = Set.of("dist", "out", "vendor", ".cache", ".framedev");
     private static final int MAX_DIRECTORIES = 4096;
     private static final int MAX_PENDING = 2048;
     private static final long WINDOW = TimeUnit.MILLISECONDS.toNanos(60);
@@ -76,7 +75,7 @@ final class WorkspaceWatcher implements AutoCloseable {
     static boolean excluded(Path path) {
         if (path.getFileName() == null) return false;
         String name = path.getFileName().toString();
-        return EXCLUDED.contains(name) || name.endsWith("~")
+        return GeneratedDirectories.contains(name) || WATCH_ONLY_EXCLUDED.contains(name) || name.endsWith("~")
                 || name.startsWith(".frame-") || name.endsWith(".tmp")
                 || name.endsWith(".class") || name.endsWith(".log");
     }

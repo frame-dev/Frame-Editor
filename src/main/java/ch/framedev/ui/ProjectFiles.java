@@ -1,28 +1,33 @@
 package ch.framedev.ui;
 
+import ch.framedev.editor.GeneratedDirectories;
 import java.io.IOException;
 import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
 import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 
 final class ProjectFiles {
     private ProjectFiles() {}
     static final int MAX_FILES = 100_000;
     static final int MAX_DEPTH = 128;
     static final int MAX_MATCHES = 1_000;
-    private static final Set<String> SKIP = Set.of(".git", ".idea", "target", "node_modules", ".gradle",
-            "build", "__pycache__", ".venv");
 
     interface Visitor { boolean visit(Path path, BasicFileAttributes attrs) throws IOException; }
     record Walk(int visited, boolean limited, boolean stopped) {}
     static Walk walk(Path root, BooleanSupplier cancelled, Visitor visitor) throws IOException {
+        return walk(root, cancelled, path -> false, visitor);
+    }
+
+    /** Prune only an explicitly excluded directory, never infer exclusion from an include glob. */
+    static Walk walk(Path root, BooleanSupplier cancelled, Predicate<Path> pruneDirectory, Visitor visitor) throws IOException {
         int[] count = {0};
         boolean[] limited = {false}, stopped = {false};
         Files.walkFileTree(root, EnumSet.noneOf(FileVisitOption.class), MAX_DEPTH, new SimpleFileVisitor<>() {
             @Override public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
                 if (cancelled.getAsBoolean()) { stopped[0] = true; return FileVisitResult.TERMINATE; }
-                return !dir.equals(root) && SKIP.contains(dir.getFileName().toString())
+                return !dir.equals(root) && (GeneratedDirectories.contains(dir.getFileName().toString()) || pruneDirectory.test(dir))
                         ? FileVisitResult.SKIP_SUBTREE : FileVisitResult.CONTINUE;
             }
             @Override public FileVisitResult visitFile(Path path, BasicFileAttributes attrs) throws IOException {

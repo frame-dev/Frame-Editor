@@ -86,8 +86,16 @@ class WorkspaceNavigationGuiTest {
             Files.writeString(closed,"\nclass HiddenSymbol {}");
             edt(()->{results.getActionMap().get("choose").actionPerformed(null);assertTrue(picker.isShowing());assertTrue(editor.documents.isEmpty());return null;});
             waitFor(()->edt(()->results.getModel().getSize()==1&&results.getModel().getElementAt(0).toString().endsWith(":2")));
+            Path renamed=Files.move(closed,root.resolve("Renamed.java"));
+            Files.writeString(root.resolve("New.java"),"class NewSymbol {}");
+            edt(()->{results.getActionMap().get("choose").actionPerformed(null);assertTrue(picker.isShowing());return null;});
+            waitFor(()->edt(()->results.getModel().getSize()==1&&results.getModel().getElementAt(0).toString().contains("Renamed.java:2")));
+            edt(()->{find(picker,JTextField.class,"workspaceSymbolQuery").setText("NewSymbol");return null;});
+            waitFor(()->edt(()->results.getModel().getSize()==1&&results.getModel().getElementAt(0).toString().contains("New.java")));
+            edt(()->{find(picker,JTextField.class,"workspaceSymbolQuery").setText("HiddenSymbol");return null;});
+            waitFor(()->edt(()->results.getModel().getSize()==1&&results.getModel().getElementAt(0).toString().contains("Renamed.java:2")));
             edt(()->{results.getActionMap().get("choose").actionPerformed(null);
-                assertEquals(closed,editor.current().path);assertEquals(1,editor.current().area.getCaretLineNumber());return null;});
+                assertEquals(renamed,editor.current().path);assertEquals(1,editor.current().area.getCaretLineNumber());return null;});
         }finally{edt(()->{for(Window w:editor.getOwnedWindows())w.dispose();editor.dispose();return null;});LanguageServers.awaitShutdowns();}
     }
     @Test void realCompletionCancellationRemainsCurrentDuringIndexing(@TempDir Path folder)throws Exception{
