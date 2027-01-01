@@ -234,10 +234,22 @@ Two alternating Mac pairs vs the immediately preceding 1.0.6 package: all four r
 
 One hosted pair per OS, CPU clock granularity limits the zero measurements; RSS is sampled across the parent JVM lifetime (working set on Windows), not exact peak or child RSS. No broad memory/CPU speedup claim. [Raw hosted observations](editor-idle-1.0.6-hosted.json). Item 2.5 complete; full final release validation remains mandatory.
 
-## 2.6 Generated directory exclusions and incremental lexical index (in progress)
+## 2.6 Generated directory exclusions and incremental lexical index (verified)
 
 Audit: source walks used a narrower exclusion list than the shared workspace watcher. Keep Maven target, Gradle build/.gradle and Node node_modules, and share conservative generated metadata/cache defaults for Next/Nuxt/SvelteKit/Parcel/Turbo, Python, Kotlin and Dart. Preserve ambiguous names such as dist, out, vendor and src/main/generated in file search/navigation unless explicitly excluded; the watcher retains its pre-existing additional exclusions and test discovery already prunes dot directories. A directly opened otherwise excluded root is still searched. Explicit search exclusion globs are evaluated before descending into matching directories; include globs still filter files and do not prune potential matches. The visited budget now counts actual visited files rather than descendants of intentionally pruned directories. Keep byte/regex/match limits, exact review fingerprint checks and fresh source reads; never reuse a stale inventory across query or project changes.
 
 Workspace symbols previously reparsed every eligible source each query. Reuse immutable lexical symbol lists only for the exact same path/language/source, with access-ordered limits (256 entries, 2 Mi UTF-16 units, 12,000 symbols), cancellation and close clearing; no document tab or LSP response kept. Every query still enumerates the project and reads fresh eligible files, so same-timestamp source edits, new/deleted/renamed files and unsaved snapshots remain correct. Navigation revalidates a closed file's exact text/path and refreshes on disappearance instead of opening an obsolete row. Neither change makes claims about semantic LSP speed or all possible project layouts.
 
 Three alternating native Mac package pairs, five repetitions per JVM, 100 source Java files, 1,500 files per archive/.next/target/node_modules folder. Exact 100 source matches each repeat, exact 7,500 lexical symbols each pass. Pruned file visits 3,100 → 100; median search 33.16 → 15.15 ms. Median repeated fresh-read+lexical parse/filter 10.13 → 3.61 ms; 400 of 500 symbol lists reused per candidate JVM vs zero baseline; not a whole-editor or arbitrary-project benchmark. [Raw observations](project-index-1.0.6-macos.json). Local focused Mac 24/24, zero errors, failures or skips (including real workspace symbol refresh/rename/create, quick open, search and replace, cache bounds/equality, watcher); native three-platform validation pending.
+
+### Native matrix, 2027-01-02
+
+[53214752015](https://github.com/frame-dev/Frame-Editor/actions/runs/53214752015): each of Windows, macOS and Ubuntu passed all 24 focused tests, 72 cases total, no failures, errors or skips. One published-baseline/candidate pair per hosted platform, 5 iterations per JVM, all six probes returned 100 exact source matches and 7,500 symbols per pass; visited 3,100→100 and reused 0→400 of 500 lexical results. [Raw hosted results](project-index-1.0.6-hosted.json).
+
+| Platform | Median search ms | Median repeated lexical fresh-read/filter ms |
+|---|---:|---:|
+| Windows | 95.56 → 71.00 | 19.69 → 5.84 |
+| macOS | 57.08 → 21.65 | 16.60 → 3.64 |
+| Ubuntu | 47.83 → 30.28 | 20.71 → 3.75 |
+
+These are generated-fixture measurements, not universal project timings. Additional [responsiveness matrix 53214751881](https://github.com/frame-dev/Frame-Editor/actions/runs/53214751881) succeeded, 48/48 focused tests and 24 probe JVMs, and [quick-check 53214751798](https://github.com/frame-dev/Frame-Editor/actions/runs/53214751798) passed 15/15 Java tests. No release. Item 2.6 is complete; full native validation remains mandatory.
