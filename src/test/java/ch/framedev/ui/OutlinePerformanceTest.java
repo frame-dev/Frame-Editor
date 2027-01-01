@@ -71,6 +71,63 @@ class OutlinePerformanceTest {
         }finally{release.countDown();edt(()->{outline.dispose();return null;});}
     }
 
+    @Test void lexicalCacheReusesExactTextAndLanguageAndEvictsOldEntries()throws Exception{
+        var parses=new java.util.concurrent.atomic.AtomicInteger();
+        edt(()->{
+            var outline=new OutlineView(()->{},(d,s)->{},null,(language,text)->{
+                parses.incrementAndGet();return new OutlineView.LocalResult(OutlineView.localSymbols(language,text),false);
+            });
+            try{
+                var first=tab("def first(): pass");var second=tab("def second(): pass");
+                outline.populate(first);outline.populate(second);outline.populate(first);
+                assertEquals(2,parses.get());assertTrue(hasSymbol(tree(outline),"first"));
+                first.area.setText("def changed(): pass"); // unchanged public revision must not create stale result
+                outline.populate(first);assertEquals(3,parses.get());assertTrue(hasSymbol(tree(outline),"changed"));
+                assertFalse(hasSymbol(tree(outline),"first"));
+                first.language="Java";outline.populate(first);assertEquals(4,parses.get());
+                outline.populate(tab("def fourth(): pass"));outline.populate(second);assertEquals(6,parses.get());
+                outline.clearLexicalCache();outline.populate(second);assertEquals(7,parses.get());
+                return null;
+            }finally{outline.dispose();}
+        });
+    }
+
+    @Test void largeLexicalCacheAvoidsRepeatedParsingButRemainsCurrent()throws Exception{
+        var parses=new java.util.concurrent.atomic.AtomicInteger();
+        var outline=edt(()->new OutlineView(()->{},(d,s)->{},null,(language,text)->{
+            parses.incrementAndGet();return new OutlineView.LocalResult(OutlineView.localSymbols(language,text),false);
+        }));
+        try{
+            var large=edt(()->tab(largeText()));var small=edt(()->tab("def other(): pass"));
+            edt(()->{filter(outline).setText("method7999");outline.populate(large);return null;});
+            await(()->edt(()->hasSymbol(tree(outline),"method7999")));
+            edt(()->{outline.populate(small);outline.populate(large);return null;});
+            await(()->edt(()->hasSymbol(tree(outline),"method7999")));
+            assertEquals(2,parses.get());
+            edt(()->{large.area.setText(largeText().replace("method7999","replacement"));
+                filter(outline).setText("replacement");outline.populate(large);return null;});
+            await(()->edt(()->hasSymbol(tree(outline),"replacement")));
+            assertEquals(3,parses.get());
+        }finally{edt(()->{outline.dispose();return null;});}
+    }
+
+    @Test void largeSymbolEntriesAreEvictedWithinTheSymbolBudget()throws Exception{
+        var parses=new java.util.concurrent.atomic.AtomicInteger();
+        var outline=edt(()->new OutlineView(()->{},(d,s)->{},null,(language,text)->{
+            parses.incrementAndGet();return new OutlineView.LocalResult(OutlineView.localSymbols(language,text),false);
+        }));
+        try{
+            var one=edt(()->tab(largeText()));var two=edt(()->tab(largeText().replace("method","second")));
+            edt(()->{filter(outline).setText("method7999");outline.populate(one);return null;});
+            await(()->edt(()->hasSymbol(tree(outline),"method7999")));
+            edt(()->{filter(outline).setText("second7999");outline.populate(two);return null;});
+            await(()->edt(()->hasSymbol(tree(outline),"second7999")));
+            edt(()->{filter(outline).setText("method7999");outline.populate(one);return null;});
+            await(()->edt(()->hasSymbol(tree(outline),"method7999")));
+            assertEquals(3,parses.get(),"Two 8000-symbol entries exceed the aggregate budget");
+        }finally{edt(()->{outline.dispose();return null;});}
+    }
+
     private static DocumentTab tab(String text)throws Exception {
         var tab=new DocumentTab(null);
         tab.language="Python";tab.area.setText(text);return tab;

@@ -80,14 +80,14 @@ final class Navigation {
             if(e.terminals.docks.hasPreference("Structure")) showDockedStructure();
         } else {
             timer.stop();
-            if(structure!=null)structure.cancelPending();
+            if(structure!=null)structure.clearLexicalCache();
             e.terminals.removeTool("Structure");
             e.layoutPanels();
         }
     }
 
     private void showDockedStructure() {
-        e.terminals.docks.onHide(structure,()->{structureVisible=false;timer.stop();structure.cancelPending();});
+        e.terminals.docks.onHide(structure,()->{structureVisible=false;timer.stop();structure.clearLexicalCache();});
         e.terminals.panel("Structure",structure);
     }
 
@@ -173,7 +173,8 @@ final class Navigation {
     }
     private void resetHistoryIfProjectChanged(){
         var project=e.selectedProjectDirectory();
-        if(!Objects.equals(project,recentProject)){recentProject=project;back.clear();forward.clear();last=null;}
+        if(!Objects.equals(project,recentProject)){recentProject=project;back.clear();forward.clear();last=null;
+            if(structure!=null)structure.clearLexicalCache();}
     }
     private void recentLocations(){
         resetHistoryIfProjectChanged();
@@ -225,6 +226,11 @@ final class Navigation {
         }
     }
 
+    void resetOutlineCache(){
+        if(structure!=null){structure.clearLexicalCache();edited();}
+    }
+
+    void edited(DocumentTab changed){if(changed==e.current())edited();}
     void edited() {
         if (structure!=null && structure.isShowing()) {
             structure.cancelPending();

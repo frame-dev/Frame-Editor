@@ -45,6 +45,12 @@ final class OutlineView extends JPanel {
     private final ThreadPoolExecutor worker = new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,
             new ArrayBlockingQueue<>(1),Thread.ofVirtual().factory());
     private final BiFunction<String,String,LocalResult> lexicalParser;
+    // EDT-owned, exact lexical input only. Never retain a DocumentTab or cache server results.
+    private static final int CACHE_ENTRIES=4, CACHE_CHARS=512*1024, CACHE_SYMBOLS=12_000;
+    private record LexicalKey(String language,String text) {}
+    private record LexicalEntry(LocalResult result,int symbols) {}
+    private final LinkedHashMap<LexicalKey,LexicalEntry> lexicalCache=new LinkedHashMap<>(4,.75f,true);
+    private int cachedChars,cachedSymbols;
     private Future<?> lexicalRequest,renderRequest;
     private long renderGeneration,symbolsGeneration,displayedGeneration=-1;
     private int totalSymbols;
@@ -210,7 +216,23 @@ final class OutlineView extends JPanel {
         cancelRender();
         if(symbolsRequest!=null){symbolsRequest.cancel(false);symbolsRequest=null;}
     }
-    void dispose(){cancelPending();worker.shutdownNow();}
+    void clearLexicalCache(){
+        cancelPending();lexicalCache.clear();cachedChars=0;cachedSymbols=0;
+        // Release the previously presented document/model as well as the cached lexical results.
+        if(!worker.isShutdown())populate(null);
+    }
+    private void remember(LexicalKey key,LocalResult result,int count){
+        if(key==null||key.text().length()>CACHE_CHARS||count>CACHE_SYMBOLS)return;
+        var existing=lexicalCache.remove(key);
+        if(existing!=null){cachedChars-=key.text().length();cachedSymbols-=existing.symbols();}
+        while(!lexicalCache.isEmpty()&&(lexicalCache.size()>=CACHE_ENTRIES
+                ||cachedChars+key.text().length()>CACHE_CHARS||cachedSymbols+count>CACHE_SYMBOLS)){
+            var iterator=lexicalCache.entrySet().iterator();var eldest=iterator.next();
+            cachedChars-=eldest.getKey().text().length();cachedSymbols-=eldest.getValue().symbols();iterator.remove();
+        }
+        lexicalCache.put(key,new LexicalEntry(result,count));cachedChars+=key.text().length();cachedSymbols+=count;
+    }
+    void dispose(){clearLexicalCache();worker.shutdownNow();}
     boolean backgroundIdle(){return worker.getActiveCount()==0&&worker.getQueue().isEmpty();}
     void populate(DocumentTab d){
         if(worker.isShutdown())return;
@@ -234,8 +256,15 @@ final class OutlineView extends JPanel {
         catch(javax.swing.text.BadLocationException impossible){rebuild();return;}
         String language=d.language;
         boolean clipped=prefix<length;
-        if(length<=INLINE_CHARS&&lines<=INLINE_LINES){
-            var local=lexicalParser.apply(language,text);publishLocal(local,clipped,count(local.symbols()));
+        // Exact text and language even when a caller changes a document without a revision increment.
+        // LSP requests remain live; only standalone lexical fallback is reusable.
+        var key=d.server==null&&text.length()<=CACHE_CHARS?new LexicalKey(language,text):null;
+        var cached=key==null?null:lexicalCache.get(key);
+        if(cached!=null){
+            publishLocal(cached.result(),clipped,cached.symbols());
+        }else if(length<=INLINE_CHARS&&lines<=INLINE_LINES){
+            var local=lexicalParser.apply(language,text);int count=count(local.symbols());
+            remember(key,local,count);publishLocal(local,clipped,count);
         }else{
             waitingForLexical=true;
             rebuild();
@@ -246,7 +275,7 @@ final class OutlineView extends JPanel {
                 SwingUtilities.invokeLater(()->{
                     if(generation!=request||document!=d||d.revision!=revision||!waitingForLexical)return;
                     lexicalRequest=null;
-                    publishLocal(local,clipped,count);
+                    remember(key,local,count);publishLocal(local,clipped,count);
                 });
             });
         }

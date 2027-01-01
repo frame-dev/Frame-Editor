@@ -220,6 +220,7 @@ public class Editor extends JFrame {
         if(!available){
             cancelInteractiveOpens();
             selectedProject=null;
+            navigation.resetOutlineCache();
             project.closeSearch();
             sessions.changed();
             extensions.workspaceChanged();
@@ -244,6 +245,7 @@ public class Editor extends JFrame {
         actions.get("backToProject").setEnabled(false);
         explorer.showFolder(path, this::openInteractive);
         selectedProject=explorer.directory();
+        navigation.resetOutlineCache();
         project.searchProjectChanged(selectedProject);
         tests.close();
         sessions.remember(selectedProject);
@@ -425,6 +427,7 @@ public class Editor extends JFrame {
             SwingUtilities.invokeLater(() -> error(e));
         }
         servers.close();
+        navigation.resetOutlineCache();
         extensions.applyLanguages();
         queueEnabledLanguageServers();
         detectedLanguages.clear(); checkingLanguages.clear(); languagePrompts.clear();
@@ -1330,7 +1333,7 @@ public class Editor extends JFrame {
                                 sessions.changed();
                                 code.changed(d);
                                 views.changed(d);
-                                navigation.edited();
+                                navigation.edited(d);
                             }
                         });
         d.area.addCaretListener(e -> caretStatus(d));
@@ -1519,6 +1522,7 @@ public class Editor extends JFrame {
             servers.close();
             configReturnFolder=null;
             selectedProject=null;
+            navigation.resetOutlineCache();
             project.closeSearch();
             actions.get("backToProject").setEnabled(false);
             explorer.showFolder(Path.of(System.getProperty("user.home")), this::openInteractive);
