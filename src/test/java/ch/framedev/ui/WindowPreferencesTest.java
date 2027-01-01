@@ -48,6 +48,28 @@ class WindowPreferencesTest {
                 monitor.scaleX(), monitor.scaleY());
     }
 
+    static boolean restoredNativeBoundsMatch(Rectangle expected, Rectangle actual, boolean linux) {
+        // Native Linux window managers can round the decorated window origin by
+        // one logical pixel even when the saved client geometry is exact.
+        // Never tolerate a size mismatch or more than one pixel per coordinate.
+        int tolerance = linux ? 1 : 0;
+        return expected.getSize().equals(actual.getSize())
+                && Math.abs((long) expected.x - actual.x) <= tolerance
+                && Math.abs((long) expected.y - actual.y) <= tolerance;
+    }
+
+    @Test void nativeRestoreRequiresExactSizeAndOnlyLinuxOnePixelPositionTolerance() {
+        Rectangle expected = new Rectangle(45, 40, 850, 620);
+        assertTrue(restoredNativeBoundsMatch(expected, new Rectangle(46, 41, 850, 620), true));
+        assertTrue(restoredNativeBoundsMatch(expected, new Rectangle(44, 39, 850, 620), true));
+        assertFalse(restoredNativeBoundsMatch(expected, new Rectangle(47, 40, 850, 620), true));
+        assertFalse(restoredNativeBoundsMatch(expected, new Rectangle(45, 42, 850, 620), true));
+        assertFalse(restoredNativeBoundsMatch(expected, new Rectangle(45, 40, 849, 620), true));
+        assertFalse(restoredNativeBoundsMatch(expected, new Rectangle(45, 40, 842, 615), true));
+        assertFalse(restoredNativeBoundsMatch(expected, new Rectangle(46, 41, 850, 620), false));
+        assertTrue(restoredNativeBoundsMatch(expected, expected, false));
+    }
+
     @Test void exactMonitorAndNegativeCoordinates() {
         var wanted = new Rectangle(-1650, 85, 1000, 700);
         var state = state(wanted, false, 4, -2, 285, LEFT);
@@ -248,15 +270,17 @@ class WindowPreferencesTest {
             var actual = new AtomicReference<Rectangle>();
             do {
                 SwingUtilities.invokeAndWait(() -> actual.set(reopened.get().getBounds()));
-                if (normal.get().equals(actual.get())) break;
+                if (restoredNativeBoundsMatch(normal.get(), actual.get(), ch.framedev.config.Platform.LINUX)) break;
                 Thread.sleep(40);
             } while (System.nanoTime() < deadline);
-            assertEquals(normal.get(), actual.get());
+            assertTrue(restoredNativeBoundsMatch(normal.get(), actual.get(), ch.framedev.config.Platform.LINUX),
+                    "expected "+normal.get()+" but was "+actual.get());
             // First equality can be AWT's tentative bounds before the window
             // manager completes its asynchronous initial native transition.
             Thread.sleep(350);
             SwingUtilities.invokeAndWait(() -> actual.set(reopened.get().getBounds()));
-            assertEquals(normal.get(), actual.get(), "settled native restore must preserve saved bounds");
+            assertTrue(restoredNativeBoundsMatch(normal.get(), actual.get(), ch.framedev.config.Platform.LINUX),
+                    "settled native restore must preserve saved bounds: expected "+normal.get()+" but was "+actual.get());
             // A later normal resize must not get overridden by startup restore.
             Dimension laterSize = new Dimension(normal.get().width - 70, normal.get().height - 40);
             SwingUtilities.invokeAndWait(() -> reopened.get().setSize(laterSize));
