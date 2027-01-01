@@ -303,3 +303,14 @@ The Windows slowdown is concentrated outside the new parallel phase: StructuredL
 ### Repeated Windows full validation (item 1.6)
 
 [Run 53179288523, attempt 2](https://github.com/frame-dev/Frame-Editor/actions/runs/53179288523/attempts/2) passed again, with the full native Gates and no publication. Windows core Surefire 724.05 s serial + 79.12 s parallel + 15.14 s reused = 818.31 s; desktop install 14:31. The selected serial classes remain slower or variable: StructuredLanguageServerTest 33.23 s, ProjectReloadTest 98.24 s, EditorTest 60.92 s, DebuggerTest 30.94 s. To isolate source/config versus host/cache variance, a read-only Windows-only diagnostic runs the same four classes (36 cases, four conditional skips) on the same runner, pinned Build31 source versus current candidate, with two opposite orders and identical pinned toolchain setup. Separate compilation and homes; checks exact testcase identities and skips. No release or artifact publication. This is diagnostic evidence, not a full-release substitute. The workflow parse and synthetic report acceptance/missing-class rejection passed locally.
+
+### Matched Windows runner timing investigation (item 1.6 complete)
+
+[Windows same-runner serial timing](https://github.com/frame-dev/Frame-Editor/actions/runs/53186555959), both order jobs green. Each compared exactly 36 testcase identifiers with the same four conditional skips and zero failures/errors.
+
+| Order | Build31 | Candidate | Second traversal |
+| --- | ---: | ---: | --- |
+| Candidate first | 146.38 s | 211.75 s | Build31 faster |
+| Build31 first | 243.58 s | 220.34 s | Candidate faster |
+
+The second traversal was faster on both hosts, irrespective of source revision; the measured source delta changes sign with ordering. ProjectReloadTest and DebuggerTest show particularly large order effects. The source diff between the published Build31 commit and the full-matrix candidate contains no changes in application Java/resources; the only Java test change adds phase timings to ProjectReloadTest, with all assertions retained. Effective scheduling differences are limited to the reviewed independent suites. These comparisons do not establish a Windows product regression or a reliable Windows full-suite speedup. The targeted 26-case parallel phase improved in both matched comparisons on all three platforms; macOS and Ubuntu full-suite phase times improved in the initial matrix, while Windows was slower in both full hosted attempts. Report this limitation without claiming universal improvement. Measurement and investigation are complete; the full suite remains required, and later optimizations must be evaluated with same-runner paired measurements and preserved coverage. No release was generated.
