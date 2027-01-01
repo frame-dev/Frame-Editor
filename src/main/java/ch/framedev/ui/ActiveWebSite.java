@@ -23,14 +23,15 @@ final class ActiveWebSite implements AutoCloseable {
         Map.entry("gif","image/gif"),Map.entry("webp","image/webp"),Map.entry("ico","image/x-icon"),
         Map.entry("woff","font/woff"),Map.entry("woff2","font/woff2"));
     private static final String CSP="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
-    private final Path root;
+    private final Path root, requestedRoot;
     private final String prefix,origin;
     private final HttpServer server;
     private final ExecutorService pool;
     private volatile Map<Path,String> buffers=Map.of();
     private final Map<Path,String> served=new java.util.concurrent.ConcurrentHashMap<>();
     ActiveWebSite(Path directory)throws IOException{
-        root=directory.toRealPath();
+        requestedRoot=directory.toAbsolutePath().normalize();
+        root=requestedRoot.toRealPath();
         if(!Files.isDirectory(root))throw new IOException("Website root is not a directory");
         byte[] secret=new byte[24];new SecureRandom().nextBytes(secret);
         prefix="/"+HexFormat.of().formatHex(secret)+"/";
@@ -40,8 +41,16 @@ final class ActiveWebSite implements AutoCloseable {
         server.setExecutor(pool);server.createContext("/",this::handle);server.start();
     }
     boolean allowed(Path original){
-        try{return original!=null&&safe(root.relativize(original.toAbsolutePath().normalize())).equals(original.toRealPath());}
-        catch(IOException|RuntimeException invalid){return false;}
+        try{
+            if(original==null)return false;
+            Path absolute=original.toAbsolutePath().normalize();
+            // macOS exposes /var and /tmp through ancestor aliases. Keep the explicitly
+            // approved root spelling and its canonical identity, but still reject every
+            // symbolic link below either root via safe(). A changed root alias fails closed.
+            Path relative=absolute.startsWith(requestedRoot)?requestedRoot.relativize(absolute)
+                :absolute.startsWith(root)?root.relativize(absolute):null;
+            return relative!=null&&safe(relative).equals(original.toRealPath());
+        }catch(IOException|RuntimeException invalid){return false;}
     }
     String page(Path path)throws IOException{
         if(!allowed(path)||!Set.of("html","htm","xhtml").contains(extension(path)))throw new IOException("Select a local HTML file within the approved website root");
@@ -60,8 +69,8 @@ final class ActiveWebSite implements AutoCloseable {
         buffers=Map.copyOf(copy);
     }
     boolean watches(Path file){
-        if(file==null)return false;
-        return served.containsKey(file.toAbsolutePath().normalize());
+        if(!allowed(file))return false;
+        try{return served.containsKey(file.toRealPath());}catch(IOException invalid){return false;}
     }
     boolean refreshBuffers(Map<Path,String> values){
         buffers(values);

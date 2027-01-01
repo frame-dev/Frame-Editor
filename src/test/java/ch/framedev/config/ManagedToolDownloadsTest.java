@@ -19,12 +19,19 @@ class ManagedToolDownloadsTest {
 
     @Test void compactWindowsPackageNameRetainsFullDigestVerification() throws Exception {
         String digest="a".repeat(64), executable="bin/codex-app-server.exe";
-        Path base=home.resolve("nested-"+"v".repeat(96));
+        // Make the synthetic Windows path exceed the policy threshold on every host.
+        // A fixed depth accidentally depends on the length of the JUnit temp directory.
+        int depth = Math.max(1, 231 - home.resolve("nested-").resolve("package-" + digest)
+                .resolve(executable).toAbsolutePath().toString().length());
+        Path base = home.resolve("nested-" + "v".repeat(depth));
+        assertTrue(base.resolve("package-" + digest).resolve(executable)
+                .toAbsolutePath().toString().length() > 230);
+        Path shortBase = home.toAbsolutePath().getRoot().resolve("FrameTools");
         String compact=ManagedToolDownloads.packageName("windows","SHA-256",digest,base,executable);
         assertEquals("p-"+digest.substring(0,24),compact);
         assertEquals("package-"+digest,ManagedToolDownloads.packageName("linux","SHA-256",digest,base,executable));
-        assertEquals("package-"+digest,ManagedToolDownloads.packageName("windows","SHA-256",digest,Path.of("C:/FrameTools"),executable));
-        assertEquals("p-"+digest.substring(0,24), ManagedToolDownloads.packageName("windows","SHA-256",digest,Path.of("C:/FrameTools"),"rubyinstaller-3.4.13-1-x64/bin/ruby.exe"));
+        assertEquals("package-"+digest,ManagedToolDownloads.packageName("windows","SHA-256",digest,shortBase,executable));
+        assertEquals("p-"+digest.substring(0,24), ManagedToolDownloads.packageName("windows","SHA-256",digest,shortBase,"rubyinstaller-3.4.13-1-x64/bin/ruby.exe"));
         if (ManagedToolDownloads.os().equals("windows")) {
             var artifact=new ch.framedev.extensions.ExtensionContext.ManagedArtifact("windows",ManagedToolDownloads.arch(),"https://example.invalid/runtime.zip",digest,executable);
             Path exe=base.resolve(compact).resolve(executable);

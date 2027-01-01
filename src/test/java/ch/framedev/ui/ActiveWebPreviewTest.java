@@ -36,6 +36,33 @@ class ActiveWebPreviewTest {
             assertEquals("<p>disk</p>",Files.readString(page));
         }
     }
+    @Test void approvedRootAliasWorksButLinkedAssetsRemainDenied()throws Exception{
+        Path real=Files.createDirectory(sandbox.resolve("physical"));
+        Path page=Files.writeString(real.resolve("index.html"),"<p>disk</p>");
+        Path css=Files.writeString(real.resolve("style.css"),"body{color:red}");
+        Path outside=Files.writeString(sandbox.resolve("outside.html"),"outside");
+        Path alias=sandbox.resolve("alias");
+        try{Files.createSymbolicLink(alias,real);}catch(UnsupportedOperationException|FileSystemException e){
+            Assumptions.assumeTrue(false,"Symbolic link creation unavailable: "+e.getClass().getSimpleName());
+        }
+        Path aliasedPage=alias.resolve("index.html");
+        Files.createSymbolicLink(real.resolve("linked.html"),page);
+        Files.createSymbolicLink(real.resolve("escape.html"),outside);
+        try(var site=new ActiveWebSite(alias)){
+            String url=site.page(aliasedPage),base=url.substring(0,url.lastIndexOf('/')+1);
+            assertEquals(url,site.page(page.toRealPath()));
+            site.buffers(Map.of(aliasedPage,"<p>unsaved</p>",alias.resolve("style.css"),"body{color:blue}"));
+            assertEquals("<p>unsaved</p>",get(url).body());
+            assertEquals("body{color:blue}",get(base+"style.css").body());
+            assertTrue(site.watches(aliasedPage));assertTrue(site.watches(css.toRealPath()));
+            assertTrue(site.refreshBuffers(Map.of(aliasedPage,"<p>changed</p>")));
+            assertThrows(java.io.IOException.class,()->site.page(alias.resolve("linked.html")));
+            assertThrows(java.io.IOException.class,()->site.page(alias.resolve("escape.html")));
+            assertEquals(404,get(base+"linked.html").statusCode());
+            assertEquals(404,get(base+"escape.html").statusCode());
+            assertFalse(site.watches(outside));
+        }
+    }
     @Test void nativeWebkitExecutesLocalScriptAndModernCssUnsaved()throws Exception{
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
         probe(sandbox);

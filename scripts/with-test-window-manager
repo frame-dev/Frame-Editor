@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Invoked inside xvfb-run's isolated X display. Modal focus restoration needs a
+# real window manager, just as on a normal desktop.
+set -euo pipefail
+if [[ -z ${DISPLAY:-} || $# -eq 0 ]]; then
+    echo "Usage: xvfb-run ... bash scripts/with-test-window-manager command [args]" >&2
+    exit 2
+fi
+# Refuse to start another window manager on an existing desktop.
+if xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -Eq 'window id # 0x[1-9a-fA-F][0-9a-fA-F]*'; then
+    echo "A window manager already owns this display; refusing to replace it." >&2
+    exit 1
+fi
+wm_log="$(mktemp)"
+openbox --sm-disable >"$wm_log" 2>&1 &
+wm_pid=$!
+cleanup() {
+    local status=$?
+    trap - EXIT
+    kill "$wm_pid" 2>/dev/null || true
+    wait "$wm_pid" 2>/dev/null || true
+    if (( status != 0 )); then cat "$wm_log" >&2; fi
+    rm -f "$wm_log"
+    exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+ready=false
+for (( attempt=0; attempt<100; attempt++ )); do
+    if ! kill -0 "$wm_pid" 2>/dev/null; then
+        echo "Test window manager exited before it was ready." >&2
+        exit 1
+    fi
+    if xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -Eq 'window id # 0x[1-9a-fA-F][0-9a-fA-F]*'; then
+        ready=true
+        break
+    fi
+    sleep 0.1
+done
+if [[ "$ready" != true ]]; then
+    echo "Timed out waiting for the test window manager." >&2
+    exit 1
+fi
+# Also catch a WM which registered with X then died during startup.
+sleep 0.2
+kill -0 "$wm_pid" 2>/dev/null
+"$@"

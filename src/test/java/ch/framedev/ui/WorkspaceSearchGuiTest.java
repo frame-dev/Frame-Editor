@@ -172,7 +172,8 @@ class WorkspaceSearchGuiTest {
                 results.getActionMap().get("openMatch").actionPerformed(null);
                 return null;
             });
-            waitFor(()->edt(()->editor.current()!=null&&source.equals(editor.current().path)));
+            waitFor(()->edt(()->editor.current()!=null&&editor.current().path!=null
+                    &&Files.isSameFile(source,editor.current().path)));
             edt(()->{
                 assertEquals(1,editor.current().area.getCaretLineNumber());
                 button(search,"Search").doClick();

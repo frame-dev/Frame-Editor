@@ -108,18 +108,30 @@ jobs:
       - name: Install pinned language servers for real completion tests
         shell: bash
         run: |
-          npm install --prefix "$HOME/.framedev/tools" --no-audit --no-fund \
+          # Surefire JVMs intentionally use separate user.home directories. Keep
+          # required CLI dependencies in the runner's temporary directory and
+          # expose them via PATH, never via the real or test Frame profile.
+          prefix="$RUNNER_TEMP/frame-ci-lsp"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then prefix="$(cygpath -u "$prefix")"; fi
+          npm install --prefix "$prefix" --ignore-scripts --no-audit --no-fund \
             pyright@1.1.414 typescript@5.9.3 typescript-language-server@6.1.0 \
             vscode-langservers-extracted@4.10.0 intelephense@1.18.5 yaml-language-server@2.0.0
+          bin="$prefix/node_modules/.bin"
+          export PATH="$bin:$PATH"
+          for server in pyright-langserver typescript-language-server vscode-html-language-server vscode-css-language-server intelephense yaml-language-server; do
+            command -v "$server" || { echo "Required test language server missing: $server" >&2; exit 1; }
+          done
+          if [[ "$RUNNER_OS" == "Windows" ]]; then bin="$(cygpath -w "$bin")"; fi
+          printf '%s\n' "$bin" >> "$GITHUB_PATH"
       - if: runner.os == 'Linux'
         env:
           FRAME_REQUIRE_NATIVE_KEYS: 'true'
         run: |
-          if ! command -v xvfb-run >/dev/null || ! command -v Xvfb >/dev/null || ! command -v xauth >/dev/null || ! command -v zip >/dev/null || ! command -v g++ >/dev/null || ! command -v gdb >/dev/null || ! command -v cmake >/dev/null; then
+          if ! command -v xvfb-run >/dev/null || ! command -v Xvfb >/dev/null || ! command -v xauth >/dev/null || ! command -v zip >/dev/null || ! command -v g++ >/dev/null || ! command -v gdb >/dev/null || ! command -v cmake >/dev/null || ! command -v openbox >/dev/null || ! command -v xprop >/dev/null; then
             sudo apt-get update
-            sudo apt-get install -y xvfb xauth zip g++ gdb cmake
+            sudo apt-get install -y xvfb xauth zip g++ gdb cmake openbox x11-utils
           fi
-          xvfb-run -a -s '-screen 0 1440x1000x24' mvn -B -Pdesktop "-Dframe.build.number=${{ github.run_number }}" -Dframe.live.extension.activation=true -Dframe.live.managed.tools=true -Dframe.live.catalog=true -Dframe.live.xml=true install
+          xvfb-run -a -s '-screen 0 1440x1000x24' bash scripts/with-test-window-manager mvn -B -Pdesktop "-Dframe.build.number=${{ github.run_number }}" -Dframe.live.extension.activation=true -Dframe.live.managed.tools=true -Dframe.live.catalog=true -Dframe.live.xml=true install
       - if: runner.os != 'Linux'
         run: mvn -B -Pdesktop "-Dframe.build.number=${{ github.run_number }}" "-Dframe.live.extension.activation=true" "-Dframe.live.managed.tools=true" "-Dframe.live.xml=true" install
       - name: Verify force-refresh against isolated dependency caches
@@ -145,7 +157,7 @@ jobs:
         if: runner.os == 'Linux'
         env:
           FRAME_TEST_CODEX_NATIVE: 'true'
-        run: xvfb-run -a -s '-screen 0 1440x1000x24' mvn -B -f extensions/pom.xml package
+        run: xvfb-run -a -s '-screen 0 1440x1000x24' bash scripts/with-test-window-manager mvn -B -f extensions/pom.xml package
       - name: Build and verify optional extensions
         if: runner.os != 'Linux'
         env:
@@ -181,7 +193,7 @@ jobs:
           home=$(mktemp -d)
           javac --release 25 -cp target/FrameEditor.jar -d "$out" scripts/AiDockSmoke.java
           cmd=(java "-Duser.home=$home" -cp "$out:target/FrameEditor.jar" ch.framedev.ui.AiDockSmoke target/release-extensions/frame-codex.jar target/release-extensions/frame-copilot.jar)
-          if [[ "$RUNNER_OS" == "Linux" ]]; then xvfb-run -a -s '-screen 0 1440x1000x24' "${cmd[@]}"; else "${cmd[@]}"; fi
+          if [[ "$RUNNER_OS" == "Linux" ]]; then xvfb-run -a -s '-screen 0 1440x1000x24' bash scripts/with-test-window-manager "${cmd[@]}"; else "${cmd[@]}"; fi
       - name: Verify assistant dock panels (Windows)
         if: runner.os == 'Windows'
         timeout-minutes: 3
@@ -209,7 +221,7 @@ jobs:
           javac --release 25 -cp "$cp" -d "$out" scripts/RunnerSmoke.java scripts/RunnerUiRegression.java
           timeout --kill-after=15s 120s java -Dframe.runner.smoke.require=python,cpp,cmake,gdb,dotnet -cp "$out:$cp" ch.framedev.ui.RunnerSmoke
           home=$(mktemp -d)
-          timeout --kill-after=15s 150s xvfb-run -a -s '-screen 0 1440x1000x24' java "-Duser.home=$home" -cp "$out:target/FrameEditor.jar" ch.framedev.ui.RunnerUiRegression target/release-extensions
+          timeout --kill-after=15s 150s xvfb-run -a -s '-screen 0 1440x1000x24' bash scripts/with-test-window-manager java "-Duser.home=$home" -cp "$out:target/FrameEditor.jar" ch.framedev.ui.RunnerUiRegression target/release-extensions
       - name: Upload individual extension JARs and combined ZIP
         if: inputs.distribution == 'release' && runner.os == 'Linux'
         shell: bash
