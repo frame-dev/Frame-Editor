@@ -1,8 +1,8 @@
 # Changelog
 
-## Current development build (1.0.5)
+## Frame Editor 1.0.5 (Build 31)
 
-Changes for Frame Editor 1.0.5. Local native validation and integrated preview acceptance are complete.
+Published January 1, 2027. [Release notes and downloads](https://github.com/frame-dev/Frame-Editor/releases/tag/v1.0.5-build.31). Windows, macOS and Ubuntu release jobs passed; all uploaded asset checksums verified.
 
 ### Editor and workbench
 - Add project-wide text search/replace with reviewed matches, before/after previews and revision-checked safe application; keep unsaved documents and independent changes protected.

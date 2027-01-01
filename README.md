@@ -4,6 +4,21 @@
 
 **[Download the latest stable release](https://github.com/frame-dev/Frame-Editor/releases/latest)** · [All releases](https://github.com/frame-dev/Frame-Editor/releases)
 
+## Latest stable release: 1.0.5 (Build 31)
+
+Published on January 1, 2027. Download the native package for your platform; it includes a Java runtime, compiler and debugger. No separate Java installation is needed to start a native bundle. Language-specific external SDKs may still be required.
+
+| Platform | Download | Start |
+| --- | --- | --- |
+| Windows x64 | [ZIP](https://github.com/frame-dev/Frame-Editor/releases/download/v1.0.5-build.31/FrameEditor-Windows-x64.zip) | Extract and launch `FrameEditor.exe`. |
+| macOS ARM64 | [ZIP](https://github.com/frame-dev/Frame-Editor/releases/download/v1.0.5-build.31/FrameEditor-macOS-arm64.zip) | Extract and open `Frame Editor.app`. Signed, not Apple-notarized. |
+| Linux x64 | [TAR.GZ](https://github.com/frame-dev/Frame-Editor/releases/download/v1.0.5-build.31/FrameEditor-Linux-x86_64.tar.gz) / [ZIP](https://github.com/frame-dev/Frame-Editor/releases/download/v1.0.5-build.31/FrameEditor-Linux-x86_64.zip) | Extract and run `FrameEditor/bin/FrameEditor`. |
+| Optional extensions | [All 20 official extensions](https://github.com/frame-dev/Frame-Editor/releases/download/v1.0.5-build.31/FrameEditor-Language-Extensions.zip) | Use the Extension Browser, or install individual JARs manually. |
+
+[Release notes and individual assets](https://github.com/frame-dev/Frame-Editor/releases/tag/v1.0.5-build.31) · [SHA-256 checksums](https://github.com/frame-dev/Frame-Editor/releases/download/v1.0.5-build.31/SHA256SUMS.txt) · [Extension compatibility index](https://github.com/frame-dev/Frame-Editor/releases/download/v1.0.5-build.31/FrameEditor-Extensions.json)
+
+## Build from source
+
 Build with JDK 25 and Maven, then open the app or pass one or more file paths.
 
 ```sh
@@ -16,15 +31,15 @@ In IntelliJ, run `ch.framedev.Main`. The Swing integration test runs when a grap
 
 ## Editor preview
 
-Frame Editor **1.0.5**. These screenshots show the actual Windows workbench with a fictional Java/Maven project, using the bundled Shades of Purple and Light themes. The latest stable release is linked above.
+Frame Editor **1.0.5 (Build 31)**. These screenshots show the actual Windows workbench with a fictional Java/Maven project, using the bundled Shades of Purple and Light themes. The latest stable release is linked above.
 
 **Modern workbench — dark theme**
 
-![Frame Editor development workbench with Java source, project explorer, stacked Structure panel and project search](docs/screenshots/editor-workbench-dark.png)
+![Frame Editor workbench with Java source, project explorer, stacked Structure panel and project search](docs/screenshots/editor-workbench-dark.png)
 
 **Live Markdown preview — light theme**
 
-![Frame Editor development workbench showing Markdown source and its rendered preview side by side, including code, a table and task list](docs/screenshots/editor-markdown-light.png)
+![Frame Editor workbench showing Markdown source and its rendered preview side by side, including code, a table and task list](docs/screenshots/editor-markdown-light.png)
 
 ### New in 1.0.5
 
@@ -36,7 +51,16 @@ Frame Editor **1.0.5**. These screenshots show the actual Windows workbench with
 - Install & Enable official language extensions with one explicit review; all supported managed language servers for the selected extension are prepared in the background, even without an open document. Local cached servers remain usable offline; external SDK prerequisites and setup failures are shown.
 - Updated official extension workspaces, including local assistant history, theme-aware chat panels and optional inline suggestion workflows.
 
-Development verification covers Windows, macOS and EndeavourOS, including actual Maven and Gradle dependency reload, local browser rendering, managed language servers, official extension lifecycle and the 13 bundled themes. The Windows C# extension 1.2.1 uses a verified compatible NetCoreDbg for .NET 10 and 11; macOS native debugger limitations are documented. Paired performance tests show mixed results rather than a universal speedup. Authenticated AI service validation is not claimed; see the [1.0.5 roadmap](docs/ROADMAP-1.0.5.md) for exact results and remaining checks.
+- Expanded Git review, hunk staging/unstaging, diff navigation, history and branch workflows; richer Quick Open, Command Palette, Problems and workspace navigation.
+- Improved Run, Debug and Test Explorer, including actual Maven/Gradle test results, stale/cancelled-run safeguards and profile-aware configuration.
+- Improved Codex 1.4.0 and Copilot 1.3.0 chat, local history, context/model selection and explicit reviewed edits; updated C# 1.2.1 and public API v1 compatibility.
+- Measured platform-specific startup optimizations, resource lifecycle and recovery; preserved existing workflows and safe search/replace behavior.
+
+### Release validation
+
+[Build 31](https://github.com/frame-dev/Frame-Editor/actions/runs/53083458297) completed all Windows, macOS and Ubuntu release jobs successfully. The Maven summaries report 1,349 test cases across the native matrix, reusable unit phase, extension modules and example projects: 1,311 passed, 38 conditional skips, zero failures or errors. Additional managed LSP, native package and checksum checks passed. All 27 release assets are published; the 26 payload digests match the checksum manifest itself.
+
+Local verification additionally covered EndeavourOS, actual Maven and Gradle dependency reload, browser rendering, official extension lifecycle and the 13 bundled themes. Windows C# 1.2.1 uses a verified compatible NetCoreDbg for .NET 10 and 11; native macOS LLDB/NetCoreDbg limitations remain documented. Performance results are workload-dependent rather than a universal speedup. Automated tests do not exercise personal authenticated AI inference. See the completed [1.0.5 roadmap](docs/ROADMAP-1.0.5.md) for details.
 
 ## What's new in 1.0.4
 
@@ -116,7 +140,7 @@ Files use UTF-8. Saving preserves an existing UTF-8 BOM and uses a single line-e
 | Duplicate line or selection | Ctrl+D |
 | Markdown or HTML preview | Ctrl+Alt+V |
 
-Click the tool buttons on the left or use the menus. Small windows group extra menus under **More** and collapse the toolbar into **Tools**. In the results panel, double-click a row or press Enter to jump to it. In the 1.0.5 development build, Find and replace in project opens as a dockable tool alongside Explorer by default; its results and filters remain available when moved. Review selected replacements before explicitly applying them to editor tabs. Project search includes unsaved edits to named files. It skips common build and dependency directories and files over 4 MB, and shows up to 1,000 results. File structure uses declaration patterns and Markdown headings.
+Click the tool buttons on the left or use the menus. Small windows group extra menus under **More** and collapse the toolbar into **Tools**. In the results panel, double-click a row or press Enter to jump to it. In Frame Editor 1.0.5, Find and replace in project opens as a dockable tool alongside Explorer by default; its results and filters remain available when moved. Review selected replacements before explicitly applying them to editor tabs. Project search includes unsaved edits to named files. It skips common build and dependency directories and files over 4 MB, and shows up to 1,000 results. File structure uses declaration patterns and Markdown headings.
 
 **Window** splits the tabs into two groups. Drag tabs to reorder them or move them between groups. Splitting a single tab creates a blank second tab. Choose **Merge editor groups** to return to one group. Alt+click adds typing cursors. Type, use Backspace or Delete, and press Esc to clear them. Use **Settings → Display** for the minimap, breadcrumbs, colored brackets and indentation guides. **Window → File icons** maps an extension to an icon in `icons.yml`. Preview renders a sanitized HTML subset without scripts or external resources.
 
@@ -167,7 +191,7 @@ Edit `runners.yml` to set a command per extension, such as `py: [python3, -u]` o
 
 ### Tool panels and notifications
 
-Use the Run button and its dropdown for Run Project, saved Run Configurations, Debug and Stop. Drag a tool tab toward the left, right or bottom drop zone, or use its Dock menu. In the 1.0.5 development build, Dock left/right places a tool in the usual tab group; Stack left/right creates a separate resizable group or adds the tool as a tab in an existing stacked group. Explorer remains in its configured primary sidebar, and ordinary tool tabs remain available on both sides. Frame remembers tool placement, stacked group order, tab order and resized dimensions; collapse a sidebar without discarding its tools. It also stores normal window size/position, maximized state and independent editor/explorer zoom, and clamps restored bounds to an available monitor.
+Use the Run button and its dropdown for Run Project, saved Run Configurations, Debug and Stop. Drag a tool tab toward the left, right or bottom drop zone, or use its Dock menu. In Frame Editor 1.0.5, Dock left/right places a tool in the usual tab group; Stack left/right creates a separate resizable group or adds the tool as a tab in an existing stacked group. Explorer remains in its configured primary sidebar, and ordinary tool tabs remain available on both sides. Frame remembers tool placement, stacked group order, tab order and resized dimensions; collapse a sidebar without discarding its tools. It also stores normal window size/position, maximized state and independent editor/explorer zoom, and clamps restored bounds to an available monitor.
 
 Notifications appear at the bottom right without interrupting typing unless the Notification Center is visible. Open the status bar Notifications button to review the right-docked card history, dismiss individual notifications or clear all. Missing language-server support offers an action to install or enable the appropriate trusted extension/server; unexpected process exits fail pending requests and automatically retry up to three times. An intentionally stopped server is not restarted.
 
@@ -281,7 +305,7 @@ Java (Eclipse JDT LS), JSON, YAML and XML are core language integrations, not ad
 | [Swift](extensions/swift) (`frame-swift-lsp`) | SourceKit-LSP integration for Swift code assistance and project diagnostics. | Requires a compatible installed Swift SDK or, on macOS, Xcode developer tools containing SourceKit-LSP. Frame does not install or accept system SDK licenses automatically. |
 | [Zig](extensions/zig) (`frame-zig-lsp`) | ZLS completion, symbol navigation and diagnostics. | Verified server binary where available; compatible Zig compiler and project dependencies for full analysis/builds. |
 | [Lua](extensions/lua) (`frame-lua-lsp`) | Lua Language Server (LuaLS) for completion, annotations, diagnostics and navigation. | Managed native server where available; Lua runtime and rocks/modules are separate requirements for execution. |
-| [Ruby](extensions/ruby) (`frame-ruby-lsp`) | Ruby LSP completion, navigation and diagnostics for Ruby projects. | Managed Ruby LSP gems; current development source adds a portable RubyInstaller fallback on Windows. Linux/macOS require a compatible installed Ruby and RubyGems; Bundler, native build requirements and project gems remain separate. |
+| [Ruby](extensions/ruby) (`frame-ruby-lsp`) | Ruby LSP completion, navigation and diagnostics for Ruby projects. | Managed Ruby LSP gems; 1.0.5 adds a portable RubyInstaller fallback on Windows. Linux/macOS require a compatible installed Ruby and RubyGems; Bundler, native build requirements and project gems remain separate. |
 | [Markdown](extensions/markdown) (`frame-markdown-lsp`) | Marksman document symbols, links, wiki-link completion, references and Markdown diagnostics. | Managed native Marksman where available; basic Markdown highlighting and preview are already in core. |
 | [TOML](extensions/toml) (`frame-toml-lsp`) | Taplo LSP for TOML keys, values, validation, schema-aware suggestions and server-supported formatting. | Managed native Taplo where available; no extra project SDK required for basic TOML analysis. |
 
@@ -295,8 +319,8 @@ Java (Eclipse JDT LS), JSON, YAML and XML are core language integrations, not ad
 
 | Official extension | What it adds | Account and permissions |
 | --- | --- | --- |
-| [Codex](extensions/codex/README.md) (`frame-codex`) | Right-docked AI chat through the official Codex CLI App Server, with selected project context, streamed answers, proposed multi-file changes and explicit review. The current development source adds local conversation history, model/effort options, expandable activity and consent-gated inline suggestions. | Official account sign-in; safe permissions by default. Broader supported per-turn access requires explicit confirmation. No persisted permission grant; account/service limits apply. Live authenticated inline acceptance remains under development. |
-| [GitHub Copilot](extensions/copilot/README.md) (`frame-copilot`) | Right-docked chat through the official Copilot Java SDK and CLI, explicitly selected context and reviewable proposed file changes. The current development source adds local history, supported model/effort options and consent-gated inline insertion previews. | GitHub device/account sign-in; restricted tool-free SDK session and explicit edit review. Inline previews use chat inference, not the native Copilot IDE completion service; no Codex Full Access parity is claimed. Authenticated inline behavior remains under development; account eligibility and service limits apply. |
+| [Codex](extensions/codex/README.md) (`frame-codex`) | Right-docked AI chat through the official Codex CLI App Server, with selected project context, streamed answers, proposed multi-file changes and explicit review. The 1.0.5 adds local conversation history, model/effort options, expandable activity and consent-gated inline suggestions. | Official account sign-in; safe permissions by default. Broader supported per-turn access requires explicit confirmation. No persisted permission grant; account/service limits apply. Live inline preview was accepted manually; authenticated inference is not an automated release test. |
+| [GitHub Copilot](extensions/copilot/README.md) (`frame-copilot`) | Right-docked chat through the official Copilot Java SDK and CLI, explicitly selected context and reviewable proposed file changes. The 1.0.5 adds local history, supported model/effort options and consent-gated inline insertion previews. | GitHub device/account sign-in; restricted tool-free SDK session and explicit edit review. Inline previews use chat inference, not the native Copilot IDE completion service; no Codex Full Access parity is claimed. Automated authenticated inline inference is not claimed; account eligibility and service limits apply. |
 
 Managed downloads use the Frame tools directory, verified archives or pinned package versions, not global installs. Actual availability varies by OS, CPU architecture, installed system tools and the server's own capabilities. The [language-server provisioning matrix](docs/LANGUAGE-SERVER-PROVISIONING.md) records platform-specific assets and limitations; the [language extension developer guide](extensions/README.md) explains architecture and testing. Extension descriptions above reflect current source; see the [stable release](https://github.com/frame-dev/Frame-Editor/releases/latest) for what is distributed today.
 
@@ -405,7 +429,7 @@ For the complete public API, theme schema, lifecycle, command examples and LSP c
 
 ## Project repair
 
-In the 1.0.5 development build, save a Maven `pom.xml` or Gradle `build.gradle` / `build.gradle.kts` and choose **Reload Maven Project** or **Reload Gradle Project** from its context menu. Frame resolves the selected build's dependencies and requests reindexing; unsaved source buffers are preserved. Use this ordinary reload before force-refreshing a corrupt dependency cache.
+In Frame Editor 1.0.5, save a Maven `pom.xml` or Gradle `build.gradle` / `build.gradle.kts` and choose **Reload Maven Project** or **Reload Gradle Project** from its context menu. Frame resolves the selected build's dependencies and requests reindexing; unsaved source buffers are preserved. Use this ordinary reload before force-refreshing a corrupt dependency cache.
 
 Use **Project → Force Refresh Dependencies** when cached artifacts are corrupt. Maven purges the project dependency versions and re-resolves them; Gradle removes only resolved artifact files from its dependency cache and runs a second resolution. Both prompt before touching the shared dependency cache. **Project → Clean Workspace & Reindex** restarts active language servers and clears only Frame-owned Java/PHP indexes for the project without removing source files, editor buffers, settings, or extensions.
 
