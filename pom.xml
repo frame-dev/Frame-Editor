@@ -247,6 +247,28 @@
         </plugins>
     </build>
     <profiles>
+        <!-- Opt-in experiment only: run via surefire:test@parallel-integration.
+             Never runs as part of the default or release lifecycle until independently validated. -->
+        <profile>
+            <id>parallel-integration-experiment</id>
+            <build><plugins><plugin>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <executions><execution>
+                    <id>parallel-integration</id>
+                    <phase>none</phase>
+                    <goals><goal>test</goal></goals>
+                    <configuration>
+                        <includesFile>${project.basedir}/scripts/parallel-integration-tests.txt</includesFile>
+                        <reuseForks>false</reuseForks>
+                        <forkCount>2</forkCount>
+                        <argLine>-Duser.home="${project.build.directory}/parallel-test-homes/${surefire.forkNumber}"</argLine>
+                        <systemPropertyVariables>
+                            <frame.test.home>${project.build.directory}/parallel-test-homes/${surefire.forkNumber}</frame.test.home>
+                        </systemPropertyVariables>
+                    </configuration>
+                </execution></executions>
+            </plugin></plugins></build>
+        </profile>
         <!-- Explicit -Dtest selection retains the original single isolated execution. -->
         <profile>
             <id>reusable-unit-tests</id>

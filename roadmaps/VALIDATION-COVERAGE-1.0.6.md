@@ -246,3 +246,9 @@ Windows, 2027-01-01: same 15 classes (45 identical testcase identifiers, zero fa
 ## Hosted first branch smoke, 2027-01-01
 
 [Fast validation #1](https://github.com/frame-dev/Frame-Editor/actions/runs/53173141759), source `827b66a181b58698824d44a05e995762b0dc8649`, roadmap/1.0.6. Ubuntu hosted job complete success. 14 Maven tests plus 7 Python policy tests, zero failures/errors/skips. Check 19.57s including compilation; Maven 14.976s; job log span approximately 31s including setup and cleanup. No release assets, no draft/tag/publication, no changes to main. Changed-area mode remains opt-in and refuses unknown coverage; full native release remains mandatory.
+
+## Isolated integration fork experiment
+
+Windows local pair, JDK 25.0.5.1 and Gradle 9.2.1, real pinned/installed language CLI dependencies required. Six reviewed non-visible-UI classes: ManagedLanguageServersTest, LanguageServerLifecycleTest, LanguageServerRecoveryTest, LanguageServersTest, PropertiesLanguageServerTest, WorkspaceWatcherTest. Serial 26/26 and parallel 26/26 with identical testcase identifiers, zero failure/error/skip, six separate JVM launches in each mode. Serial one test-home slot, parallel two distinct isolated home slots. Real JDT Maven/Gradle refresh, Pyright, HTML/CSS/PHP completion, eight lifecycle starts with zero survivors, watcher and crash recovery passed. Clean compile + test: serial 1m42s, parallel 1m23s. One local pair is promising, not a platform-wide speedup claim.
+
+The opt-in Maven parallel-integration-experiment profile is not bound to the standard lifecycle. A read-only branch workflow compares identical cases on Ubuntu, macOS and Windows in alternate order, measuring the actual Surefire invocations and checking homes/case identities. No release or archive upload. Native proof remains pending; default release still runs all cases unchanged.

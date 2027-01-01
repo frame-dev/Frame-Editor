@@ -1,0 +1,7 @@
+# Experimental only; no visible windows or physical input; separate per-fork homes.
+ch/framedev/config/ManagedLanguageServersTest.java
+ch/framedev/editor/LanguageServerLifecycleTest.java
+ch/framedev/editor/LanguageServerRecoveryTest.java
+ch/framedev/editor/LanguageServersTest.java
+ch/framedev/editor/PropertiesLanguageServerTest.java
+ch/framedev/editor/WorkspaceWatcherTest.java
