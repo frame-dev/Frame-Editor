@@ -1,0 +1,27 @@
+name: Validation failure probes
+on:
+  push:
+    branches: ['roadmap/1.0.6']
+    paths:
+      - 'scripts/probe_validation_faults.py'
+      - '.github/workflows/validation-fault-probe.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fault-probe:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          cache-dependency-path: pom.xml
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify real fail-closed behavior in a disposable checkout
+        run: python -B scripts/probe_validation_faults.py
