@@ -134,6 +134,16 @@ jobs:
           fi
           echo "FRAME_PACKAGE_BUILD=$build" >> "$GITHUB_ENV"
           echo "Package metadata build: $build (workflow run: $GITHUB_RUN_NUMBER)"
+      - name: Fetch live official extension release metadata with runner authentication
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          metadata="$RUNNER_TEMP/frame-official-releases.json"
+          gh api 'repos/frame-dev/Frame-Editor/releases?per_page=100' > "$metadata"
+          python3 -c 'import json,sys; data=json.load(open(sys.argv[1])); assert isinstance(data,list) and data' "$metadata"
+          printf 'FRAME_TEST_OFFICIAL_RELEASES_JSON=%s\n' "$metadata" >> "$GITHUB_ENV"
       - if: runner.os == 'Linux'
         env:
           FRAME_REQUIRE_NATIVE_KEYS: 'true'

@@ -74,9 +74,15 @@ final class OfficialExtensionUpdates {
 
     /** Browse signed-by-GitHub-hash stable releases; include an incompatible entry when none fits. */
     static List<Indexed> catalog(Path directory)throws Exception{
+        return catalogFromReleases(directory,json(API+"?per_page=100").getAsJsonArray());
+    }
+
+    // Also accept freshly fetched release metadata in a real, authenticated CI catalog test.
+    // No credential is passed to the editor or to asset downloads.
+    static List<Indexed> catalogFromReleases(Path directory,com.google.gson.JsonArray metadata)throws Exception{
         Files.createDirectories(directory);
         var releases=new ArrayList<Release>();
-        for(var item:json(API+"?per_page=100").getAsJsonArray()){
+        for(var item:metadata){
             var release=parseRelease(item.getAsJsonObject());if(release!=null&&release.assets().containsKey(INDEX))releases.add(release);
         }
         releases.sort(Comparator.comparing(Release::published).reversed());

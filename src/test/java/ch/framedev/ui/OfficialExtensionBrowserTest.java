@@ -166,7 +166,10 @@ class OfficialExtensionBrowserTest {
  @Test @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named="frame.live.catalog",matches="true")
  void verifiedLiveCatalogInstallsEnablesAndUninstalls(@TempDir Path dir)throws Exception{
    Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
-   var entries=OfficialExtensionUpdates.catalog(dir);
+   String snapshot=System.getenv("FRAME_TEST_OFFICIAL_RELEASES_JSON");
+   var entries=snapshot==null||snapshot.isBlank()?OfficialExtensionUpdates.catalog(dir):
+       OfficialExtensionUpdates.catalogFromReleases(dir,com.google.gson.JsonParser.parseString(
+           Files.readString(Path.of(snapshot))).getAsJsonArray());
    assertTrue(entries.size()>=18);var python=entries.stream().filter(e->e.metadata().id().equals("frame-python-lsp")).findFirst().orElseThrow();
    Path staged=OfficialExtensionUpdates.stageInstall(dir,python);
    assertEquals(python.asset().hash(),ExtensionHost.digest(staged));

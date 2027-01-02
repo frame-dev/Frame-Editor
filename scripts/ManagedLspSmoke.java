@@ -157,7 +157,16 @@ public class ManagedLspSmoke {
         }
         LanguageServers.awaitShutdowns();
         if (!completed) throw new IllegalStateException("Real offline completion missing after failed update");
-        var retained = ProcessHandle.current().descendants().filter(ProcessHandle::isAlive)
+        var live = ProcessHandle.current().descendants().filter(ProcessHandle::isAlive).toList();
+        // Windows may attach its own console host to the smoke JVM even after
+        // all managed tools have exited. Never terminate an OS console host.
+        // Recognize only the actual System32 executable, not an arbitrary process
+        // named conhost.exe; unknown paths and all other descendants still fail.
+        var consoleHosts = live.stream().filter(ManagedLspSmoke::systemConsoleHost).toList();
+        if (!consoleHosts.isEmpty())
+            System.out.println("Windows OS console host(s), not managed tools: "
+                    + consoleHosts.stream().map(ProcessHandle::pid).toList());
+        var retained = live.stream().filter(handle -> !systemConsoleHost(handle))
                 .map(handle -> handle.pid() + ":" + handle.info().command()
                         .map(commandPath -> Path.of(commandPath).getFileName().toString()).orElse("unknown"))
                 .toList();
@@ -180,6 +189,17 @@ public class ManagedLspSmoke {
                 throw new IllegalStateException("Explicit executable override was not respected");
         } finally { Files.writeString(settings, original); }
         System.out.println("MANAGED OFFLINE REUSE, FAILED INSTALL ROLLBACK, RETRY, COMPLETION AND EXPLICIT OVERRIDE VERIFIED");
+    }
+
+    private static boolean systemConsoleHost(ProcessHandle handle) {
+        if (!ManagedToolDownloads.os().equals("windows")) return false;
+        String systemRoot = System.getenv("SystemRoot");
+        if (systemRoot == null || systemRoot.isBlank()) return false;
+        return handle.info().command().map(command -> {
+            try {
+                return Files.isSameFile(Path.of(command), Path.of(systemRoot, "System32", "conhost.exe"));
+            } catch (Exception unavailable) { return false; }
+        }).orElse(false);
     }
 
     /** A schema-only property/enum proves these are independent, real LSPs rather than syntax markers. */
