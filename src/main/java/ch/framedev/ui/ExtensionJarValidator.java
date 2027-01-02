@@ -55,20 +55,7 @@ final class ExtensionJarValidator {
                 }catch(IllegalArgumentException|IndexOutOfBoundsException ex){throw new IOException("Malformed provider class file: "+className,ex);}
             }
             if(providers.isEmpty())throw new IOException("Service descriptor has no provider class");
-            var dependencies=new ArrayList<String>();
-            if(metadata!=null) {
-                var props=new Properties();props.load(new ByteArrayInputStream(read(file,file.getJarEntry(ExtensionMetadata.RESOURCE),8192)));
-                var ids=new HashSet<String>();
-                for(String key:List.of("dependencies","optionalDependencies")) {
-                    String raw=props.getProperty(key,"").strip(); if(raw.isEmpty())continue;
-                    for(String token:raw.split(";",-1)) {
-                        String[] parts=token.strip().split(":",-1);
-                        if(parts.length!=3||!parts[0].matches("[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}")||parts[0].equals(metadata.id())||!ids.add(parts[0])||ids.size()>64)throw new IOException("Invalid, self-referencing or duplicate "+key+": "+token+"; expected id:minVersion:maxExclusiveVersion");
-                        try{if(ExtensionMetadata.compare(parts[1],parts[2])>=0)throw new IllegalArgumentException();}catch(IllegalArgumentException ex){throw new IOException("Invalid dependency version range: "+token,ex);}
-                        dependencies.add(key+": "+parts[0]+" "+parts[1]+" to < "+parts[2]);
-                    }
-                }
-            }
+            List<String> dependencies=metadata==null?List.of():metadata.dependencies().stream().map(d->(d.optional()?"optionalDependencies: ":"dependencies: ")+d.range()).toList();
             return new Result(metadata,List.copyOf(providers),List.copyOf(dependencies),metadata==null?List.of("No manifest; compatibility and dependency declarations are unknown"):dependencies.isEmpty()?List.of():List.of("Dependency declarations validated only; availability is not resolved by static inspection"));
         }catch(IllegalArgumentException ex){throw new IOException("Invalid JAR metadata: "+ex.getMessage(),ex);}
     }

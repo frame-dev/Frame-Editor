@@ -51,7 +51,7 @@ final class OfficialExtensionUpdates {
                 if(asset==null||!id.equals(identity(name))||!hash.equals(asset.hash()))throw new IllegalArgumentException("Extension index asset/hash mismatch: "+id);
                 var props=new Properties();
                 for(String key:List.of("id","version","author","minFrameVersion","maxFrameVersion","minApiVersion","maxApiVersion",
-                        "platforms","architectures","minJavaVersion","requiresCapabilities","declaresCapabilities"))
+                        "platforms","architectures","minJavaVersion","requiresCapabilities","declaresCapabilities","category","description","dependencies","optionalDependencies"))
                     if(e.has(key))props.setProperty(key,e.get(key).getAsString());
                 var m=ExtensionMetadata.parse(props);
                 if(result.put(id,new Indexed(m,asset))!=null)throw new IllegalArgumentException("Duplicate extension identity "+id);

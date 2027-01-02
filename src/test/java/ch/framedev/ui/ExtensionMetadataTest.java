@@ -53,6 +53,11 @@ class ExtensionMetadataTest {
                 """.replace("HASH",hash);
         var indexed=assertDoesNotThrow(()->OfficialExtensionUpdates.parseIndex(com.google.gson.JsonParser.parseString(body).getAsJsonObject(),release)).get("frame-python-lsp");
         assertTrue(OfficialExtensionUpdates.newerCompatible(indexed,null,"1.0.2"));
+        var enriched=com.google.gson.JsonParser.parseString(body).getAsJsonObject();var manifest=enriched.getAsJsonArray("extensions").get(0).getAsJsonObject();
+        manifest.addProperty("category","languages");manifest.addProperty("description","Python language server");manifest.addProperty("dependencies","frame-python-formatting:1.0.0:2.0.0");manifest.addProperty("optionalDependencies","frame-codex:1.0.0:2.0.0");
+        var rich=OfficialExtensionUpdates.parseIndex(enriched,release).get("frame-python-lsp").metadata();
+        assertEquals("languages",rich.category());assertEquals("Python language server",rich.description());assertEquals(2,rich.dependencies().size());assertTrue(rich.dependencies().getFirst().accepts("1.5.0"));assertFalse(rich.dependencies().getLast().accepts("2.0.0"));assertTrue(rich.dependencies().getLast().optional());
+        manifest.addProperty("dependencies","frame-python-lsp:1.0.0:2.0.0");assertThrows(java.io.IOException.class,()->OfficialExtensionUpdates.parseIndex(enriched,release));
         var constrained=com.google.gson.JsonParser.parseString(body).getAsJsonObject();
         constrained.getAsJsonArray("extensions").get(0).getAsJsonObject().addProperty("minJavaVersion","999");
         assertFalse(OfficialExtensionUpdates.newerCompatible(OfficialExtensionUpdates.parseIndex(constrained,release).get("frame-python-lsp"),null,"1.0.2"));

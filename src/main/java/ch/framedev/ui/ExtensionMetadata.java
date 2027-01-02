@@ -6,13 +6,42 @@ import java.util.*;
 import java.util.jar.JarFile;
 
 /** Manifest read before executing any extension class. Missing metadata denotes a legacy API-1 jar. */
-record ExtensionMetadata(String id,String version,String author,String minFrameVersion,String maxFrameVersion,int minApiVersion,int maxApiVersion, Set<String> platforms, Set<String> architectures, int minJavaVersion, Map<String,Integer> requiredCapabilities, Set<String> declaredCapabilities) {
+record ExtensionMetadata(String id,String version,String author,String minFrameVersion,String maxFrameVersion,int minApiVersion,int maxApiVersion, Set<String> platforms, Set<String> architectures, int minJavaVersion, Map<String,Integer> requiredCapabilities, Set<String> declaredCapabilities, String category, String description, List<Dependency> dependencies) {
     ExtensionMetadata(String id,String version,String author,String minFrameVersion,String maxFrameVersion,int minApiVersion,int maxApiVersion){
-        this(id,version,author,minFrameVersion,maxFrameVersion,minApiVersion,maxApiVersion,Set.of(),Set.of(),0,Map.of(),Set.of());
+        this(id,version,author,minFrameVersion,maxFrameVersion,minApiVersion,maxApiVersion,Set.of(),Set.of(),0,Map.of(),Set.of(),"","",List.of());
     }
     ExtensionMetadata {
         platforms=Set.copyOf(platforms);architectures=Set.copyOf(architectures);
         requiredCapabilities=Map.copyOf(requiredCapabilities);declaredCapabilities=Set.copyOf(declaredCapabilities);
+        dependencies=List.copyOf(dependencies);
+    }
+    record Dependency(String id,String minimum,String maximum,boolean optional){
+        boolean accepts(String version){return compare(version,minimum)>=0&&compare(version,maximum)<0;}
+        String range(){return id+" "+minimum+" to < "+maximum;}
+    }
+    private static List<Dependency> dependencies(Properties props,String owner){
+        var result=new ArrayList<Dependency>();var ids=new HashSet<String>();
+        for(String key:List.of("dependencies","optionalDependencies")){
+            String raw=props.getProperty(key,"").strip();if(raw.isEmpty())continue;
+            for(String item:raw.split(";",-1)){
+                String token=item.strip();String[] parts=token.split(":",-1);
+                if(parts.length!=3||!parts[0].matches("[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}")||parts[0].equals(owner)||!ids.add(parts[0])||ids.size()>64)
+                    throw new IllegalArgumentException("Invalid, self-referencing or duplicate "+key+": "+token+"; expected id:minVersion:maxExclusiveVersion");
+                if(compare(parts[1],parts[2])>=0)throw new IllegalArgumentException("Invalid dependency version range: "+token);
+                result.add(new Dependency(parts[0],parts[1],parts[2],key.equals("optionalDependencies")));
+            }
+        }
+        return List.copyOf(result);
+    }
+    private static String category(Properties props){
+        String value=props.getProperty("category","").strip();
+        if(!value.isEmpty()&&!Set.of("languages","web","config","ai","formatting","tools","other").contains(value))throw new IllegalArgumentException("Invalid catalog category");
+        return value;
+    }
+    private static String description(Properties props){
+        String value=props.getProperty("description","").strip();
+        if(value.length()>500||value.chars().anyMatch(Character::isISOControl))throw new IllegalArgumentException("Invalid catalog description");
+        return value;
     }
     private static Set<String> tokens(Properties p,String key,String pattern){
         String raw=p.getProperty(key,"").strip();if(raw.isEmpty())return Set.of();
@@ -88,7 +117,7 @@ record ExtensionMetadata(String id,String version,String author,String minFrameV
                 return new ExtensionMetadata(id,v,author,min,max,low,high,
                         tokens(props,"platforms","windows|macos|linux"),
                         tokens(props,"architectures","x86_64|aarch64"),javaVersion,required(props),
-                        tokens(props,"declaresCapabilities","[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+"));
+                        tokens(props,"declaresCapabilities","[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+"),category(props),description(props),dependencies(props,id));
     }
     boolean compatible(String frame,int api){return compare(frame,minFrameVersion)>=0&&compare(frame,maxFrameVersion)<0&&api>=minApiVersion&&api<maxApiVersion&&prerequisiteFailure().isEmpty();}
     String incompatibility(){return prerequisiteFailure().orElse("Requires Frame "+minFrameVersion+" to < "+maxFrameVersion+", API "+minApiVersion+" to < "+maxApiVersion+"; running "+frameVersion()+", API "+API);}

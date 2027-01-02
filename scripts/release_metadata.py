@@ -89,6 +89,30 @@ def validate_extension_compatibility(artifact, metadata, host_version):
         raise ValueError(f"{artifact} must support the current extension API 1")
 
 
+def validate_catalog_metadata(metadata):
+    """Match the editor's bounded, optional catalog metadata grammar before staging."""
+    category = metadata.get("category", "")
+    if category and category not in {"languages", "web", "config", "ai", "formatting", "tools", "other"}:
+        raise ValueError("Invalid catalog category")
+    description = metadata.get("description", "")
+    if len(description) > 500 or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in description):
+        raise ValueError("Invalid catalog description")
+    seen = set()
+    for key in ("dependencies", "optionalDependencies"):
+        raw = metadata.get(key, "").strip()
+        if not raw:
+            continue
+        for token in raw.split(";"):
+            parts = token.strip().split(":")
+            if (len(parts) != 3 or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}", parts[0])
+                    or parts[0] == metadata["id"] or parts[0] in seen or len(seen) >= 64):
+                raise ValueError("Invalid or duplicate declared dependency")
+            if any(not re.fullmatch(r"(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}", version) for version in parts[1:]):
+                raise ValueError("Invalid declared dependency version")
+            if _version_tuple(parts[1]) >= _version_tuple(parts[2]):
+                raise ValueError("Invalid declared dependency range")
+            seen.add(parts[0])
+
 def stage_extensions(output):
     """Create stable asset names plus a digest-bound official compatibility index."""
     output.mkdir(parents=True, exist_ok=False)
@@ -115,6 +139,7 @@ def stage_extensions(output):
             if metadata["id"] != artifact or metadata["version"] != version:
                 raise ValueError(f"Maven and extension metadata mismatch: {source.name}")
             validate_extension_compatibility(artifact, metadata, host_version)
+            validate_catalog_metadata(metadata)
             if "META-INF/services/ch.framedev.extensions.FrameExtension" not in archive.namelist():
                 raise ValueError(f"Missing extension service entry: {source.name}")
             if bad := archive.testzip():
@@ -122,7 +147,7 @@ def stage_extensions(output):
         target = output / name
         shutil.copyfile(source, target)
         sha = hashlib.sha256(target.read_bytes()).hexdigest()
-        optional = ("platforms", "architectures", "minJavaVersion", "requiresCapabilities", "declaresCapabilities")
+        optional = ("platforms", "architectures", "minJavaVersion", "requiresCapabilities", "declaresCapabilities", "category", "description", "dependencies", "optionalDependencies")
         entries.append({**{key: metadata[key] for key in required + optional if key in metadata}, "asset": name, "sha256": sha})
     entries.sort(key=lambda entry: entry["id"])
     (output / "FrameEditor-Extensions.json").write_text(

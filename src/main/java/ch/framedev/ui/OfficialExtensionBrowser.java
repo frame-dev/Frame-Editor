@@ -56,6 +56,45 @@ final class OfficialExtensionBrowser {
         for(String token:normalize(query).split("\\s+"))if(!token.isEmpty()&&!haystack.contains(token))return false;
         return true;
     }
+    record DependencyStatus(ExtensionMetadata.Dependency dependency,String problem){
+        boolean blocking(){return !dependency.optional()&&problem!=null;}
+        String display(){return (dependency.optional()?"Optional: ":"Required: ")+dependency.range()+" — "+(problem==null?"Enabled and compatible":problem);}
+    }
+    static String category(ExtensionMetadata metadata){
+        if(!metadata.category().isEmpty())return metadata.category();
+        String id=metadata.id();
+        if(Set.of("frame-codex","frame-copilot").contains(id))return "ai";
+        if(id.endsWith("-formatting"))return "formatting";
+        if(Set.of("frame-html-css-lsp","frame-javascript-typescript-lsp","frame-php-lsp").contains(id))return "web";
+        if(Set.of("frame-markdown-lsp","frame-toml-lsp").contains(id))return "config";
+        return id.endsWith("-lsp")?"languages":"other";
+    }
+    static String categoryLabel(String category){return switch(category){
+        case "languages"->"Programming languages";case "web"->"Web development";case "config"->"Markup & configuration";case "ai"->"AI assistants";case "formatting"->"Formatting";case "tools"->"Developer tools";default->"Other";
+    };}
+    private static String listOrAll(Collection<String> values,String fallback){return values.isEmpty()?fallback:String.join(", ",new TreeSet<>(values));}
+    static String prerequisites(ExtensionMetadata meta){
+        String capabilities=meta.requiredCapabilities().isEmpty()?"None declared":String.join(", ",new TreeMap<>(meta.requiredCapabilities()).entrySet().stream().map(e->e.getKey()+" revision "+e.getValue()).toList());
+        return "Platforms: "+listOrAll(meta.platforms(),"Not restricted by manifest")+"\nArchitectures: "+listOrAll(meta.architectures(),"Not restricted by manifest")
+                +"\nJava: "+(meta.minJavaVersion()==0?"No minimum declared":meta.minJavaVersion()+" or newer")+"\nFrame: "+meta.minFrameVersion()+" to < "+meta.maxFrameVersion()+" | API: "+meta.minApiVersion()+" to < "+meta.maxApiVersion()
+                +"\nRequired host capabilities: "+capabilities+"\nDeclared extension capabilities: "+listOrAll(meta.declaredCapabilities(),"None declared");
+    }
+    static List<DependencyStatus> dependencyStatus(ExtensionMetadata metadata,Map<String,List<Local>> inventory,java.util.function.Function<String,String> profileState){
+        if(metadata==null)return List.of();var statuses=new ArrayList<DependencyStatus>();
+        for(var dependency:metadata.dependencies()){
+            var candidates=inventory.getOrDefault(dependency.id(),List.of());String problem=null;
+            if(candidates.isEmpty())problem="Not installed";
+            else if(candidates.size()!=1)problem="Multiple installed identities; review locally";
+            else {var candidate=candidates.getFirst();
+                if(candidate.metadata()==null||candidate.problem()!=null||candidate.linked())problem="Installed dependency identity/version cannot be verified";
+                else if(!candidate.metadata().id().equals(dependency.id())||!dependency.accepts(candidate.metadata().version()))problem="Installed version outside required range: "+candidate.version();
+                else if(!candidate.compatible())problem="Installed dependency is incompatible";
+                else if(!"Enabled".equals(profileState.apply(candidate.name())))problem="Dependency not enabled in active profile";
+            }
+            statuses.add(new DependencyStatus(dependency,problem));
+        }
+        return List.copyOf(statuses);
+    }
     private static String normalize(String text){return text.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+"," ").strip();}
     private static String issue(Exception error,String next){
         String message=Objects.toString(error.getMessage(),error.getClass().getSimpleName()).replaceAll("[\\p{Cntrl}]+"," ").strip();
@@ -67,12 +106,13 @@ final class OfficialExtensionBrowser {
         var model=new DefaultListModel<OfficialExtensionUpdates.Indexed>();
         var list=new JList<>(model);list.setName("officialExtensionList");list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         list.setFixedCellHeight(Math.max(px(28),list.getFontMetrics(list.getFont()).getHeight()+px(10)));
-        var search=new JTextField(24);search.setName("officialExtensionSearch");search.getAccessibleContext().setAccessibleName("Search official extensions");search.setToolTipText("Search identity, author, version, and status; all words must match.");
-        var filter=new JComboBox<>(new String[]{"All extensions","Installed","Available","Compatible releases","Newer releases","Needs review","Incompatible"});filter.setName("officialExtensionFilter");
+        var search=new JTextField(24);search.setName("officialExtensionSearch");search.getAccessibleContext().setAccessibleName("Search official extensions");search.setToolTipText("Search identity, author, version, category, platforms, architecture, prerequisites, dependencies and status; all words must match.");
+        var filter=new JComboBox<>(new String[]{"All extensions","Installed","Available","Compatible releases","Update available","Needs review","Incompatible","Enabled","Missing dependency"});filter.setName("officialExtensionFilter");
+        var categoryFilter=new JComboBox<>(new String[]{"All categories","Programming languages","Web development","Markup & configuration","AI assistants","Formatting","Developer tools","Other"});categoryFilter.setName("officialExtensionCategory");
         var status=new JLabel("Loading verified release index...");status.setName("officialExtensionStatus");
         status.addPropertyChangeListener("text",event->status.setToolTipText(status.getText()));
         var count=new JLabel(" ");count.setName("officialExtensionMatches");
-        var detail=new JTextArea(6,40);detail.setName("officialExtensionDetail");detail.setEditable(false);detail.setLineWrap(true);detail.setWrapStyleWord(true);detail.setMargin(new Insets(px(8),px(10),px(8),px(10)));
+        var detail=new JTextArea(9,40);detail.setName("officialExtensionDetail");detail.setEditable(false);detail.setLineWrap(true);detail.setWrapStyleWord(true);detail.setMargin(new Insets(px(8),px(10),px(8),px(10)));
         var values=new ArrayList<OfficialExtensionUpdates.Indexed>();var installed=new HashMap<String,List<Local>>();
         var busy=new boolean[]{false};var catalogFresh=new boolean[]{false};var inventoryReady=new boolean[]{false};
         JButton install=new JButton("Install & Enable"),enable=new JButton("Enable in profile"),uninstall=new JButton("Uninstall"),reload=new JButton("Refresh");
@@ -88,9 +128,10 @@ final class OfficialExtensionBrowser {
                 else if(local.problem()!=null)result+=" | Invalid metadata";
                 else if(!local.compatible())result+=" | Installed incompatible";
                 else if(local.metadata()==null)result+=" | Legacy";
-                if(newerRelease(entry,names))result+=" | Newer compatible release (verify update)";
+                if(newerRelease(entry,names))result+=" | Update available (compatible release)";
                 else if(local.metadata()!=null&&ExtensionMetadata.compare(local.metadata().version(),entry.metadata().version())>0)result+=" | Installed version newer";
             }
+            if(inventoryReady[0]&&(dependencyStatus(entry.metadata(),installed,host::extensionStatus).stream().anyMatch(DependencyStatus::blocking)||names.stream().anyMatch(l->dependencyStatus(l.metadata(),installed,host::extensionStatus).stream().anyMatch(DependencyStatus::blocking))))result+=" | Missing dependency";
             if(!catalogFresh[0])result+=" | Last catalog";
             return result;
         };
@@ -100,13 +141,21 @@ final class OfficialExtensionBrowser {
             var local=names.size()==1?names.getFirst():null;
             boolean compatible=selected!=null&&selected.metadata().compatible(ExtensionMetadata.frameVersion(),ExtensionMetadata.API);
             boolean ready=!busy[0]&&inventoryReady[0];
-            install.setEnabled(ready&&catalogFresh[0]&&compatible&&names.isEmpty());
-            enable.setEnabled(ready&&local!=null&&local.manageable()&&local.compatible()&&local.digest()!=null&&!profileState.apply(names).equals("Enabled"));
+            boolean missing=selected!=null&&dependencyStatus(selected.metadata(),installed,host::extensionStatus).stream().anyMatch(DependencyStatus::blocking);
+            boolean localMissing=local!=null&&dependencyStatus(local.metadata(),installed,host::extensionStatus).stream().anyMatch(DependencyStatus::blocking);
+            install.setEnabled(ready&&catalogFresh[0]&&compatible&&names.isEmpty()&&!missing);
+            enable.setEnabled(ready&&local!=null&&local.manageable()&&local.compatible()&&local.digest()!=null&&!localMissing&&!profileState.apply(names).equals("Enabled"));
             uninstall.setEnabled(ready&&local!=null&&local.manageable());
             reload.setEnabled(!busy[0]);
             if(selected==null){detail.setText(values.isEmpty()?"No verified catalog loaded. Select Refresh to retry.":"No matches. Change search or filter.");return;}
             var m=selected.metadata();
-            StringBuilder text=new StringBuilder(m.id()+" "+m.version()+" by "+m.author()+"\nCatalog: "+(compatible?"Compatible release":m.incompatibility()));
+            StringBuilder text=new StringBuilder(m.id()+" "+m.version()+" by "+m.author()+"\nCategory: "+categoryLabel(category(m))+"\nCatalog: "+(compatible?"Compatible release":m.incompatibility())+"\n"+prerequisites(m));
+            if(!m.description().isEmpty())text.append("\n").append(m.description());
+            if(inventoryReady[0]){var deps=dependencyStatus(m,installed,host::extensionStatus);
+                if(deps.isEmpty())text.append("\nExtension dependencies: None declared");else for(var dep:deps)text.append("\n").append(dep.display());
+                if(missing)text.append("\nMissing dependency: install and review required extensions separately before this release can be installed or enabled.");
+                if(localMissing){text.append("\nInstalled release requires dependencies:");for(var dep:dependencyStatus(local.metadata(),installed,host::extensionStatus))text.append("\n").append(dep.display());}
+            }
             if(!catalogFresh[0])text.append("\nCatalog is stale. Refresh before installing.");
             if(!inventoryReady[0])text.append("\nLocal inventory unavailable. Actions disabled until refresh succeeds.");
             if(names.isEmpty())text.append("\nNot installed. Installation does not enable JVM code.");
@@ -130,10 +179,12 @@ final class OfficialExtensionBrowser {
                 var meta=entry.metadata();var names=locals.apply(entry);boolean present=!names.isEmpty(),compatible=meta.compatible(ExtensionMetadata.frameVersion(),ExtensionMetadata.API);
                 String versions=String.join(" ",names.stream().map(Local::version).toList());
                 String filenames=String.join(" ",names.stream().map(Local::name).toList());
-                if(!matches(query,meta.id(),meta.version(),meta.author(),versions,filenames,state.apply(entry)))continue;
+                if(!matches(query,meta.id(),meta.version(),meta.author(),meta.description(),categoryLabel(category(meta)),category(meta),prerequisites(meta),versions,filenames,state.apply(entry),String.join(" ",dependencyStatus(meta,installed,host::extensionStatus).stream().map(DependencyStatus::display).toList())))continue;
+                if(categoryFilter.getSelectedIndex()!=0&&!categoryLabel(category(meta)).equals(categoryFilter.getSelectedItem()))continue;
                 if(switch(filter.getSelectedIndex()){
                     case 1->!present;case 2->present;case 3->!compatible;case 4->!newerRelease(entry,names);
-                    case 5->!needsReview(names,profileState.apply(names));case 6->compatible&&names.stream().allMatch(Local::compatible);default->false;
+                    case 5->!needsReview(names,profileState.apply(names));case 6->compatible&&names.stream().allMatch(Local::compatible);
+                    case 7->!"Enabled".equals(profileState.apply(names));case 8->!inventoryReady[0]||dependencyStatus(meta,installed,host::extensionStatus).stream().noneMatch(DependencyStatus::blocking)&&names.stream().noneMatch(l->dependencyStatus(l.metadata(),installed,host::extensionStatus).stream().anyMatch(DependencyStatus::blocking));default->false;
                 })continue;
                 if(meta.id().equals(selectedId))selectedIndex=model.size();model.addElement(entry);
             }
@@ -160,14 +211,14 @@ final class OfficialExtensionBrowser {
             @Override public Component getListCellRendererComponent(JList<?> owner,Object value,int index,boolean selected,boolean focus){
                 var entry=(OfficialExtensionUpdates.Indexed)value;var m=entry.metadata();var names=locals.apply(entry);
                 String local=names.size()==1?names.getFirst().version():names.size()>1?"Multiple":null;
-                String row=rowText(m.id(),m.version(),local,state.apply(entry));
+                String row=rowText(m.id()+" · "+categoryLabel(category(m))+" · "+m.author(),m.version(),local,state.apply(entry));
                 // Disable HTML interpretation of arbitrary labels.
                 var cell=super.getListCellRendererComponent(owner,row,index,selected,focus);putClientProperty("html.disable",Boolean.TRUE);setToolTipText(row);return cell;
             }
         });
         list.addListSelectionListener(e->select.run());
         search.getDocument().addDocumentListener(new DocumentListener(){public void insertUpdate(DocumentEvent e){repaint.run();}public void removeUpdate(DocumentEvent e){repaint.run();}public void changedUpdate(DocumentEvent e){repaint.run();}});
-        filter.addActionListener(e->repaint.run());
+        filter.addActionListener(e->repaint.run());categoryFilter.addActionListener(e->repaint.run());
         reload.addActionListener(e->{
             busy[0]=true;catalogFresh[0]=false;inventoryReady[0]=false;status.setText("Loading verified release index...");select.run();
             Thread.startVirtualThread(()->{
@@ -239,7 +290,7 @@ final class OfficialExtensionBrowser {
         var title=Workspace.label("Official extensions",19,Font.BOLD);
         header.add(title,BorderLayout.NORTH);
         var controls=new JPanel(new DockStyle.WrapFlow(px(5),px(3)));
-        controls.add(new JLabel("Search"));controls.add(search);controls.add(filter);controls.add(reload);
+        controls.add(new JLabel("Search"));controls.add(search);controls.add(filter);controls.add(categoryFilter);controls.add(reload);
         header.add(controls,BorderLayout.CENTER);
         count.setForeground(ch.framedev.theme.ThemePalette.muted(ch.framedev.theme.ThemePalette.surface()));
         header.add(count,BorderLayout.SOUTH);
@@ -247,7 +298,7 @@ final class OfficialExtensionBrowser {
         footer.add(new JScrollPane(detail),BorderLayout.NORTH);
         status.setBorder(BorderFactory.createEmptyBorder(px(2),px(2),px(2),px(2)));
         footer.add(status,BorderLayout.CENTER);
-        var actions=new JPanel(new FlowLayout(FlowLayout.RIGHT,px(7),0));
+        var actions=new JPanel(new java.awt.GridLayout(1,4,px(7),0));
         actions.add(install);actions.add(enable);actions.add(uninstall);
         var close=new JButton("Close");close.addActionListener(e->dialog.dispose());actions.add(close);
         footer.add(actions,BorderLayout.SOUTH);
@@ -256,7 +307,7 @@ final class OfficialExtensionBrowser {
         page.add(header,BorderLayout.NORTH);page.add(new JScrollPane(list),BorderLayout.CENTER);page.add(footer,BorderLayout.SOUTH);
         dialog.setContentPane(page);
         dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
-        dialog.setSize(px(800),px(590));dialog.setMinimumSize(new Dimension(px(520),px(430)));dialog.setLocationRelativeTo(editor);
+        dialog.setSize(px(900),px(650));dialog.setMinimumSize(new Dimension(px(520),px(430)));dialog.setLocationRelativeTo(editor);
         select.run();SwingUtilities.invokeLater(reload::doClick);dialog.setVisible(true);
     }
 }

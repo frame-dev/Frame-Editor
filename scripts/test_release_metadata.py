@@ -137,7 +137,7 @@ class ReleaseGateTest(unittest.TestCase):
             jar = target / (artifact + "-1.1.0.jar")
             with zipfile.ZipFile(jar, "w") as archive:
                 archive.writestr("META-INF/frame-editor/extension.properties",
-                    "id=frame-sample-lsp\nversion=1.1.0\nauthor=Example\nminFrameVersion=1.0.2\nmaxFrameVersion=2.0.0\nminApiVersion=1\nmaxApiVersion=2\n")
+                    "id=frame-sample-lsp\nversion=1.1.0\nauthor=Example\nminFrameVersion=1.0.2\nmaxFrameVersion=2.0.0\nminApiVersion=1\nmaxApiVersion=2\ncategory=languages\ndescription=Sample language\ndependencies=frame-other-lsp:1.0.0:2.0.0\noptionalDependencies=frame-tool:0.0.1:1.0.0\n")
                 archive.writestr("META-INF/services/ch.framedev.extensions.FrameExtension", "example.Extension")
             output = Path(temp) / "stage"
             with patch.object(release, "extension_modules", return_value=[(folder, artifact, "1.1.0")]):
@@ -145,9 +145,30 @@ class ReleaseGateTest(unittest.TestCase):
             entry = json.loads((output / "FrameEditor-Extensions.json").read_text())["extensions"][0]
             self.assertEqual(entry["asset"], artifact + ".jar")
             self.assertEqual(entry["sha256"], hashlib.sha256(jar.read_bytes()).hexdigest())
+            self.assertEqual("languages", entry["category"])
+            self.assertEqual("Sample language", entry["description"])
+            self.assertEqual("frame-other-lsp:1.0.0:2.0.0", entry["dependencies"])
+            self.assertEqual("frame-tool:0.0.1:1.0.0", entry["optionalDependencies"])
             with zipfile.ZipFile(output / "FrameEditor-Language-Extensions.zip") as archive:
                 self.assertEqual(archive.namelist(), [artifact + ".jar"])
 
+    def test_every_official_source_has_catalog_category_and_description(self):
+        modules = release.extension_modules()
+        self.assertEqual(20, len(modules))
+        for folder, artifact, _ in modules:
+            text = (folder / "src/main/resources/META-INF/frame-editor/extension.properties").read_text(encoding="utf-8")
+            fields = dict(line.split("=", 1) for line in text.splitlines() if line and not line.startswith(("#", "!")))
+            self.assertEqual(artifact, fields["id"])
+            self.assertTrue(fields["category"])
+            self.assertTrue(fields["description"])
+            release.validate_catalog_metadata(fields)
+    def test_optional_catalog_metadata_rejects_invalid_and_duplicate_dependencies(self):
+        base = {"id": "frame-sample", "category": "tools", "dependencies": "frame-core:1.0.0:2.0.0"}
+        release.validate_catalog_metadata(base)
+        for fields in ({"category": "<html>"}, {"description": "bad\ntext"}, {"dependencies": "frame-sample:1.0.0:2.0.0"},
+                       {"dependencies": "frame-core:2.0.0:1.0.0"}, {"optionalDependencies": "frame-core:1.0.0:2.0.0"}):
+            with self.assertRaises(ValueError):
+                release.validate_catalog_metadata(dict(base, **fields))
     def test_upcoming_ai_extension_floors_and_host_range(self):
         metadata = {"minFrameVersion": "1.0.4", "maxFrameVersion": "2.0.0",
                     "minApiVersion": "1", "maxApiVersion": "2"}
