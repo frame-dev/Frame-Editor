@@ -12,6 +12,7 @@ final class NativeRunner implements ProjectRunner {
         throw new IOException("Install or configure one of: "+String.join(", ",names));
     }
     private static Path cmakeRoot(Request request){
+        if(request.source().startsWith(request.projectDirectory())&&Files.isRegularFile(request.projectDirectory().resolve("CMakeLists.txt")))return request.projectDirectory();
         for(Path p=request.source().getParent();p!=null;p=p.getParent()){
             if(Files.isRegularFile(p.resolve("CMakeLists.txt")))return p;
             if(p.equals(request.projectDirectory()))break;
@@ -30,6 +31,15 @@ final class NativeRunner implements ProjectRunner {
         if(targets.size()!=1)throw new IOException("Choose the CMake executable target in Run configurations");
         return targets.iterator().next();
     }
+    static Plan tests(Request request,Tools tools)throws Exception{
+        Path root=cmakeRoot(request);
+        if(root==null)throw new IOException("CTest requires a CMake project with registered tests");
+        if(!root.toRealPath().startsWith(request.projectDirectory().toRealPath()))throw new IOException("Choose a CMake project in the open workspace");
+        var buildRequest=new Request(Mode.BUILD,request.projectDirectory(),request.source(),request.language(),"",List.of(),request.environment(),null);
+        var steps=new ArrayList<>(new NativeRunner().prepare(buildRequest,tools).commands());
+        steps.add(new Command(root,List.of(tools.executable("ctest").toString(),"--test-dir",root.resolve("build/frame-editor").toString(),"-C","Debug","--output-on-failure","--no-tests=error"),request.environment()));
+        return new Plan(steps);
+    }
     @Override public Descriptor descriptor(){
         return new Descriptor(List.of(new ProjectType("cmake-project","CMake project",List.of("CMakeLists.txt"))),
                 List.of(new ConfigTemplate("native-default","Auto-detect CMake or standalone source","",List.of(),Map.of(),"")));
@@ -44,7 +54,7 @@ final class NativeRunner implements ProjectRunner {
             String cm=tools.executable("cmake").toString();
             Path output=build.resolve("bin");
             var configure=new ArrayList<>(List.of(cm,"-S",root.toString(),"-B",build.toString(),
-                    "-DCMAKE_BUILD_TYPE=Debug","-DCMAKE_RUNTIME_OUTPUT_DIRECTORY="+output,
+                    "-DCMAKE_BUILD_TYPE=Debug","-DCMAKE_EXPORT_COMPILE_COMMANDS=ON","-DCMAKE_RUNTIME_OUTPUT_DIRECTORY="+output,
                     "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY_DEBUG="+output));
             if(windows&&!Files.isRegularFile(build.resolve("CMakeCache.txt"))
                     &&!request.environment().containsKey("CMAKE_GENERATOR")&&System.getenv("CMAKE_GENERATOR")==null

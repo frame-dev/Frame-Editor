@@ -47,6 +47,7 @@ class OfficialLanguageAuditTest {
                 assertTrue(report.contains("capabilities unknown"),pack.id());assertFalse(report.contains("Protocol: initialized"),pack.id());
                 if(Set.of("c","cpp","csharp","python").contains(pack.id()))assertFalse(editor.extensionRunners(pack.id()).isEmpty(),pack.id());
                 else assertTrue(editor.extensionRunners(pack.id()).isEmpty(),pack.id());
+                assertEquals(Set.of("c","cpp","csharp").contains(pack.id())?1:0,editor.extensionTestRunners(pack.id()).size(),pack.id());
             }
             assertTrue(editor.formatters("python").stream().anyMatch(f->f.title().contains("Ruff")));
             host.createProfile("Empty audit",false);assertTrue(host.registeredLanguageIds().isEmpty());assertTrue(editor.extensionRunners("python").isEmpty());assertTrue(editor.formatters("python").isEmpty());

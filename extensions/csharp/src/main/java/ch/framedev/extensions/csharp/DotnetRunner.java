@@ -35,6 +35,13 @@ final class DotnetRunner implements ProjectRunner {
         }
         throw new IOException("No .csproj found; choose a project in Run configurations");
     }
+    static Plan tests(Request request,Tools tools)throws Exception{
+        Path project=project(request);
+        if(!project.toRealPath().startsWith(request.projectDirectory().toRealPath()))throw new IOException("Choose a test project in the open workspace");
+        String model=Files.readString(project);
+        if(!Pattern.compile("(?i)<IsTestProject>\\s*true\\s*</IsTestProject>|Microsoft.NET.Test.Sdk|MSTest.Sdk").matcher(model).find())throw new IOException("No explicit .NET test SDK or IsTestProject marker found; select a configured test project");
+        return new Plan(List.of(new Command(project.getParent(),List.of(tools.executable("dotnet").toString(),"test",project.toString()),request.environment())));
+    }
     @Override public Descriptor descriptor(){
         return new Descriptor(List.of(new ProjectType("dotnet-project",".NET project",List.of("*.csproj","*.sln","*.slnx"))),
                 List.of(new ConfigTemplate("dotnet-default","Auto-detect .NET project","",List.of(),Map.of(),"")));

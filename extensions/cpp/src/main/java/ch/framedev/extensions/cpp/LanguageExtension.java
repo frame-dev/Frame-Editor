@@ -7,6 +7,8 @@ public final class LanguageExtension implements FrameExtension {
     public void activate(ExtensionContext context) {
         context.registerProjectRunner("c","C / CMake",java.util.EnumSet.allOf(ProjectRunner.Mode.class),new NativeRunner());
         context.registerProjectRunner("cpp","C++ / CMake",java.util.EnumSet.allOf(ProjectRunner.Mode.class),new NativeRunner());
+        context.registerProjectTestRunner("ctest-c","c","CMake C tests (CTest)",NativeRunner::tests);
+        context.registerProjectTestRunner("ctest-cpp","cpp","CMake C++ tests (CTest)",NativeRunner::tests);
         context.registerLanguageServer("c",List.of("clangd"));
         context.registerCommand("install-c","Install or configure c server",()->context.openLanguageExtensions("c"));
         context.registerLanguageServer("cpp",List.of("clangd"));

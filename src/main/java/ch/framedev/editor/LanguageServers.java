@@ -73,7 +73,8 @@ public final class LanguageServers implements AutoCloseable {
         if (file == null || command == null || command.isEmpty()) return null;
         Path workspace = root != null && file.startsWith(root) ? root : file.getParent();
         if (id.equals("java")) workspace = javaWorkspace(file, workspace);
-        if (id.equals("csharp") || id.equals("swift")) workspace = nativeProjectWorkspace(file, workspace, id);
+        if (Set.of("csharp","swift","c","cpp","kotlin","rust","go","dart","zig").contains(id)) workspace = nativeProjectWorkspace(file, workspace, id);
+        if (Set.of("c","cpp").contains(id)) command=clangdProjectCommand(command,workspace);
         if (id.equals("python")) workspace = PythonInterpreters.workspace(workspace, file);
         var key = new Key(workspace, List.copyOf(command), id.equals("python") ? id : "");
         return new Document(this,
@@ -82,23 +83,51 @@ public final class LanguageServers implements AutoCloseable {
                 file.toUri().toString(), id);
     }
 
-    /** Select the nearest native package in a mixed-language workspace, but retain an explicitly opened C# solution. */
+    /** Find the actual package/model root; never walk outside an explicitly opened ancestor workspace. */
     static Path nativeProjectWorkspace(Path file, Path workspace, String language) {
         if(language.equals("csharp") && nativeManifest(workspace,language,true))return workspace;
-        Path parent=file.getParent();
-        for(int depth=0;parent!=null&&depth<12;depth++,parent=parent.getParent()) {
-            if(nativeManifest(parent,language,false))return parent;
-            // For a directly opened file its parent may not be the project, so look above it.
+        if(Set.of("c","cpp","kotlin").contains(language)&&nativeManifest(workspace,language,true))return workspace;
+        Path parent=file.getParent(), nearest=null;
+        for(int depth=0;parent!=null&&depth<32;depth++,parent=parent.getParent()) {
+            if(!language.equals("csharp")&&nativeManifest(parent,language,true))return parent;
+            if(nearest==null&&nativeManifest(parent,language,false)){nearest=parent;if(language.equals("csharp"))return nearest;}
             if(parent.equals(workspace)&&!workspace.equals(file.getParent()))break;
         }
-        return workspace;
+        return nearest==null?workspace:nearest;
     }
-    private static boolean nativeManifest(Path root,String language,boolean solutionOnly) {
+    private static boolean nativeManifest(Path root,String language,boolean preferredOnly) {
         if(root==null||!Files.isDirectory(root))return false;
-        if(language.equals("swift"))return Files.isRegularFile(root.resolve("Package.swift"));
-        try(var files=Files.list(root)){
-            return files.filter(Files::isRegularFile).anyMatch(p->{String name=p.getFileName().toString().toLowerCase(Locale.ROOT);return name.endsWith(".sln")||name.endsWith(".slnx")||(!solutionOnly&&name.endsWith(".csproj"));});
-        }catch(java.io.IOException ignored){return false;}
+        if(language.equals("csharp")){
+            try(var files=Files.list(root)){
+                return files.filter(Files::isRegularFile).anyMatch(p->{String name=p.getFileName().toString().toLowerCase(Locale.ROOT);return name.endsWith(".sln")||name.endsWith(".slnx")||(!preferredOnly&&name.endsWith(".csproj"));});
+            }catch(java.io.IOException ignored){return false;}
+        }
+        List<String> markers=switch(language){
+            case "swift" -> List.of("Package.swift");
+            case "kotlin" -> preferredOnly?List.of("settings.gradle","settings.gradle.kts"):List.of("pom.xml","build.gradle","build.gradle.kts");
+            case "c","cpp" -> preferredOnly?List.of("compile_commands.json","build/frame-editor/compile_commands.json","build/compile_commands.json"):List.of("CMakeLists.txt","Makefile",".clangd");
+            case "rust" -> List.of("Cargo.toml");
+            case "go" -> preferredOnly?List.of("go.work"):List.of("go.mod");
+            case "dart" -> List.of("pubspec.yaml");
+            case "zig" -> List.of("build.zig");
+            default -> List.of();
+        };
+        return markers.stream().anyMatch(name->Files.isRegularFile(root.resolve(name)));
+    }
+
+    /** Use a known CMake compilation database without overriding a user-supplied clangd argument. */
+    static List<String> clangdProjectCommand(List<String> command,Path workspace){
+        if(command.stream().anyMatch(arg->arg.startsWith("--compile-commands-dir")||arg.startsWith("-compile-commands-dir")))return command;
+        String executable;
+        try{executable=Path.of(command.getFirst()).getFileName().toString().toLowerCase(Locale.ROOT);}catch(RuntimeException invalid){return command;}
+        if(!Set.of("clangd","clangd.exe").contains(executable)||Files.isRegularFile(workspace.resolve("compile_commands.json")))return command;
+        for(String directory:List.of("build/frame-editor","build")){
+            Path candidate=workspace.resolve(directory);
+            if(Files.isRegularFile(candidate.resolve("compile_commands.json"))){
+                var result=new ArrayList<>(command);result.add("--compile-commands-dir="+candidate);return List.copyOf(result);
+            }
+        }
+        return command;
     }
     // Opening a source file directly can leave the explorer inside its package or in another
     // project.

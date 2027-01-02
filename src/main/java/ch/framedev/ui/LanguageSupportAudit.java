@@ -29,9 +29,9 @@ final class LanguageSupportAudit {
         Map.entry("shellscript",entry("shell","bash-language-server","Node/npm, shell runtime; ShellCheck/shfmt are separate optional tools.","node","bash","shellcheck","shfmt")),
         Map.entry("rust",entry("rust","rust-analyzer","Rust compiler/Cargo, target SDK, toolchain and project dependencies.","rustc","cargo")),
         Map.entry("go",entry("go","gopls","Go SDK/modules; the managed server can use a Frame-local SDK.","go")),
-        Map.entry("c",entry("cpp","clangd","Compiler, system headers and compilation database; debugger/build tools separate.","clang","gcc","cl","cmake","gdb","lldb")),
-        Map.entry("cpp",entry("cpp","clangd","Compiler, system headers and compilation database; debugger/build tools separate.","clang++","g++","cl","cmake","gdb","lldb")),
-        Map.entry("csharp",entry("csharp","csharp-ls","Project .NET SDK/target framework/NuGet dependencies; debugger adapter separate.","dotnet")),
+        Map.entry("c",entry("cpp","clangd","Compiler, system headers and compilation database; CMake build exports database on supported generators. Reconnect clangd after first build. CTest requires registered tests; debugger/build tools separate.","clang","gcc","cl","cmake","gdb","lldb")),
+        Map.entry("cpp",entry("cpp","clangd","Compiler, system headers and compilation database; CMake build exports database on supported generators. Reconnect clangd after first build. CTest requires registered tests; debugger/build tools separate.","clang++","g++","cl","cmake","gdb","lldb")),
+        Map.entry("csharp",entry("csharp","csharp-ls","Project .NET SDK/target framework/NuGet dependencies; dotnet test requires an explicit test SDK/project; debugger adapter separate.","dotnet")),
         Map.entry("dart",entry("dart","Dart SDK language server","Dart SDK includes server; Flutter SDK/project dependencies are separate.","dart","flutter")),
         Map.entry("kotlin",entry("kotlin","Kotlin language server","Compatible JVM, project Gradle/Maven model; no Kotlin-specific debugger inferred.","java","gradle","mvn")),
         Map.entry("lua",entry("lua","LuaLS","Lua interpreter/LuaRocks for execution; server settings determine library analysis.","lua","luarocks")),
@@ -95,7 +95,10 @@ final class LanguageSupportAudit {
             if(additional.contains("pull diagnostics"))out.append("Pull diagnostics advertised; Frame currently observes push diagnostics, not a pull-diagnostic feature claim.\n");
             out.append("Push diagnostics: ").append(doc.area.getDocument().getLength()>262144?"current-version receipt not checked for large documents.":doc.server.diagnosticsObserved(doc.area.getText())?"notification observed for current document version (may be empty).":"not yet observed for current document version; absence is not proof of no diagnostics.").append('\n');
         }
+        if(doc!=null&&doc.server!=null)out.append("Selected language workspace: ").append(doc.server.workspaceRoot().getFileName()).append(". Project indexing success is not implied.\n");
         var runners=editor.extensionRunners(id);var formatters=editor.formatters(id);
+        var testRunners=editor.extensionTestRunners(id);
+        out.append("Extension test runners: ").append(testRunners.isEmpty()?"none registered":String.join(", ",testRunners.stream().map(ExtensionHost.RunnerEntry::title).toList())).append(".\n");
         out.append("Extension runners: ").append(runners.isEmpty()?"none registered":String.join("; ",runners.stream().map(r->r.title()+" "+new TreeSet<>(r.modes())).toList())).append(".\n");
         out.append("Extension formatters: ").append(formatters.isEmpty()?"none registered":String.join(", ",formatters.stream().map(ExtensionHost.FormatterEntry::title).toList())).append(".\n");
         out.append("Registered and advertised capabilities are not proof of project dependencies, successful requests, debugger availability, or full IDE parity. Core editor/runner fallbacks are separate.");
