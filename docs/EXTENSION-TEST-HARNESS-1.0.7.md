@@ -27,4 +27,3 @@ python -m unittest discover -s scripts -p test_extension_harness.py
 ## Native verification
 
 Exact code checkpoint 33ce19cf2e138f9b462884c103893d6c914beebf: actual CLI default suite Windows 15/15, macOS 15/15, Arch Hyprland 15/15, no failures/errors/skips. Pure Python runner safeguards 3/3 on each. Additional Windows run explicitly supplied the maintained workbench JAR (SHA-256 34277d06c0c1e012cf622dd2f1fc721a2cbfe6d094a92fae2324ea3dbf46e6ca), 15/15; actual staged fingerprinted artifact activated and disabled twice and uninstalled, command ownership checked. Cases include 329 frozen API binary signatures, old minimal API provider, current real example JARs, actual project switches and event delivery/unregistration, dirty document protection, deliberate partial activation failure cleanup and static package validation. No full CI, normal profile or publication.
-
