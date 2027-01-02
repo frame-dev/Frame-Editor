@@ -110,6 +110,26 @@ final class Views {
         if(pinned(d)!=pinned(e.documents.get(group.getComponentAt(next))))return;
         move(d,group,next);
     }
+    boolean paletteAvailable(String id){
+        var d=e.current();
+        return switch(id){
+            case "preview" -> d!=null&&previewModes.isVisible();
+            case "previewCode" -> d!=null&&previewModes.isVisible()&&activeMode!=PreviewMode.CODE;
+            case "previewOnly" -> d!=null&&previewModes.isVisible()&&activeMode!=PreviewMode.PREVIEW;
+            case "previewSide" -> d!=null&&previewModes.isVisible()&&activeMode!=PreviewMode.SIDE;
+            case "splitRight","splitDown","moveOtherGroup" -> d!=null&&(active.getTabCount()>1||split.getParent()!=null);
+            case "unsplit" -> split.getParent()!=null;
+            case "focusOtherGroup" -> (active==e.tabs?other:e.tabs).getTabCount()>0;
+            case "nextTab","previousTab" -> active.getTabCount()>1;
+            case "moveTabLeft","moveTabRight" -> {
+                if(d==null)yield false;
+                var group=group(d);int next=group.indexOfComponent(d.pane)+(id.equals("moveTabLeft")?-1:1);
+                yield next>=0&&next<group.getTabCount()&&pinned(d)==pinned(e.documents.get(group.getComponentAt(next)));
+            }
+            case "focusBreadcrumbs" -> crumbs.isShowing()&&crumbs.getComponentCount()>0;
+            default -> false;
+        };
+    }
     private void focusOtherGroup(){
         var target=active==e.tabs?other:e.tabs;
         if(target.getTabCount()==0)return;
@@ -182,6 +202,9 @@ final class Views {
         a.register("focusOtherGroup","Focus other editor group",this::focusOtherGroup);
         a.register("moveOtherGroup","Move current tab to other group",this::moveOtherGroup);
         a.register("preview", "Toggle live preview", () -> setMode(activeMode==PreviewMode.CODE?PreviewMode.SIDE:PreviewMode.CODE));
+        a.register("previewCode","Show source only",()->setMode(PreviewMode.CODE));
+        a.register("previewOnly","Show live preview only",()->setMode(PreviewMode.PREVIEW));
+        a.register("previewSide","Show source and preview side by side",()->setMode(PreviewMode.SIDE));
         a.register("icons", "File icons…", this::icons);
         a.register(
                 "clearCarets",

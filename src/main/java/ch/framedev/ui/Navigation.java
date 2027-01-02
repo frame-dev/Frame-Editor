@@ -175,6 +175,10 @@ final class Navigation {
         if(!Objects.equals(project,recentProject)){recentProject=project;back.clear();forward.clear();last=null;
             if(structure!=null)structure.clearLexicalCache();}
     }
+    boolean paletteHistoryAvailable(String id){
+        resetHistoryIfProjectChanged();
+        return id.equals("forward")?!forward.isEmpty():!back.isEmpty();
+    }
     private void recentLocations(){
         resetHistoryIfProjectChanged();
         var list=ProjectTools.list();var rows=new ArrayList<ProjectTools.Item>();var seen=new HashSet<String>();

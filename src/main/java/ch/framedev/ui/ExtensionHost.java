@@ -1335,6 +1335,19 @@ final class ExtensionHost implements AutoCloseable {
     @FunctionalInterface
     private interface ProfileChange { void run() throws IOException; }
 
+    boolean paletteProfileAvailable(){return profiles!=null&&profiles.names().size()>1;}
+    boolean paletteUpdatesAvailable(){return profiles!=null&&!updateRunning;}
+    void chooseProfile(){
+        if(profiles==null||profiles.names().size()<2)return;
+        Object selected=JOptionPane.showInputDialog(editor,"Select active extension profile","Switch profile",
+                JOptionPane.PLAIN_MESSAGE,null,profiles.names().toArray(String[]::new),profiles.active());
+        if(selected instanceof String name&&!name.equals(profiles.active()))
+            try{selectProfile(name);}catch(IOException failure){editor.error(failure);}
+    }
+    void browseOfficial(){
+        if(profiles==null){show();return;}
+        OfficialExtensionBrowser.show(editor,this,directory,()->{});
+    }
     void show() {
         if (profiles == null) {
             try { profiles = ExtensionProfiles.open(directory); reconcile(); if(!profiles.preferences().isEmpty())editor.reload(); }

@@ -13,50 +13,30 @@ import java.util.List;
 /** A keyboard-first view of the live action registry, including extension commands. */
 final class CommandPalette {
     record Command(String id, String name, String category, String shortcut, Action action) {
-        String searchable() { return name + " " + category + " " + id + " " + shortcut + " " + aliases(id); }
+        String description(){
+            var entry=PaletteCatalog.entry(id);
+            return entry==null?Objects.toString(action.getValue(Action.SHORT_DESCRIPTION),"Extension command"):entry.description();
+        }
+        String searchable() { return name + " " + category + " " + id + " " + shortcut + " " + aliases(id)+" "+description(); }
     }
 
     private final Editor editor;
     private final Deque<String> recent = new ArrayDeque<>();
+    private String recentProfile;
     CommandPalette(Editor editor) { this.editor = editor; }
 
     List<Command> commands() {
-        Map<String, String> categories = new HashMap<>();
-        var menus = editor.config.layout.group("menus");
-        for (String category : menus.data().keySet())
-            for (String id : menus.list(category)) categories.putIfAbsent(id, category);
         return editor.actions.entrySet().stream()
-                .filter(entry -> !entry.getKey().equals("palette") && entry.getValue().isEnabled())
-                .map(entry -> new Command(entry.getKey(), String.valueOf(entry.getValue().getValue(Action.NAME))
-                        .replaceFirst("\\.$", ""), categories.getOrDefault(entry.getKey(),
-                        entry.getKey().startsWith("extension.") ? "Extension" : "Commands"),
-                        Workspace.shortcut(entry.getValue()), entry.getValue()))
-                .toList();
+                .filter(entry -> PaletteCatalog.known(entry.getKey()) && entry.getValue().isEnabled()
+                        && PaletteCatalog.available(editor,entry.getKey()))
+                .map(entry -> {
+                    String id=entry.getKey();var metadata=PaletteCatalog.entry(id);var action=entry.getValue();
+                    return new Command(id,metadata==null?Objects.toString(action.getValue(Action.NAME),id):metadata.title(),
+                            metadata==null?"Extension":metadata.category(),Workspace.shortcut(action),action);
+                }).toList();
     }
 
-    private static final Map<String,String> ALIASES=Map.ofEntries(
-            Map.entry("quickOpen","quick open search everywhere find file go to file open file by name"),
-            Map.entry("searchProject","find in files find text search workspace project search ripgrep"),
-            Map.entry("find","find replace search in file"),
-            Map.entry("git","source control version control scm diff stage unstage branches commit history"),
-            Map.entry("definition","jump to definition goto"),Map.entry("implementation","jump to implementation implementations"),
-            Map.entry("references","find usages usages references"),
-            Map.entry("renameSymbol","refactor rename identifier symbol"),
-            Map.entry("format","format code reformat beautify pretty print"),
-            Map.entry("formatWith","choose formatter format using"),
-            Map.entry("refreshDependencies","reload project sync dependencies maven gradle"),
-            Map.entry("forceRefreshDependencies","force reload dependencies repair packages"),
-            Map.entry("cleanWorkspace","clear cache clean reindex rebuild index"),
-            Map.entry("extensions","plugins add ons marketplace install extension"),
-            Map.entry("debug","debugger breakpoint step run debug"),
-            Map.entry("testExplorer","tests test runner junit pytest"),
-            Map.entry("runConfig","launch configurations run settings"),
-            Map.entry("runProject","launch project build run"),
-            Map.entry("servers","lsp language servers configure language"),
-            Map.entry("recent","recent projects open workspace"),
-            Map.entry("newTerminal","shell console terminal"),
-            Map.entry("checkUpdates","update editor upgrade version"));
-    static String aliases(String id){return ALIASES.getOrDefault(id,"");}
+    static String aliases(String id){var metadata=PaletteCatalog.entry(id);return metadata==null?"":metadata.aliases();}
     static final int NONE=Integer.MAX_VALUE;
     private static final java.util.regex.Pattern MARKS=java.util.regex.Pattern.compile("\\p{M}+");
     private static final java.util.regex.Pattern CAMEL=java.util.regex.Pattern.compile("([\\p{Ll}\\d])([\\p{Lu}])");
@@ -130,14 +110,26 @@ final class CommandPalette {
                 .map(Ranked::command).toList();
     }
 
-    List<String> recent(){return List.copyOf(recent);}
+    List<String> recent(){
+        String profile=editor.profileName();
+        if(!Objects.equals(profile,recentProfile)){recent.clear();recentProfile=profile;}
+        return List.copyOf(recent);
+    }
+    private boolean current(Command selected){
+        return selected!=null&&editor.actions.get(selected.id)==selected.action&&selected.action.isEnabled()
+                &&PaletteCatalog.available(editor,selected.id);
+    }
     boolean invoke(Command selected){
-        if(selected==null||editor.actions.get(selected.id)!=selected.action||!selected.action.isEnabled())return false;
-        recent.remove(selected.id);recent.addFirst(selected.id);
-        while(recent.size()>24)recent.removeLast();
+        if(!current(selected))return false;
+        String profile=editor.profileName();var document=editor.current();var project=editor.selectedProjectDirectory();
         SwingUtilities.invokeLater(()->{
-            if(editor.actions.get(selected.id)==selected.action&&selected.action.isEnabled())
+            if(Objects.equals(profile,editor.profileName())&&document==editor.current()
+                    &&Objects.equals(project,editor.selectedProjectDirectory())&&current(selected)){
+                recent();
+                recent.remove(selected.id);recent.addFirst(selected.id);
+                while(recent.size()>24)recent.removeLast();
                 selected.action.actionPerformed(new ActionEvent(editor,ActionEvent.ACTION_PERFORMED,selected.id));
+            }
         });return true;
     }
 
@@ -146,10 +138,12 @@ final class CommandPalette {
         var panel = new JPanel(new BorderLayout(0, 8));
         panel.setBorder(BorderFactory.createEmptyBorder(px(12), px(12), px(12), px(12)));
         var field = new JTextField();
-        field.putClientProperty("JTextField.placeholderText", "Commands, aliases, category or shortcut");
+        field.putClientProperty("JTextField.placeholderText", "Commands, descriptions, aliases, category or shortcut");
+        field.setName("commandPaletteSearch");
         field.getAccessibleContext().setAccessibleName("Search commands");
         var list = new JList<Command>();
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        list.setName("commandPaletteResults");
         list.setFixedCellHeight(px(32));
         list.getAccessibleContext().setAccessibleName("Available commands");
         var row = new DockStyle.Row();
@@ -159,25 +153,43 @@ final class CommandPalette {
             row.name.setText(command.category + "  >  " + command.name);
             row.name.putClientProperty("html.disable",true);row.detail.putClientProperty("html.disable",true);
             row.detail.setText(command.shortcut);
+            row.setToolTipText(command.description());
             row.name.setForeground(selected ? source.getSelectionForeground() : source.getForeground());
             var muted = UIManager.getColor("Frame.muted");
             row.detail.setForeground(selected ? source.getSelectionForeground() : muted == null ? source.getForeground() : muted);
             return row;
         });
         var info = Workspace.label("", 12, Font.PLAIN);
+        var description=Workspace.label("",12,Font.PLAIN);
+        description.setName("commandPaletteDescription");
+        description.putClientProperty("html.disable",true);
+        description.getAccessibleContext().setAccessibleName("Selected command description");
+        var lastMatches=new ArrayList<Command>();
+        var lastQuery=new String[]{null};
+        Runnable selectedDescription=()->{
+            var selected=list.getSelectedValue();String text=selected==null?"":selected.description();
+            description.setText(text);description.setToolTipText(text);
+        };
+        list.addListSelectionListener(event->selectedDescription.run());
         Runnable refresh = () -> {
             var old=list.getSelectedValue();
-            var matches = filter(commands(), field.getText(), recent());
-            list.setListData(matches.toArray(Command[]::new));
-            if (!matches.isEmpty()){
-                if(old!=null&&matches.contains(old)&&field.getText().isBlank())list.setSelectedValue(old,true);
-                else list.setSelectedIndex(0);
+            var query=field.getText();
+            var matches=filter(commands(),query,recent());
+            boolean changedQuery=!Objects.equals(lastQuery[0],query);
+            if(!lastMatches.equals(matches)||changedQuery){
+                lastMatches.clear();lastMatches.addAll(matches);lastQuery[0]=query;
+                list.setListData(matches.toArray(Command[]::new));
+                if(!matches.isEmpty()){
+                    if(!changedQuery&&old!=null&&matches.contains(old))list.setSelectedValue(old,true);
+                    else list.setSelectedIndex(0);
+                }
             }
-            info.setText(matches.isEmpty() ? "No matching commands" : matches.size() + " commands  ·  ↑ ↓ select  ·  Enter run  ·  Esc close");
+            selectedDescription.run();
+            info.setText(matches.isEmpty()?"No matching commands":matches.size()+" commands  |  Arrow keys select  |  Enter run  |  Esc close");
         };
         Runnable accept = () -> {
             var selected = list.getSelectedValue();
-            if(invoke(selected))dialog.dispose();
+            if(invoke(selected))dialog.dispose();else refresh.run();
         };
         field.getDocument().addDocumentListener(new DocumentListener() {
             public void insertUpdate(DocumentEvent e) { refresh.run(); }
@@ -214,7 +226,8 @@ final class CommandPalette {
         });
         panel.add(field, BorderLayout.NORTH);
         panel.add(new JScrollPane(list));
-        panel.add(info, BorderLayout.SOUTH);
+        var footer=new JPanel(new BorderLayout(0,4));footer.add(description,BorderLayout.NORTH);footer.add(info,BorderLayout.SOUTH);
+        panel.add(footer, BorderLayout.SOUTH);
         dialog.setContentPane(panel);
         dialog.setSize(Math.max(240, Math.min(660, editor.getWidth())), Math.max(180, Math.min(420, editor.getHeight())));
         dialog.getRootPane().registerKeyboardAction(e -> dialog.dispose(), KeyStroke.getKeyStroke("ESCAPE"),
@@ -222,6 +235,7 @@ final class CommandPalette {
         dialog.setLocationRelativeTo(editor);
         refresh.run();
         SwingUtilities.invokeLater(field::requestFocusInWindow);
-        dialog.setVisible(true);
+        var liveRefresh=new javax.swing.Timer(600,event->refresh.run());
+        liveRefresh.start();try{dialog.setVisible(true);}finally{liveRefresh.stop();dialog.dispose();}
     }
 }

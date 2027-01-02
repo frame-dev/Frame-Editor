@@ -28,6 +28,17 @@ final class ProjectRunners {
         try{return Files.isRegularFile(selectionPath(canonical(editor.projectDirectory())));}
         catch(IOException|RuntimeException ex){return false;}
     }
+    /** Empty means no configured runner; false means the stored selection is stale or incompatible. */
+    Optional<Boolean> paletteConfiguredSupports(ProjectRunner.Mode mode){
+        try{
+            Path root=canonical(editor.projectDirectory());
+            if(!Files.isRegularFile(selectionPath(root)))return Optional.empty();
+            Selection configured=selection(root);if(configured==null||configured.source()==null)return Optional.of(false);
+            Path candidate=root.resolve(configured.source()).normalize();
+            if(!Files.isRegularFile(candidate)||!within(root,candidate))return Optional.of(false);
+            return Optional.of(editor.allExtensionRunners().stream().anyMatch(r->r.id().equals(configured.runnerId())&&r.modes().contains(mode)));
+        }catch(IOException|RuntimeException failure){return Optional.of(false);}
+    }
     private Selection selection(Path root)throws IOException{
         Path file=selectionPath(root);
         if(!Files.isRegularFile(file))return null;

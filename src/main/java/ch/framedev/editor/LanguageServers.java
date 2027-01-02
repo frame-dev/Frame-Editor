@@ -272,6 +272,23 @@ public final class LanguageServers implements AutoCloseable {
         CompletableFuture.allOf(SHUTDOWNS.toArray(CompletableFuture[]::new)).get(20, TimeUnit.SECONDS);
     }
 
+    /** Read-only palette eligibility based on the current transport's advertised server support. */
+    public enum SemanticOperation { DEFINITION, DECLARATION, TYPE_DEFINITION, IMPLEMENTATION, REFERENCES, RENAME, CODE_ACTION }
+    private static boolean advertised(org.eclipse.lsp4j.jsonrpc.messages.Either<Boolean,?> capability){
+        return capability!=null&&(capability.isRight()?capability.getRight()!=null:Boolean.TRUE.equals(capability.getLeft()));
+    }
+    static Set<SemanticOperation> advertisedOperations(ServerCapabilities caps){
+        var result=EnumSet.noneOf(SemanticOperation.class);
+        if(advertised(caps.getDefinitionProvider()))result.add(SemanticOperation.DEFINITION);
+        if(advertised(caps.getDeclarationProvider()))result.add(SemanticOperation.DECLARATION);
+        if(advertised(caps.getTypeDefinitionProvider()))result.add(SemanticOperation.TYPE_DEFINITION);
+        if(advertised(caps.getImplementationProvider()))result.add(SemanticOperation.IMPLEMENTATION);
+        if(advertised(caps.getReferencesProvider()))result.add(SemanticOperation.REFERENCES);
+        if(advertised(caps.getRenameProvider()))result.add(SemanticOperation.RENAME);
+        if(advertised(caps.getCodeActionProvider()))result.add(SemanticOperation.CODE_ACTION);
+        return Set.copyOf(result);
+    }
+
     public static final class Document implements AutoCloseable {
         private final LanguageServers owner;
         private final Session session;
@@ -308,6 +325,10 @@ public final class LanguageServers implements AutoCloseable {
             return current == null || !current.ready ? -1 : current.generation;
         }
         public boolean available() { return !closed && !session.stopped; }
+        public boolean supports(SemanticOperation operation){
+            var connection=session.connection;
+            return available()&&connection!=null&&connection.ready&&connection.semanticOperations.contains(operation);
+        }
         boolean smartCompletionContexts(){return session.jdt();}
         Set<String> completionTriggers(){
             var connection=session.connection;
@@ -600,6 +621,7 @@ public final class LanguageServers implements AutoCloseable {
         volatile boolean ready;
         boolean incremental, prepareRename, workspaceSymbols, resolveCodeActions;
         Set<String> completionTriggers=Set.of();
+        Set<SemanticOperation> semanticOperations=Set.of();
 
         Connection(long generation, Process process) {
             this.generation = generation;
@@ -1026,6 +1048,7 @@ public final class LanguageServers implements AutoCloseable {
                 CompletableFuture.anyOf(initialize, child.dead).get(30, TimeUnit.SECONDS);
                 if (!isCurrent(child)) return null;
                 var capabilities = initialize.get().getCapabilities();
+                child.semanticOperations=advertisedOperations(capabilities);
                 var completionOptions=capabilities.getCompletionProvider();
                 if(jdt && completionOptions!=null && completionOptions.getTriggerCharacters()!=null)
                     child.completionTriggers=Set.copyOf(completionOptions.getTriggerCharacters());

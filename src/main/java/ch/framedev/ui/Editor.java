@@ -277,6 +277,9 @@ public class Editor extends JFrame {
             explorer.focusTree();
         });
         actions.register("extensions", "Extensions", extensions::show);
+        actions.register("switchProfile","Switch extension profile…",extensions::chooseProfile);
+        actions.register("browseExtensions","Browse official extensions…",extensions::browseOfficial);
+        actions.register("checkExtensionUpdates","Check extension updates",()->extensions.checkOfficialUpdates(true));
         actions.register("recent", "Recent projects…", sessions::choose);
         actions.register("new", "New", () -> open(null));
         actions.register(
@@ -865,6 +868,8 @@ public class Editor extends JFrame {
         terminals.run(d.path, runner);
     }
 
+    boolean paletteProfileAvailable(){return extensions.paletteProfileAvailable();}
+    boolean paletteExtensionUpdatesAvailable(){return extensions.paletteUpdatesAvailable();}
     String profileName(){return extensions.activeProfileOrDefault();}
     ch.framedev.config.ProfilePreferences profilePreferences(){return extensions.profilePreferences();}
     void saveProfilePreferences(String profile,ch.framedev.config.ProfilePreferences original,ch.framedev.config.ProfilePreferences edited)throws IOException{
