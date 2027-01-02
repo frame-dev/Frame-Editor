@@ -39,4 +39,4 @@ The optional extension object uses the extension's declared owner ID and setting
 
 ## Verification (1.0.6)
 
-Windows: six focused tests passed, no failures or skips. Included strict JSON and extension data round trips, rejection of invalid/duplicate/sensitive fields, no-overwrite export, active-profile/trust preservation, stale extension setting review rejection, and the real profile manager export/preview/file selection/import flow. Native macOS and Arch Hyprland verification pending.
+Windows: six focused tests passed, no failures or skips. Included strict JSON and extension data round trips, rejection of invalid/duplicate/sensitive fields, no-overwrite export, active-profile/trust preservation, stale extension setting review rejection, and the real profile manager export/preview/file selection/import flow. Native macOS: 6/6 passed (11.842 s); Arch Hyprland: 6/6 passed (16.350 s), both on exact code d93a8ae, no failures or skips. Actual profile-manager file chooser, export preview and inactive import succeeded on all three systems. Full GitHub validation follows accepted preview.
