@@ -4,6 +4,7 @@ import static ch.framedev.config.InterfaceScale.px;
 
 import ch.framedev.config.Yaml;
 import ch.framedev.extensions.ExtensionSetting;
+import ch.framedev.extensions.ExtensionSettingsSchema;
 import javax.swing.*;
 import java.awt.*;
 import java.io.*;
@@ -16,7 +17,49 @@ import java.util.function.BooleanSupplier;
 /** Frame-owned declarative settings UI and atomic per-owner storage, independent of profiles. */
 final class ExtensionSettings {
     private static final int LIMIT = 512 * 1024;
-    record Owner(String id, String name, List<ExtensionSetting<?>> schema) {}
+    record Owner(String id, String name, List<ExtensionSetting<?>> schema, int version) {
+        Owner(String id,String name,List<ExtensionSetting<?>> schema){this(id,name,schema,0);}
+    }
+    private static final String VERSION="@schema";
+    private static int version(Properties p)throws IOException {
+        try { int v=Integer.parseInt(p.getProperty(VERSION,"0")); if(v<0)throw new NumberFormatException();return v; }
+        catch(NumberFormatException ex){throw new IOException("Invalid extension settings version");}
+    }
+    private static void write(Path path,Properties p)throws IOException {
+        var bytes=new ByteArrayOutputStream();p.store(bytes,"Frame extension settings");
+        if(bytes.size()>LIMIT)throw new IOException("Extension settings too large");
+        Sessions.write(path,bytes.toString(StandardCharsets.ISO_8859_1));
+    }
+    private static Properties checked(Path path,int expected)throws IOException {
+        var p=load(path);
+        if(version(p)!=expected)throw new IOException("Extension settings schema differs; migration required");
+        return p;
+    }
+    static synchronized void migrate(String owner,ExtensionSettingsSchema schema)throws IOException {
+        Path path=file(owner);var p=load(path);int old=version(p);
+        if(old>schema.version())throw new IOException("Extension settings downgrade refused");
+        boolean alreadyCurrent=old==schema.version();
+        if(p.isEmpty()) { p.setProperty(VERSION,Integer.toString(schema.version()));write(path,p);return; }
+        while(old<schema.version()){
+            int step=old;
+            var migration=schema.migrations().stream().filter(m->m.fromVersion()==step).findFirst()
+                    .orElseThrow(()->new IOException("Missing extension settings migration from "+step));
+            for(var entry:migration.renames().entrySet()){
+                if(ch.framedev.config.PortableProfile.sensitiveName(entry.getKey())||
+                        ch.framedev.config.PortableProfile.sensitiveName(entry.getValue()))
+                    throw new IOException("Sensitive setting rename refused");
+                if(p.containsKey(entry.getValue()))throw new IOException("Migration target already exists");
+                if(p.containsKey(entry.getKey()))p.setProperty(entry.getValue(),(String)p.remove(entry.getKey()));
+            }
+            migration.removals().forEach(p::remove);old++;
+        }
+        for(var field:schema.fields()){
+            String raw=p.getProperty(field.id());
+            if(raw!=null)try{field.parse(raw);}catch(IllegalArgumentException invalid){throw new IOException("Invalid migrated setting: "+field.id());}
+        }
+        // Unlisted old fields stay private and inaccessible, rather than being implicitly exported.
+        if(!alreadyCurrent){p.setProperty(VERSION,Integer.toString(schema.version()));write(path,p);}
+    }
     private static Path file(String owner) throws IOException {
         Path root = Yaml.HOME.resolve("extension-data");
         Files.createDirectories(root);
@@ -40,15 +83,18 @@ final class ExtensionSettings {
         return p;
     }
     static synchronized <T> T read(String owner, ExtensionSetting<T> field) throws IOException {
-        String saved = load(file(owner)).getProperty(field.id());
+        return read(owner,field,0);
+    }
+    static synchronized <T> T read(String owner, ExtensionSetting<T> field,int version) throws IOException {
+        String saved = checked(file(owner),version).getProperty(field.id());
         if (saved == null) return field.defaultValue();
-        try { return field.parse(saved); } catch (IllegalArgumentException oldSchema) { return field.defaultValue(); }
+        try { return field.parse(saved); } catch (IllegalArgumentException oldSchema) { if(version!=0)throw new IOException("Invalid versioned setting: "+field.id());return field.defaultValue(); }
     }
     static synchronized void save(Owner owner, Map<String,String> values) throws IOException {
         if (!values.keySet().equals(new HashSet<>(owner.schema().stream().map(ExtensionSetting::id).toList())))
             throw new IllegalArgumentException("Incomplete extension settings");
         Path path = file(owner.id());
-        var p = load(path);
+        var p = checked(path,owner.version());
         for (var field : owner.schema()) p.setProperty(field.id(), field.parse(values.get(field.id())).toString());
         // Properties.store(Writer) emits Unicode; use escaped byte encoding for Properties.load(InputStream).
         var bytes = new ByteArrayOutputStream();
@@ -57,6 +103,7 @@ final class ExtensionSettings {
         Sessions.write(path, bytes.toString(StandardCharsets.ISO_8859_1));
     }
 
+    static boolean canTransfer(Owner owner, ExtensionSetting<?> field){return owner.version()==0 && canTransfer(field);}
     static boolean canTransfer(ExtensionSetting<?> field){
         return ch.framedev.config.PortableProfile.portableExtensionId(field.id())
                 && !ch.framedev.config.PortableProfile.sensitiveName(field.label())
@@ -64,8 +111,8 @@ final class ExtensionSettings {
     }
     static synchronized Map<String,Object> capturePortable(Owner owner) throws IOException{
         var values=new LinkedHashMap<String,Object>();
-        var saved=load(file(owner.id()));
-        for(var field:owner.schema())if(canTransfer(field)){
+        var saved=checked(file(owner.id()),owner.version());
+        for(var field:owner.schema())if(canTransfer(owner,field)){
             String raw=saved.getProperty(field.id());
             Object value=field.defaultValue();
             if(raw!=null)try{value=field.parse(raw);}catch(IllegalArgumentException obsolete){/* Older schema uses default. */}
@@ -76,7 +123,7 @@ final class ExtensionSettings {
     static Map<String,ExtensionSetting<?>> validatePortable(Owner owner,Map<String,Object> values){
         var fields=new LinkedHashMap<String,ExtensionSetting<?>>();
         for(var entry:values.entrySet()){
-            var field=owner.schema().stream().filter(f->f.id().equals(entry.getKey())&&canTransfer(f)).findFirst()
+            var field=owner.schema().stream().filter(f->f.id().equals(entry.getKey())&&canTransfer(owner,f)).findFirst()
                     .orElseThrow(()->new IllegalArgumentException("Extension setting is missing or not portable."));
             var value=entry.getValue();
             if((field.kind()==ExtensionSetting.Kind.BOOLEAN&&!(value instanceof Boolean))||
@@ -89,7 +136,7 @@ final class ExtensionSettings {
     /** One explicitly reviewed owner at a time; untouched settings are preserved. Does not activate anything. */
     static synchronized void applyPortable(Owner owner,Map<String,Object> values,Map<String,Object> expected)throws IOException{
         var fields=validatePortable(owner,values);
-        var path=file(owner.id());var saved=load(path);
+        var path=file(owner.id());var saved=checked(path,owner.version());
         for(var field:fields.values()){
             String raw=saved.getProperty(field.id());
             Object current=raw==null?field.defaultValue():field.parse(raw);
@@ -107,7 +154,7 @@ final class ExtensionSettings {
         var fields = new LinkedHashMap<ExtensionSetting<?>,JComponent>();
         int row = 0;
         for (var setting : owner.schema()) {
-            Object value = read(owner.id(), setting);
+            Object value = read(owner.id(), setting,owner.version());
             JComponent input = switch (setting.kind()) {
                 case BOOLEAN -> new JCheckBox("", (Boolean)value);
                 case CHOICE -> {

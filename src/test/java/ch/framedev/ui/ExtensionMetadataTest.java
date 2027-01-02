@@ -16,6 +16,18 @@ class ExtensionMetadataTest {
     private static String props(String id,String version){
         return "id="+id+"\nversion="+version+"\nauthor=Frame Dev\nminFrameVersion=1.0.2\nmaxFrameVersion=2.0.0\nminApiVersion=1\nmaxApiVersion=2\n";
     }
+    @Test void manifestPrerequisitesAreDeclarativeAndFailClosed(@TempDir Path dir)throws Exception {
+        var metadata=ExtensionMetadata.read(jar(dir.resolve("prerequisite.jar"),props("sample","1.1.0")+
+                "platforms=windows,linux\narchitectures=x86_64\nminJavaVersion=25\nrequiresCapabilities=settings.versioned-private:1\ndeclaresCapabilities=sample.format\n"));
+        assertEquals(Set.of("sample.format"),metadata.declaredCapabilities());
+        assertTrue(metadata.prerequisiteFailure("windows","x86_64",25,ExtensionHostCapabilities.CURRENT).isEmpty());
+        assertTrue(metadata.prerequisiteFailure("macos","x86_64",25,ExtensionHostCapabilities.CURRENT).isPresent());
+        assertTrue(metadata.prerequisiteFailure("linux","aarch64",25,ExtensionHostCapabilities.CURRENT).isPresent());
+        assertTrue(metadata.prerequisiteFailure("linux","x86_64",24,ExtensionHostCapabilities.CURRENT).isPresent());
+        assertTrue(metadata.prerequisiteFailure("linux","x86_64",25,ch.framedev.extensions.ExtensionCapabilities.unknown()).isPresent());
+        assertThrows(java.io.IOException.class,()->ExtensionMetadata.requireCompatible(jar(dir.resolve("future.jar"),props("sample","1.1.0")+"minJavaVersion=999\n")));
+        assertThrows(java.io.IOException.class,()->ExtensionMetadata.read(jar(dir.resolve("invalid-platform.jar"),props("sample","1.1.0")+"platforms=windows,unknown\n")));
+    }
     @Test void compatibilityBoundsAndLegacy(@TempDir Path dir)throws Exception{
         var metadata=ExtensionMetadata.read(jar(dir.resolve("new.jar"),props("sample","1.1.0")));
         assertTrue(metadata.compatible("1.0.2",1));assertFalse(metadata.compatible("1.0.1",1));assertFalse(metadata.compatible("2.0.0",1));assertFalse(metadata.compatible("1.0.2",2));
@@ -33,7 +45,7 @@ class ExtensionMetadataTest {
         Path good=jar(dir.resolve("good.jar"),props("frame-python-lsp","1.1.0").replace("minFrameVersion=1.0.2","minFrameVersion=0.0.0"));
         assertTrue(OfficialExtensionUpdates.compatibleUpdate(previous,good,asset));
     }
-    @Test void indexMatchesOfficialAssetAndFiltersCompatibility(){
+    @Test void indexMatchesOfficialAssetAndFiltersCompatibility()throws Exception{
         String asset="frame-python-lsp.jar",hash="a".repeat(64);
         var release=new OfficialExtensionUpdates.Release(Instant.EPOCH,Map.of(asset,new OfficialExtensionUpdates.Asset(asset,hash,URI.create("https://example.invalid/release"))));
         String body="""
@@ -41,6 +53,9 @@ class ExtensionMetadataTest {
                 """.replace("HASH",hash);
         var indexed=assertDoesNotThrow(()->OfficialExtensionUpdates.parseIndex(com.google.gson.JsonParser.parseString(body).getAsJsonObject(),release)).get("frame-python-lsp");
         assertTrue(OfficialExtensionUpdates.newerCompatible(indexed,null,"1.0.2"));
+        var constrained=com.google.gson.JsonParser.parseString(body).getAsJsonObject();
+        constrained.getAsJsonArray("extensions").get(0).getAsJsonObject().addProperty("minJavaVersion","999");
+        assertFalse(OfficialExtensionUpdates.newerCompatible(OfficialExtensionUpdates.parseIndex(constrained,release).get("frame-python-lsp"),null,"1.0.2"));
         assertFalse(OfficialExtensionUpdates.newerCompatible(indexed,null,"2.0.0"));
         assertFalse(OfficialExtensionUpdates.newerCompatible(indexed,indexed.metadata(),"1.0.2"));
         assertThrows(java.io.IOException.class,()->OfficialExtensionUpdates.parseIndex(com.google.gson.JsonParser.parseString(body.replace(hash,"b".repeat(64))).getAsJsonObject(),release));

@@ -489,11 +489,24 @@ final class ExtensionHost implements AutoCloseable {
                     throw new IOException("Unsupported extension API or invalid extension ID");
                 String settingsOwnerId = plugin.id();
                 var schema = new LinkedHashMap<String,ExtensionSetting<?>>();
+                var schemaVersion = new int[1];
                 plugin.activate(new ExtensionContext() {
                     @Override public ExtensionCapabilities capabilities() { lifetime.check(); return ExtensionHostCapabilities.CURRENT; }
+                    public void registerSettingsSchema(ExtensionSettingsSchema declaration) throws IOException {
+                        requireUi();
+                        if(!lifetime.initializing || !schema.isEmpty() || schemaVersion[0]!=0)
+                            throw new IllegalStateException("Register exactly one schema before declaring settings");
+                        Objects.requireNonNull(declaration);
+                        if(stagedSettings.stream().anyMatch(o->o.id().equals(settingsOwnerId))
+                                || settingOwners.values().stream().flatMap(List::stream).anyMatch(o->o.id().equals(settingsOwnerId)))
+                            throw new IOException("Duplicate settings owner");
+                        ExtensionSettings.migrate(settingsOwnerId,declaration);
+                        schemaVersion[0]=declaration.version();
+                        declaration.fields().forEach(field->schema.put(field.id(),field));
+                    }
                     public void registerSetting(ExtensionSetting<?> setting) {
                         requireUi();
-                        if (!lifetime.initializing) throw new IllegalStateException("Register settings during activation");
+                        if (!lifetime.initializing || schemaVersion[0]!=0) throw new IllegalStateException("Register legacy settings during activation");
                         Objects.requireNonNull(setting);
                         if (schema.size() >= 64 || schema.putIfAbsent(setting.id(),setting) != null)
                             throw new IllegalArgumentException("Duplicate or excessive extension setting: "+setting.id());
@@ -520,7 +533,7 @@ final class ExtensionHost implements AutoCloseable {
                     public <T> T settingValue(ExtensionSetting<T> setting) throws IOException {
                         lifetime.check();
                         if (schema.get(setting.id()) != setting) throw new IllegalArgumentException("Setting not registered by this extension");
-                        return ExtensionSettings.read(settingsOwnerId,setting);
+                        return ExtensionSettings.read(settingsOwnerId,setting,schemaVersion[0]);
                     }
                     public Path projectFolder() { lifetime.check(); return editor.selectedProjectDirectory(); }
                     public Optional<Path> activeFile() { lifetime.check(); return Optional.ofNullable(editor.current()).map(d -> d.path); }
@@ -1076,7 +1089,7 @@ final class ExtensionHost implements AutoCloseable {
                     if (stagedSettings.stream().anyMatch(o->o.id().equals(settingsOwnerId))
                             || settingOwners.values().stream().flatMap(List::stream).anyMatch(o->o.id().equals(settingsOwnerId)))
                         throw new IOException("Duplicate settings owner: "+plugin.id());
-                    stagedSettings.add(new ExtensionSettings.Owner(settingsOwnerId,plugin.name(),List.copyOf(schema.values())));
+                    stagedSettings.add(new ExtensionSettings.Owner(settingsOwnerId,plugin.name(),List.copyOf(schema.values()),schemaVersion[0]));
                 }
             }
             if (plugins.isEmpty()) throw new IOException("No extension provider found");

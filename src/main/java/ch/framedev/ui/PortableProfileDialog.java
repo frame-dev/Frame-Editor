@@ -46,7 +46,7 @@ final class PortableProfileDialog {
     }
     static void exportProfile(Window parent,Editor editor,String profile,java.util.List<ExtensionSettings.Owner> owners)throws IOException {
         var theme=new JCheckBox("Theme",true);var prefs=new JCheckBox("Editor preferences",true);var keys=new JCheckBox("Keyboard shortcuts",true);
-        var selectedOwners=new JList<>(owners.stream().filter(o->o.schema().stream().anyMatch(ExtensionSettings::canTransfer)).map(ExtensionSettings.Owner::id).toArray(String[]::new));
+        var selectedOwners=new JList<>(owners.stream().filter(o->o.schema().stream().anyMatch(f->ExtensionSettings.canTransfer(o,f))).map(ExtensionSettings.Owner::id).toArray(String[]::new));
         selectedOwners.setVisibleRowCount(3);selectedOwners.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
         selectedOwners.getAccessibleContext().setAccessibleName("Optional compatible extension settings owners");
         var name=new JTextField(profile,24);

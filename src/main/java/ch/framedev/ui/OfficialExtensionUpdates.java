@@ -49,9 +49,11 @@ final class OfficialExtensionUpdates {
                 String name=e.get("asset").getAsString(),hash=e.get("sha256").getAsString();
                 Asset asset=release.assets().get(name);
                 if(asset==null||!id.equals(identity(name))||!hash.equals(asset.hash()))throw new IllegalArgumentException("Extension index asset/hash mismatch: "+id);
-                var m=new ExtensionMetadata(id,e.get("version").getAsString(),e.get("author").getAsString(),e.get("minFrameVersion").getAsString(),e.get("maxFrameVersion").getAsString(),e.get("minApiVersion").getAsInt(),e.get("maxApiVersion").getAsInt());
-                if(m.author().isBlank()||ExtensionMetadata.compare(m.minFrameVersion(),m.maxFrameVersion())>=0||m.minApiVersion()<1||m.maxApiVersion()<=m.minApiVersion())throw new IllegalArgumentException("Invalid indexed compatibility");
-                ExtensionMetadata.compare(m.version(),m.version());
+                var props=new Properties();
+                for(String key:List.of("id","version","author","minFrameVersion","maxFrameVersion","minApiVersion","maxApiVersion",
+                        "platforms","architectures","minJavaVersion","requiresCapabilities","declaresCapabilities"))
+                    if(e.has(key))props.setProperty(key,e.get(key).getAsString());
+                var m=ExtensionMetadata.parse(props);
                 if(result.put(id,new Indexed(m,asset))!=null)throw new IllegalArgumentException("Duplicate extension identity "+id);
             }
             return Map.copyOf(result);

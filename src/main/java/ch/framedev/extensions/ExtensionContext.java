@@ -171,6 +171,8 @@ public interface ExtensionContext {
     default Path dataDirectory() throws java.io.IOException { throw new UnsupportedOperationException(); }
     default Optional<String> readSetting(String key) throws java.io.IOException { throw new UnsupportedOperationException(); }
     default void writeSetting(String key,String value) throws java.io.IOException { throw new UnsupportedOperationException(); }
+    /** Register a private, versioned typed schema during activation; incompatible migration fails closed. */
+    default void registerSettingsSchema(ExtensionSettingsSchema schema) throws java.io.IOException { throw new UnsupportedOperationException("Versioned settings unavailable"); }
     /** Register a typed setting during activation; Frame renders the settings form. */
     default void registerSetting(ExtensionSetting<?> setting) { throw new UnsupportedOperationException("Structured settings unavailable"); }
     /** A custom configuration panel and its window-lifetime cleanup callback.

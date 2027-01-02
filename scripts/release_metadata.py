@@ -122,7 +122,8 @@ def stage_extensions(output):
         target = output / name
         shutil.copyfile(source, target)
         sha = hashlib.sha256(target.read_bytes()).hexdigest()
-        entries.append({**{key: metadata[key] for key in required}, "asset": name, "sha256": sha})
+        optional = ("platforms", "architectures", "minJavaVersion", "requiresCapabilities", "declaresCapabilities")
+        entries.append({**{key: metadata[key] for key in required + optional if key in metadata}, "asset": name, "sha256": sha})
     entries.sort(key=lambda entry: entry["id"])
     (output / "FrameEditor-Extensions.json").write_text(
         json.dumps({"schema": 1, "extensions": entries}, indent=2) + "\n", encoding="utf-8")

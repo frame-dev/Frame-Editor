@@ -2,11 +2,51 @@ package ch.framedev.ui;
 
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.Properties;
+import java.util.*;
 import java.util.jar.JarFile;
 
 /** Manifest read before executing any extension class. Missing metadata denotes a legacy API-1 jar. */
-record ExtensionMetadata(String id,String version,String author,String minFrameVersion,String maxFrameVersion,int minApiVersion,int maxApiVersion) {
+record ExtensionMetadata(String id,String version,String author,String minFrameVersion,String maxFrameVersion,int minApiVersion,int maxApiVersion, Set<String> platforms, Set<String> architectures, int minJavaVersion, Map<String,Integer> requiredCapabilities, Set<String> declaredCapabilities) {
+    ExtensionMetadata(String id,String version,String author,String minFrameVersion,String maxFrameVersion,int minApiVersion,int maxApiVersion){
+        this(id,version,author,minFrameVersion,maxFrameVersion,minApiVersion,maxApiVersion,Set.of(),Set.of(),0,Map.of(),Set.of());
+    }
+    ExtensionMetadata {
+        platforms=Set.copyOf(platforms);architectures=Set.copyOf(architectures);
+        requiredCapabilities=Map.copyOf(requiredCapabilities);declaredCapabilities=Set.copyOf(declaredCapabilities);
+    }
+    private static Set<String> tokens(Properties p,String key,String pattern){
+        String raw=p.getProperty(key,"").strip();if(raw.isEmpty())return Set.of();
+        var result=new LinkedHashSet<String>();
+        for(String item:raw.split(",",-1)){
+            String token=item.strip();
+            if(!token.matches(pattern)||!result.add(token)||result.size()>64)throw new IllegalArgumentException("Invalid "+key);
+        }
+        return Set.copyOf(result);
+    }
+    private static Map<String,Integer> required(Properties props){
+        var result=new LinkedHashMap<String,Integer>();
+        for(String token:tokens(props,"requiresCapabilities","[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+:[1-9][0-9]{0,8}")){
+            int split=token.lastIndexOf(':');
+            if(result.putIfAbsent(token.substring(0,split),Integer.parseInt(token.substring(split+1)))!=null)
+                throw new IllegalArgumentException("Duplicate required capability");
+        }
+        return Map.copyOf(result);
+    }
+    Optional<String> prerequisiteFailure(String os,String arch,int javaVersion,ch.framedev.extensions.ExtensionCapabilities host){
+        if(!platforms.isEmpty()&&!platforms.contains(os))return Optional.of("Requires platform "+platforms);
+        if(!architectures.isEmpty()&&!architectures.contains(arch))return Optional.of("Requires architecture "+architectures);
+        if(javaVersion<minJavaVersion)return Optional.of("Requires Java "+minJavaVersion+" or newer");
+        for(var item:requiredCapabilities.entrySet())if(!host.supports(item.getKey(),item.getValue()))
+            return Optional.of("Requires host capability "+item.getKey()+" revision "+item.getValue());
+        return Optional.empty();
+    }
+    Optional<String> prerequisiteFailure(){
+        String os=System.getProperty("os.name","").toLowerCase(Locale.ROOT);
+        os=os.contains("win")?"windows":os.contains("mac")?"macos":os.contains("linux")?"linux":"other";
+        String arch=System.getProperty("os.arch","").toLowerCase(Locale.ROOT);
+        arch=switch(arch){case "amd64","x86_64"->"x86_64";case "aarch64","arm64"->"aarch64";default->arch;};
+        return prerequisiteFailure(os,arch,Runtime.version().feature(),ExtensionHostCapabilities.CURRENT);
+    }
     static final int API=1;
     static final String RESOURCE="META-INF/frame-editor/extension.properties";
     static String frameVersion() {
@@ -34,18 +74,26 @@ record ExtensionMetadata(String id,String version,String author,String minFrameV
                 byte[] bytes=in.readNBytes(8193);if(bytes.length>8192)throw new IOException("Extension metadata too large");
                 props.load(new java.io.ByteArrayInputStream(bytes));
             }
+            return parse(props);
+        }catch(RuntimeException ex){throw new IOException("Invalid extension metadata: "+ex.getMessage(),ex);}
+    }
+    static ExtensionMetadata parse(Properties props){
             String id=props.getProperty("id"),v=props.getProperty("version"),author=props.getProperty("author"),min=props.getProperty("minFrameVersion"),max=props.getProperty("maxFrameVersion");
-            try{
+
                 if(id==null||!id.matches("[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}")||author==null||author.isBlank()||author.length()>160||author.chars().anyMatch(Character::isISOControl))throw new IllegalArgumentException("Missing or invalid extension identity");
                 parts(v);int low=Integer.parseInt(props.getProperty("minApiVersion")),high=Integer.parseInt(props.getProperty("maxApiVersion"));
                 if(compare(min,max)>=0||low<1||high<=low)throw new IllegalArgumentException("Invalid compatibility range");
-                return new ExtensionMetadata(id,v,author,min,max,low,high);
-            }catch(RuntimeException ex){throw new IOException("Invalid extension metadata: "+ex.getMessage(),ex);}
-        }
+                int javaVersion=Integer.parseInt(props.getProperty("minJavaVersion","0"));
+                if(javaVersion<0||javaVersion>1000)throw new IllegalArgumentException("Invalid minimum Java version");
+                return new ExtensionMetadata(id,v,author,min,max,low,high,
+                        tokens(props,"platforms","windows|macos|linux"),
+                        tokens(props,"architectures","x86_64|aarch64"),javaVersion,required(props),
+                        tokens(props,"declaresCapabilities","[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+"));
     }
-    boolean compatible(String frame,int api){return compare(frame,minFrameVersion)>=0&&compare(frame,maxFrameVersion)<0&&api>=minApiVersion&&api<maxApiVersion;}
-    String incompatibility(){return "Requires Frame "+minFrameVersion+" to < "+maxFrameVersion+", API "+minApiVersion+" to < "+maxApiVersion+"; running "+frameVersion()+", API "+API;}
+    boolean compatible(String frame,int api){return compare(frame,minFrameVersion)>=0&&compare(frame,maxFrameVersion)<0&&api>=minApiVersion&&api<maxApiVersion&&prerequisiteFailure().isEmpty();}
+    String incompatibility(){return prerequisiteFailure().orElse("Requires Frame "+minFrameVersion+" to < "+maxFrameVersion+", API "+minApiVersion+" to < "+maxApiVersion+"; running "+frameVersion()+", API "+API);}
     static void requireCompatible(Path jar)throws IOException{
-        var metadata=read(jar);if(metadata!=null&&!metadata.compatible(frameVersion(),API))throw new IOException(metadata.incompatibility());
+        var metadata=read(jar);if(metadata!=null){if(!metadata.compatible(frameVersion(),API))throw new IOException(metadata.incompatibility());
+            var failure=metadata.prerequisiteFailure();if(failure.isPresent())throw new IOException(failure.get());}
     }
 }
