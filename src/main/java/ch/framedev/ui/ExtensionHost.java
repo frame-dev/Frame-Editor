@@ -1219,7 +1219,12 @@ final class ExtensionHost implements AutoCloseable {
                     "Delete profile", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) == JOptionPane.YES_OPTION)
                 change.accept(this::deleteProfile);
         }));
-        header.add(controls, BorderLayout.NORTH);
+        var portability=new JPanel(new FlowLayout(FlowLayout.LEFT,6,0));
+        portability.add(ProjectTools.button("Export profile",()->change.accept(()->PortableProfileDialog.exportProfile(dialog,editor,profiles.active(),settingOwners.values().stream().flatMap(List::stream).toList()))));
+        portability.add(ProjectTools.button("Import profile",()->change.accept(()->PortableProfileDialog.importProfile(dialog,editor,profiles))));
+        portability.add(ProjectTools.button("Apply extension preferences",()->change.accept(()->PortableProfileDialog.applyExtensionPreferences(dialog,editor,()->settingOwners.values().stream().flatMap(List::stream).toList()))));
+        var profileActions=new JPanel(new BorderLayout());profileActions.add(controls,BorderLayout.NORTH);profileActions.add(portability,BorderLayout.SOUTH);
+        header.add(profileActions, BorderLayout.NORTH);
         header.add(note, BorderLayout.SOUTH);
         list.setCellRenderer(new DefaultListCellRenderer() {
             @Override public java.awt.Component getListCellRendererComponent(JList<?> owner,Object value,int index,boolean selected,boolean focus) {

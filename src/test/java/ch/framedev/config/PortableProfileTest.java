@@ -27,4 +27,11 @@ class PortableProfileTest {
         assertThrows(IOException.class,()->PortableProfile.parse(valid+"{}"));
         assertThrows(IOException.class,()->PortableProfile.parse(" ".repeat(PortableProfile.LIMIT+1)));
     }
+    @Test void compatiblePrimitiveExtensionSettingsCanRoundTripButSensitiveFieldsCannot()throws Exception{
+        var p=new PortableProfile("Dev",ProfilePreferences.EMPTY,Map.of("demo.owner",Map.of("flag",true,"count",4)));
+        assertEquals(p,PortableProfile.parse(p.json()));
+        assertThrows(IllegalArgumentException.class,()->new PortableProfile("Dev",ProfilePreferences.EMPTY,Map.of("demo.owner",Map.of("tokenCount",7))));
+        assertThrows(IllegalArgumentException.class,()->new PortableProfile("Dev",ProfilePreferences.EMPTY,Map.of("demo.owner",Map.of("text","private"))));
+        assertThrows(IOException.class,()->PortableProfile.parse(p.json().replace("\"count\": 4","\"count\": 4.5")));
+    }
 }

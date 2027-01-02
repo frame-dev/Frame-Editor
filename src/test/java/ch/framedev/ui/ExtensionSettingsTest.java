@@ -7,6 +7,8 @@ import javax.swing.*;
 import java.awt.*;
 import java.nio.file.*;
 import java.util.List;
+import java.util.Map;
+import java.io.IOException;
 import java.util.concurrent.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -27,7 +29,24 @@ class ExtensionSettingsTest {
         assertThrows(IllegalArgumentException.class,()->ExtensionSetting.bool("flag","Flag",true).parse("TRUE"));
         assertThrows(IllegalArgumentException.class,()->ExtensionSetting.integer("count","Count",2,1,3).parse("999"));
     }
-    @Test void actualManagerEditsJarSettingsAndRetainsAcrossDisable(@TempDir Path root)throws Exception {
+    @Test void portableApplyOnlyReviewedCompatiblePrimitiveSettings(@TempDir Path root)throws Exception{
+        String id="portable.fixture."+java.util.UUID.randomUUID();
+        var flag=ExtensionSetting.bool("flag","Flag",false);
+        var count=ExtensionSetting.integer("count","Count",2,1,8);
+        var secret=ExtensionSetting.string("text","Text","secret-default");
+        var token=ExtensionSetting.integer("tokenCount","Sensitive",1,1,99);
+        var owner=new ExtensionSettings.Owner(id,"Portable fixture",List.of(flag,count,secret,token));
+        ExtensionSettings.save(owner,Map.of("flag","false","count","2","text","private-value","tokenCount","9"));
+        var captured=ExtensionSettings.capturePortable(owner);
+        assertEquals(Map.of("flag",false,"count",2),captured);
+        ExtensionSettings.applyPortable(owner,Map.of("flag",true,"count",4),captured);
+        assertEquals(true,ExtensionSettings.read(id,flag));assertEquals(4,ExtensionSettings.read(id,count));
+        assertEquals("private-value",ExtensionSettings.read(id,secret));assertEquals(9,ExtensionSettings.read(id,token));
+        assertThrows(IOException.class,()->ExtensionSettings.applyPortable(owner,Map.of("count",5),captured));
+        assertThrows(IllegalArgumentException.class,()->ExtensionSettings.applyPortable(owner,Map.of("count",99),ExtensionSettings.capturePortable(owner)));
+        assertThrows(IllegalArgumentException.class,()->ExtensionSettings.applyPortable(owner,Map.of("tokenCount",3),captured));
+        assertEquals(4,ExtensionSettings.read(id,count));
+    }    @Test void actualManagerEditsJarSettingsAndRetainsAcrossDisable(@TempDir Path root)throws Exception {
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
         var compiler=javax.tools.ToolProvider.getSystemJavaCompiler();Assumptions.assumeTrue(compiler!=null);
         String original=System.getProperty("user.home");Path home=Files.createDirectory(root.resolve("home"));

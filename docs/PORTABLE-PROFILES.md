@@ -1,0 +1,42 @@
+# Portable profiles
+
+Open **View > Extensions** and use **Export profile**, **Import profile**, or **Apply extension preferences**.
+
+- Export selected effective theme, editor preferences and core keyboard shortcuts. Review the contents, then choose a new file. Existing files are not overwritten.
+- Import validates the file and current workbench compatibility before displaying a preview. Choose a new profile name. The imported profile is inactive, has no trusted extensions, and does not alter the current profile or open documents. Switch to it explicitly when ready.
+- Optional extension preferences are separate because structured extension settings are shared across profiles. Export requires selecting an already-enabled extension; only compatible boolean and integer settings are portable. Free-form strings, choices, paths, credentials and sensitive identifiers are excluded. To apply them on another computer, explicitly enable/review the extension through the normal manager, choose **Apply extension preferences**, choose one compatible owner and review the displayed old and new values. Importing the workbench profile never applies extension settings; applying preferences never activates extensions. Incompatible, disabled or missing owners are not selectable.
+
+## Format (schema 1)
+
+UTF-8 JSON, maximum 512 KiB. The root has the format marker, schema, name, preferences and optional extensionSettings. Unknown/duplicate fields, invalid value types, excessive nesting and unsupported versions are rejected.
+
+Example (synthetic values only):
+
+    {
+      "format": "frame-editor-profile",
+      "schema": 1,
+      "name": "Java workbench",
+      "preferences": {
+        "settings": {
+          "theme": "Nord",
+          "wordWrap": true
+        },
+        "shortcuts": {
+          "save": "ctrl S"
+        }
+      },
+      "extensionSettings": {
+        "demo.owner": {
+          "flag": true,
+          "count": 4
+        }
+      }
+    }
+
+Omit a category to inherit shared defaults; an explicit shortcut object represents a complete selected core shortcut map, including intentionally unassigned commands. Individual unknown or extension-owned commands are not installed as core shortcuts. Imported theme and mapped shortcut conflicts are validated against the receiving workbench.
+
+The optional extension object uses the extension's declared owner ID and setting IDs. The receiving extension must expose matching eligible fields and validate each value. Application is separately confirmed for one owner at a time and refuses stale reviewed values. No credentials, private chats, account data, executable paths or trust records belong in a portable profile.
+
+## Verification (1.0.6)
+
+Windows: six focused tests passed, no failures or skips. Included strict JSON and extension data round trips, rejection of invalid/duplicate/sensitive fields, no-overwrite export, active-profile/trust preservation, stale extension setting review rejection, and the real profile manager export/preview/file selection/import flow. Native macOS and Arch Hyprland verification pending.

@@ -1,0 +1,106 @@
+package ch.framedev.ui;
+
+import ch.framedev.config.Config;
+import ch.framedev.config.PortableProfile;
+import ch.framedev.config.ProfilePreferences;
+import javax.swing.*;
+import java.awt.*;
+import java.io.IOException;
+import java.util.*;
+
+/** Explicit, preview-first export/import entry points for portable workbench preferences. */
+final class PortableProfileDialog {
+    private PortableProfileDialog(){}
+    static PortableProfile capture(Config config,Set<String> actionIds,String name,boolean theme,boolean settings,boolean shortcuts){
+        var values=new LinkedHashMap<String,Object>();
+        if(theme)values.put("theme",config.settings.str("theme"));
+        if(settings)for(String key:new TreeSet<>(ProfilePreferences.BOOLEAN_SETTINGS))values.put(key,config.settings.flag(key));
+        Map<String,String> keys=null;
+        if(shortcuts){
+            keys=new LinkedHashMap<>();
+            for(String id:new TreeSet<>(config.keys.data().keySet())){
+                if(actionIds.contains(id)&&!id.startsWith("extension."))keys.put(id,config.keys.str(id));
+            }
+        }
+        return new PortableProfile(name,new ProfilePreferences(values,keys));
+    }
+    static String preview(PortableProfile data){
+        var prefs=data.preferences();
+        var lines=new ArrayList<String>();
+        lines.add("Profile: "+data.name());
+        lines.add("Theme: "+prefs.settings().getOrDefault("theme","inherit"));
+        lines.add("Editor preferences: "+prefs.settings().entrySet().stream().filter(e->!e.getKey().equals("theme")).count());
+        prefs.settings().entrySet().stream().filter(e->!e.getKey().equals("theme")).sorted(Map.Entry.comparingByKey()).forEach(e->lines.add("  "+e.getKey()+": "+e.getValue()));
+        lines.add("Keyboard shortcuts: "+(prefs.shortcuts()==null?"inherit":prefs.shortcuts().size()+" selected"));
+        lines.add("Optional extension settings: "+data.extensionSettings().size()+" owners (apply separately after review).");
+        data.extensionSettings().forEach((owner,fields)->fields.forEach((id,value)->lines.add("  "+owner+" / "+id+": "+value)));
+        lines.add("No credentials, account sessions, trust approvals or extension activation.");
+        lines.add("Import creates a new inactive profile. Current profile and open documents stay unchanged.");
+        return String.join("\n",lines);
+    }
+    private static JScrollPane previewPane(PortableProfile data){
+        var text=new JTextArea(preview(data),12,44);
+        text.setName("portableProfilePreview");text.setEditable(false);text.setLineWrap(true);text.setWrapStyleWord(true);text.setCaretPosition(0);
+        text.getAccessibleContext().setAccessibleName("Portable profile preview");
+        return new JScrollPane(text);
+    }
+    static void exportProfile(Window parent,Editor editor,String profile,java.util.List<ExtensionSettings.Owner> owners)throws IOException {
+        var theme=new JCheckBox("Theme",true);var prefs=new JCheckBox("Editor preferences",true);var keys=new JCheckBox("Keyboard shortcuts",true);
+        var selectedOwners=new JList<>(owners.stream().filter(o->o.schema().stream().anyMatch(ExtensionSettings::canTransfer)).map(ExtensionSettings.Owner::id).toArray(String[]::new));
+        selectedOwners.setVisibleRowCount(3);selectedOwners.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
+        selectedOwners.getAccessibleContext().setAccessibleName("Optional compatible extension settings owners");
+        var name=new JTextField(profile,24);
+        if(JOptionPane.showConfirmDialog(parent,new Object[]{"Export selected effective preferences",name,theme,prefs,keys,"Optional: select enabled extensions to export boolean/integer settings",new JScrollPane(selectedOwners),
+                "Credentials, local paths and trust approvals are excluded."},"Export portable profile",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;
+        var workbench=capture(editor.config,editor.actions.keySet(),name.getText(),theme.isSelected(),prefs.isSelected(),keys.isSelected());
+        var values=new LinkedHashMap<String,Map<String,Object>>();
+        for(var owner:owners)if(selectedOwners.getSelectedValuesList().contains(owner.id()))values.put(owner.id(),ExtensionSettings.capturePortable(owner));
+        var portable=new PortableProfile(workbench.name(),workbench.preferences(),values);
+        if(JOptionPane.showConfirmDialog(parent,previewPane(portable),"Review profile export",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;
+        var chooser=new JFileChooser();chooser.setDialogTitle("Save portable profile (new file)");
+        chooser.setSelectedFile(new java.io.File("frame-editor-profile.json"));
+        if(chooser.showSaveDialog(parent)!=JFileChooser.APPROVE_OPTION)return;
+        portable.writeNew(chooser.getSelectedFile().toPath());
+        editor.notifyUser("Portable profile exported","Selected profile preferences saved.",false);
+    }
+    static void importProfile(Window parent,Editor editor,ExtensionProfiles profiles)throws IOException {
+        var chooser=new JFileChooser();chooser.setDialogTitle("Open portable profile");
+        if(chooser.showOpenDialog(parent)!=JFileChooser.APPROVE_OPTION)return;
+        var data=PortableProfile.read(chooser.getSelectedFile().toPath());
+        // Validate against this editor's themes, known action IDs and shortcut conflict rules before review.
+        validate(editor,data);
+        var name=new JTextField(data.name()+" (Imported)",24);
+        if(JOptionPane.showConfirmDialog(parent,new Object[]{previewPane(data),"New profile name",name},
+                "Review portable profile import",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;
+        profiles.importPreferences(name.getText(),data.preferences());
+        editor.notifyUser("Portable profile imported","New inactive profile created. Select it when ready.",false);
+    }
+    static void applyExtensionPreferences(Window parent,Editor editor,java.util.function.Supplier<java.util.List<ExtensionSettings.Owner>> owners)throws IOException{
+        var chooser=new JFileChooser();chooser.setDialogTitle("Open profile to review extension preferences");
+        if(chooser.showOpenDialog(parent)!=JFileChooser.APPROVE_OPTION)return;
+        var data=PortableProfile.read(chooser.getSelectedFile().toPath());
+        var compatible=new LinkedHashMap<String,ExtensionSettings.Owner>();
+        for(var owner:owners.get())if(data.extensionSettings().containsKey(owner.id())){
+            try{ExtensionSettings.validatePortable(owner,data.extensionSettings().get(owner.id()));compatible.put(owner.id(),owner);}
+            catch(IllegalArgumentException unavailable){/* Incompatible schemas are not selectable. */}
+        }
+        if(compatible.isEmpty()){
+            JOptionPane.showMessageDialog(parent,"No already-enabled extension has compatible portable settings. Nothing was changed.","Portable extension preferences",JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        Object selected=JOptionPane.showInputDialog(parent,"Choose one already-enabled extension. No extension will be activated.",
+                "Review extension preferences",JOptionPane.PLAIN_MESSAGE,null,compatible.keySet().toArray(),compatible.keySet().iterator().next());
+        if(selected==null)return;
+        var owner=compatible.get(selected);var values=data.extensionSettings().get(owner.id());var expected=ExtensionSettings.capturePortable(owner);
+        var text=new JTextArea("These settings are shared by profiles. Review each change before applying.\n"+owner.id()+"\n");
+        values.forEach((id,value)->text.append(id+": "+expected.get(id)+" → "+value+"\n"));
+        text.setEditable(false);text.setRows(9);text.setColumns(46);
+        if(JOptionPane.showConfirmDialog(parent,new JScrollPane(text),"Apply extension preferences",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;
+        if(!owners.get().contains(owner))throw new IOException("Extension changed or was disabled; review again.");
+        ExtensionSettings.applyPortable(owner,values,expected);
+        editor.notifyUser("Extension preferences applied","Only the reviewed compatible settings were changed.",false);
+    }
+    static void validate(Editor editor,PortableProfile data)throws IOException{
+        new Config(editor.actions.keySet(),false).withProfilePreferences(editor.actions.keySet(),data.preferences());
+    }
+}

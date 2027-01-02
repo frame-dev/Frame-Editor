@@ -10,16 +10,37 @@ import java.nio.file.*;
 import java.util.*;
 
 /** Versioned portable workbench data only; never a trust manifest or extension activation request. */
-public record PortableProfile(String name, ProfilePreferences preferences) {
+public record PortableProfile(String name, ProfilePreferences preferences, Map<String,Map<String,Object>> extensionSettings) {
     public static final int SCHEMA=1;
     public static final int LIMIT=512*1024;
+    public PortableProfile(String name,ProfilePreferences preferences){this(name,preferences,Map.of());}
     public PortableProfile {
         if(name==null||name.isBlank()||name.length()>80||name.chars().anyMatch(Character::isISOControl))
             throw new IllegalArgumentException("Enter a profile name (1-80 characters).");
         name=name.strip();
         Objects.requireNonNull(preferences,"preferences");
+        Objects.requireNonNull(extensionSettings,"extensionSettings");
+        if(extensionSettings.size()>64)throw new IllegalArgumentException("Too many extension owners.");
+        var safe=new LinkedHashMap<String,Map<String,Object>>();
+        extensionSettings.forEach((owner,fields)->{
+            if(owner==null||!owner.matches("[A-Za-z0-9_.-]{1,160}")||fields==null||fields.size()>100)
+                throw new IllegalArgumentException("Invalid extension settings owner.");
+            var values=new LinkedHashMap<String,Object>();
+            fields.forEach((id,value)->{
+                if(!portableExtensionId(id)||!(value instanceof Boolean||value instanceof Integer))
+                    throw new IllegalArgumentException("Non-portable extension setting.");
+                values.put(id,value);
+            });
+            if(!values.isEmpty())safe.put(owner,Collections.unmodifiableMap(values));
+        });
+        extensionSettings=Collections.unmodifiableMap(safe);
         if(preferences.shortcuts()!=null)for(String shortcut:preferences.shortcuts().values())
             if(Platform.shortcut(shortcut)==null)throw new IllegalArgumentException("Invalid portable shortcut.");
+    }
+    public static boolean portableExtensionId(String id){
+        if(id==null||!id.matches("[A-Za-z0-9_-][A-Za-z0-9_.-]{0,79}")||id.contains(".."))return false;
+        String lower=id.toLowerCase(Locale.ROOT);
+        return !lower.matches(".*(token|password|secret|credential|auth|session|account|apikey|accesskey|privatekey|path|directory|endpoint|url|hostname|portnumber|pincode).*");
     }
     public String json(){
         var root=new JsonObject();
@@ -27,6 +48,15 @@ public record PortableProfile(String name, ProfilePreferences preferences) {
         root.addProperty("schema",SCHEMA);
         root.addProperty("name",name);
         root.add("preferences",preferences.toJson());
+        if(!extensionSettings.isEmpty()){
+            var owners=new JsonObject();
+            extensionSettings.forEach((owner,fields)->{
+                var values=new JsonObject();
+                fields.forEach((id,value)->{if(value instanceof Boolean flag)values.addProperty(id,flag);else values.addProperty(id,(Integer)value);});
+                owners.add(owner,values);
+            });
+            root.add("extensionSettings",owners);
+        }
         return new GsonBuilder().setPrettyPrinting().create().toJson(root)+"\n";
     }
     public void writeNew(Path destination)throws IOException{
@@ -51,14 +81,26 @@ public record PortableProfile(String name, ProfilePreferences preferences) {
             reader.setStrictness(Strictness.STRICT);
             reader.setNestingLimit(8);
             var root=object(reader,0);
-            if(reader.peek()!=JsonToken.END_DOCUMENT||!root.keySet().equals(Set.of("format","schema","name","preferences"))
+            if(reader.peek()!=JsonToken.END_DOCUMENT||!root.keySet().containsAll(Set.of("format","schema","name","preferences"))||!Set.of("format","schema","name","preferences","extensionSettings").containsAll(root.keySet())
                     ||!root.get("format").isJsonPrimitive()||!root.get("format").getAsJsonPrimitive().isString()
                     ||!"frame-editor-profile".equals(root.get("format").getAsString())
                     ||!root.get("schema").isJsonPrimitive()||!root.get("schema").getAsJsonPrimitive().isNumber()
                     ||!Integer.toString(SCHEMA).equals(root.get("schema").getAsString())
                     ||!root.get("name").isJsonPrimitive()||!root.get("name").getAsJsonPrimitive().isString())
                 throw new IllegalArgumentException("Unsupported portable profile format.");
-            return new PortableProfile(root.get("name").getAsString(),ProfilePreferences.fromJson(root.getAsJsonObject("preferences")));
+                        var owners=new LinkedHashMap<String,Map<String,Object>>();
+            if(root.has("extensionSettings"))for(var entry:root.getAsJsonObject("extensionSettings").entrySet()){
+                var fields=new LinkedHashMap<String,Object>();
+                for(var field:entry.getValue().getAsJsonObject().entrySet()){
+                    if(!field.getValue().isJsonPrimitive())throw new IllegalArgumentException("Invalid extension value.");
+                    var value=field.getValue().getAsJsonPrimitive();
+                    if(value.isBoolean())fields.put(field.getKey(),value.getAsBoolean());
+                    else if(value.isNumber())fields.put(field.getKey(),value.getAsBigDecimal().intValueExact());
+                    else throw new IllegalArgumentException("Invalid extension value.");
+                }
+                owners.put(entry.getKey(),fields);
+            }
+            return new PortableProfile(root.get("name").getAsString(),ProfilePreferences.fromJson(root.getAsJsonObject("preferences")),owners);
         }catch(RuntimeException ex){throw new IOException("Invalid or unsupported portable profile.",ex);}
     }
     private static JsonObject object(JsonReader reader,int depth)throws IOException{
