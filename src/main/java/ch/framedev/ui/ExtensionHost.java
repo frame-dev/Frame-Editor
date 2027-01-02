@@ -22,6 +22,7 @@ import java.util.jar.JarFile;
 final class ExtensionHost implements AutoCloseable {
     private final Editor editor;
     private final InlineSuggestions inlineSuggestions;
+    private final ExtensionPresentation presentation;
     private final Path directory;
     private ExtensionProfiles profiles;
     private boolean updateRunning,closed;
@@ -29,6 +30,7 @@ final class ExtensionHost implements AutoCloseable {
     private final Map<String, String> trustedLoaded = new LinkedHashMap<>();
     private final Map<String, String> failedHashes = new LinkedHashMap<>();
     private final Map<String, String> activationFailures = new LinkedHashMap<>();
+    JComponent presentationStatus(){return presentation.statusComponent();}
     String diagnosticState(){return loaded.size()+" active; "+activationFailures.size()+" activation failures"+(updateRunning?"; update in progress":"");}
     private Map<String,List<String>> languageTarget;
     private Map<String,Language> syntaxTarget;
@@ -98,11 +100,12 @@ final class ExtensionHost implements AutoCloseable {
     private final Map<String,List<java.util.function.BiConsumer<ExtensionContext.DocumentEventType,ch.framedev.editor.DocumentTab>>> documentEvents=new LinkedHashMap<>();
     private final Map<ch.framedev.editor.DocumentTab,Long> pendingChanges=new IdentityHashMap<>();
     private void invalidateWork(){
-        workGeneration++;pendingChanges.clear();
+        workGeneration++;pendingChanges.clear();presentation.scopeChanged();
         for(var entry:loaded.values())entry.lifetime().cancelTasks();
         refreshContextActions();
     }
     void documentEvent(ExtensionContext.DocumentEventType type,ch.framedev.editor.DocumentTab tab){
+        if(type==ExtensionContext.DocumentEventType.CHANGED||type==ExtensionContext.DocumentEventType.CLOSED||type==ExtensionContext.DocumentEventType.SAVED)presentation.documentInvalidated(tab);
         if(documentEvents.isEmpty())return;
         // Coalesce edit bursts; no document contents are copied into event queues.
         if(type==ExtensionContext.DocumentEventType.CHANGED){
@@ -182,7 +185,7 @@ final class ExtensionHost implements AutoCloseable {
     private static final String PROVIDERS = "META-INF/services/ch.framedev.extensions.FrameExtension";
 
     ExtensionHost(Editor editor) { this(editor, Yaml.HOME.resolve("extensions")); }
-    ExtensionHost(Editor editor, Path directory) { this.editor = editor; this.directory = directory;this.inlineSuggestions=new InlineSuggestions(editor); }
+    ExtensionHost(Editor editor, Path directory) { this.editor = editor; this.directory = directory;this.inlineSuggestions=new InlineSuggestions(editor);this.presentation=new ExtensionPresentation(editor); }
     // Load the active profile before the editor's first Config reload; startup
     // does not need a second theme/LSP initialization for profile overrides.
     void prepareProfiles() {
@@ -423,6 +426,7 @@ final class ExtensionHost implements AutoCloseable {
         var loader = new URLClassLoader(new java.net.URL[]{jar.toUri().toURL()}, FrameExtension.class.getClassLoader());
         var lifetime = new Lifetime();
         var plugins = new ArrayList<FrameExtension>();
+        var stagedPresentation=new ArrayList<ExtensionPresentation.Owner>();
         var stagedSnippets=new ArrayList<ExtensionContext.SnippetContribution>();
         var stagedContextActions=new LinkedHashMap<String,java.util.function.BooleanSupplier>();
         var stagedSettings = new ArrayList<ExtensionSettings.Owner>();
@@ -496,6 +500,54 @@ final class ExtensionHost implements AutoCloseable {
                     public void status(String message) { lifetime.check(); editor.status.setText(message); }
                     private final Map<ch.framedev.editor.DocumentTab,String> documentIds=new WeakHashMap<>();
                     private final Object inlineOwner=new Object();
+                    private ExtensionPresentation.Owner ownPresentation;
+                    private ExtensionPresentation.Owner presentationOwner(){
+                        if(ownPresentation==null){
+                            if(!lifetime.initializing)throw new IllegalStateException("Register presentation resources during activation");
+                            ownPresentation=presentation.new Owner(plugin.name(),plugin.id(),()->lifetime.live&&!lifetime.initializing,
+                                    id->{String command="extension."+plugin.id()+"."+id;var action=editor.actions.get(command);
+                                        if(lifetime.live&&commands.contains(command)&&action!=null&&action.isEnabled())action.actionPerformed(null);},
+                                    id->{String command="extension."+plugin.id()+"."+id;var action=editor.actions.get(command);
+                                        return lifetime.live&&commands.contains(command)&&action!=null&&action.isEnabled();});
+                            stagedPresentation.add(ownPresentation);
+                        }
+                        return ownPresentation;
+                    }
+                    private boolean presentationScope(WorkspaceSnapshot scope){
+                        return scope!=null&&!lifetime.initializing&&scope.generation()==workGeneration
+                                &&Objects.equals(activeProfileOrDefault(),scope.profile())&&Objects.equals(editor.selectedProjectDirectory(),scope.project());
+                    }
+                    public void registerTreeView(String id,String title){
+                        requireUi();if(!lifetime.initializing)throw new IllegalStateException("Register tree views during activation");
+                        presentationOwner().registerTree(id,title);
+                        registerContextAction("tree."+id,"Open tree: "+title,new ActionContext(Set.of(),true,false,false,false),
+                                Set.of(ActionPlacement.MENU),null,()->presentationOwner().showTree(id));
+                    }
+                    public boolean publishTree(String id,WorkspaceSnapshot scope,List<TreeNode> nodes){
+                        requireUi();if(!presentationScope(scope)||scope.project()==null)return false;
+                        return presentationOwner().publishTree(id,nodes);
+                    }
+                    public void registerStatusItem(String id,String title,String commandId){
+                        requireUi();if(!lifetime.initializing)throw new IllegalStateException("Register status items during activation");
+                        presentationOwner().registerStatus(id,title,commandId);
+                    }
+                    public boolean publishStatus(String id,WorkspaceSnapshot scope,String value){
+                        requireUi();return presentationScope(scope)&&presentationOwner().publishStatus(id,value);
+                    }
+                    public void registerMarkerProvider(String id,String title){
+                        requireUi();if(!lifetime.initializing)throw new IllegalStateException("Register marker providers during activation");
+                        presentationOwner().registerMarkers(id,title);
+                        registerContextAction("markers."+id,"Show diagnostics: "+title,ActionContext.any(),
+                                Set.of(ActionPlacement.MENU),null,()->presentationOwner().showMarkers(id));
+                    }
+                    public boolean publishMarkers(String id,WorkspaceSnapshot scope,DocumentSnapshot document,List<EditorMarker> markers){
+                        requireUi();if(!presentationScope(scope)||document==null)return false;
+                        var tab=editor.documents.values().stream().filter(d->Objects.equals(documentIds.get(d),document.id())).findFirst().orElse(null);
+                        if(tab==null||tab.readOnly()||tab.revision!=document.revision()||!Objects.equals(Optional.ofNullable(tab.path),document.path())
+                                ||scope.project()!=null&&tab.path!=null&&!ExtensionWork.within(scope.project(),tab.path)
+                                ||!tab.area.getText().equals(document.text()))return false;
+                        return presentationOwner().publishMarkers(id,tab,markers);
+                    }
                     private final List<java.util.function.Consumer<DocumentEvent>> ownDocumentListeners=new ArrayList<>();
                     private void requireUi(){lifetime.check();if(!SwingUtilities.isEventDispatchThread())throw new IllegalStateException("Editor document/UI access requires the Swing event thread");}
                     private String key(String id){if(id==null||!id.matches("[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,79}")||id.contains(".."))throw new IllegalArgumentException("Invalid extension resource ID");return id;}
@@ -964,6 +1016,7 @@ final class ExtensionHost implements AutoCloseable {
             runners.put(name,stagedRunners);
             workbenchEvents.put(name,List.copyOf(stagedEvents));
             documentEvents.put(name,List.copyOf(stagedDocumentEvents));
+            presentation.install(name,stagedPresentation);
             snippetOwners.put(name,List.copyOf(stagedSnippets));contextualActions.putAll(stagedContextActions);refreshContextActions();
             refreshWorkbench(commands);
             // Syntax registrations become visible only after successful JAR activation.
@@ -972,7 +1025,7 @@ final class ExtensionHost implements AutoCloseable {
             inlineSuggestions.registerTriggers(name,stagedInlineTriggers);
         } catch (Exception | LinkageError | ServiceConfigurationError | AssertionError ex) {
             rethrowFatal(ex);
-            lifetime.stop();
+            lifetime.stop();presentation.remove(name);
             removeCommands(commands);
             for (var item : installedThemes.reversed()) {
                 try {
@@ -1038,7 +1091,7 @@ final class ExtensionHost implements AutoCloseable {
         snippetOwners.remove(name);
         var entry = loaded.remove(name);
         if (entry == null) return;
-        entry.lifetime().stop();
+        entry.lifetime().stop();presentation.remove(name);
         inlineSuggestions.cancelJar(name);
         closeConfigurationWindows(name);
         entry.consoles().values().forEach(ExtensionConsolePanel::close);

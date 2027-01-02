@@ -67,12 +67,12 @@ class ExtensionExampleJarLifecycleTest {
                 editor.actions.get("extension.demo.hello.panel").actionPerformed(null);
                 editor.actions.get("extension.demo.hello.console").actionPerformed(null);
                 String dirty=editor.current().area.getText();
-                host.createProfile("No example JARs",false);
+                String originalProfile=host.activeProfile();host.createProfile("No example JARs",false);
                 assertFalse(editor.actions.containsKey(action));assertTrue(editor.extensionRunners("lua").isEmpty());
                 assertTrue(editor.extensionRunners("python").isEmpty());
                 assertEquals(baseline,editor.current().language);assertEquals(dirty,editor.current().area.getText());
                 assertTrue(editor.current().dirty);
-                host.selectProfile("Default");
+                host.selectProfile(originalProfile);
                 assertEquals("HelloScript",editor.current().language);assertTrue(editor.actions.containsKey(action));
                 assertEquals(1,editor.extensionRunners("lua").size());
                 assertFalse(editor.extensionRunners("python").isEmpty());
@@ -230,6 +230,7 @@ class ExtensionExampleJarLifecycleTest {
         var editorRef=new java.util.concurrent.atomic.AtomicReference<Editor>();
         var contextRef=new java.util.concurrent.atomic.AtomicReference<ch.framedev.extensions.ExtensionContext>();
         var hostRef=new java.util.concurrent.atomic.AtomicReference<ExtensionHost>();
+        var originalProfile=new java.util.concurrent.atomic.AtomicReference<String>();
         var eventsRef=new java.util.concurrent.atomic.AtomicReference<List<?>>();
         var started=new java.util.concurrent.CountDownLatch(1);
         var completed=new java.util.concurrent.CountDownLatch(1);
@@ -304,7 +305,7 @@ class ExtensionExampleJarLifecycleTest {
             edt(()->{
                 assertTrue(eventsRef.get().stream().anyMatch(event->event instanceof ch.framedev.extensions.ExtensionContext.DocumentEvent d
                         &&d.type()==ch.framedev.extensions.ExtensionContext.DocumentEventType.CHANGED));
-                hostRef.get().createProfile("Scoped copy",true);
+                originalProfile.set(hostRef.get().activeProfile());hostRef.get().createProfile("Scoped copy",true);
                 assertEquals("Enabled",hostRef.get().extensionStatus(jar.getFileName().toString()));
                 assertTrue(handle.get().isCancelled());
                 return null;
@@ -316,7 +317,7 @@ class ExtensionExampleJarLifecycleTest {
                 editorRef.get().current().area.append("disabled");
                 assertEquals(eventCount,eventsRef.get().size());
                 assertThrows(IllegalStateException.class,()->contextRef.get().workspaceSnapshot());
-                hostRef.get().uninstallExtension(jar.getFileName().toString());return null;});
+                hostRef.get().uninstallExtension(jar.getFileName().toString());hostRef.get().selectProfile(originalProfile.get());return null;});
         }finally{if(editorRef.get()!=null)edt(()->{editorRef.get().dispose();return null;});}
     }
     @Test void realContributionJarUsesExistingEditorAndProfileWorkflows(@TempDir Path work)throws Exception{
@@ -407,11 +408,11 @@ class ExtensionExampleJarLifecycleTest {
                 editor.actions.get(prefix+"task.sample.cancel").actionPerformed(null);
                 assertFalse(editor.actions.get(prefix+"task.sample.cancel").isEnabled());
                 editor.open(source);String dirty=editor.current().area.getText();
-                host.createProfile("No contributions",false);
+                String originalProfile=host.activeProfile();host.createProfile("No contributions",false);
                 assertFalse(editor.actions.containsKey(prefix+"snippet.sample"));
                 assertFalse(host.snippetVocabulary(editor.current(),editor.config.completions.get("java")).snippets().containsKey("zzfrag"));
                 assertEquals(dirty,editor.current().area.getText());
-                host.selectProfile("Default");
+                host.selectProfile(originalProfile);
                 assertTrue(editor.actions.containsKey(prefix+"snippet.sample"));
                 host.uninstallExtension(jar.getFileName().toString());
                 assertFalse(editor.actions.containsKey(prefix+"template.sample"));
@@ -511,10 +512,10 @@ class ExtensionExampleJarLifecycleTest {
                 editor.actions.get(prefix+"failure").actionPerformed(null);
                 editor.actions.get(prefix+"legacy").actionPerformed(null);
                 assertEquals("legacymetadata",editor.current().area.getText());
-                host.createProfile("No metadata commands",false);
+                String originalProfile=host.activeProfile();host.createProfile("No metadata commands",false);
                 assertFalse(editor.actions.containsKey(id));assertFalse(palette.commands().stream().anyMatch(c->c.id().startsWith(prefix)));
                 editor.current().area.selectAll();oldAction.get().actionPerformed(null);assertEquals("legacymetadata",editor.current().area.getText());
-                host.selectProfile("Default");
+                host.selectProfile(originalProfile);
                 assertTrue(palette.commands().stream().anyMatch(c->c.id().equals(id)));
                 assertNotSame(oldAction.get(),editor.actions.get(id));
                 oldAction.get().actionPerformed(null);assertEquals("legacymetadata",editor.current().area.getText());
@@ -525,6 +526,109 @@ class ExtensionExampleJarLifecycleTest {
                 return null;
             });
         }finally{if(editorRef.get()!=null)edt(()->{editorRef.get().dispose();return null;});}
+    }
+    @Test void realPresentationJarOwnsTreesStatusAndRevisionMarkers(@TempDir Path work)throws Exception{
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        Path base=work.resolve("presentation/src/main"),sources=Files.createDirectories(base.resolve("java/fixture"));
+        Files.writeString(sources.resolve("PresentationProvider.java"),"""
+                package fixture;
+                import ch.framedev.extensions.*;
+                import java.util.*;
+                public class PresentationProvider implements FrameExtension {
+                    public static ExtensionContext context;
+                    public static int invoked;
+                    public String id(){return "fixture.presentation";}
+                    public String name(){return "Presentation fixture";}
+                    public void activate(ExtensionContext c){
+                        context=c;
+                        c.registerCommand("select","Select tree or status node",()->invoked++);
+                        c.registerTreeView("project","Project summary");
+                        c.registerStatusItem("state","Analysis","select");
+                        c.registerMarkerProvider("analysis","Analysis results");
+                    }
+                }
+                """);
+        Files.writeString(Files.createDirectories(base.resolve("resources/META-INF/services")).resolve("ch.framedev.extensions.FrameExtension"),"fixture.PresentationProvider");
+        Path jar=compileModule(work,"presentation-provider",base,Files.createDirectories(Yaml.HOME.resolve("extensions")).resolve("presentation-example.jar"));
+        Path project=Files.createDirectory(work.resolve("project")),source=Files.writeString(project.resolve("Source.java"),"source text");
+        Path other=Files.createDirectory(work.resolve("other"));
+        var editorRef=new java.util.concurrent.atomic.AtomicReference<Editor>();
+        var contextRef=new java.util.concurrent.atomic.AtomicReference<ch.framedev.extensions.ExtensionContext>();
+        var oldScope=new java.util.concurrent.atomic.AtomicReference<ch.framedev.extensions.ExtensionContext.WorkspaceSnapshot>();
+        var oldDocument=new java.util.concurrent.atomic.AtomicReference<ch.framedev.extensions.ExtensionContext.DocumentSnapshot>();
+        var providerRef=new java.util.concurrent.atomic.AtomicReference<Class<?>>();
+        var hostRef=new java.util.concurrent.atomic.AtomicReference<ExtensionHost>();
+        var treeRef=new java.util.concurrent.atomic.AtomicReference<javax.swing.JTree>();
+        var listRef=new java.util.concurrent.atomic.AtomicReference<javax.swing.JList<?>>();
+        try{
+            edt(()->{
+                var editor=new Editor(new String[0]);editorRef.set(editor);editor.setVisible(true);
+                var field=Editor.class.getDeclaredField("extensions");field.setAccessible(true);var host=(ExtensionHost)field.get(editor);hostRef.set(host);
+                host.enableExtension(jar.getFileName().toString());assertEquals("Enabled",host.extensionStatus(jar.getFileName().toString()));
+                var loaded=ExtensionHost.class.getDeclaredField("loaded");loaded.setAccessible(true);
+                Object entry=((Map<?,?>)loaded.get(host)).get(jar.getFileName().toString());
+                var loader=entry.getClass().getDeclaredMethod("loader");loader.setAccessible(true);
+                Class<?> provider=Class.forName("fixture.PresentationProvider",true,(ClassLoader)loader.invoke(entry));providerRef.set(provider);
+                var c=(ch.framedev.extensions.ExtensionContext)provider.getField("context").get(null);contextRef.set(c);
+                assertFalse(editor.actions.get("extension.fixture.presentation.tree.project").isEnabled());
+                editor.folder(project);editor.open(source);var d=editor.current();
+                var scope=c.workspaceSnapshot();var doc=c.activeDocument().orElseThrow();oldScope.set(scope);oldDocument.set(doc);
+                var child=new ch.framedev.extensions.ExtensionContext.TreeNode("child","Explicit tree action","select");
+                var parent=new ch.framedev.extensions.ExtensionContext.TreeNode("root","Read-only summary",null,List.of(child));
+                assertTrue(c.publishTree("project",scope,List.of(parent)));
+                assertFalse(c.publishTree("project",scope,List.of(parent,parent)),"Duplicate node IDs must not replace the tree");
+                assertTrue(c.publishStatus("state",scope,"Ready"));
+                assertTrue(c.publishMarkers("analysis",scope,doc,List.of(
+                        new ch.framedev.extensions.ExtensionContext.EditorMarker(ch.framedev.extensions.ExtensionContext.MarkerKind.DECORATION,ch.framedev.extensions.ExtensionContext.MarkerSeverity.HINT,0,2,"Decoration"),
+                        new ch.framedev.extensions.ExtensionContext.EditorMarker(ch.framedev.extensions.ExtensionContext.MarkerKind.DIAGNOSTIC,ch.framedev.extensions.ExtensionContext.MarkerSeverity.WARNING,3,6,"Fixture diagnostic"))));
+                assertFalse(c.publishMarkers("analysis",scope,doc,List.of(
+                        new ch.framedev.extensions.ExtensionContext.EditorMarker(ch.framedev.extensions.ExtensionContext.MarkerKind.DIAGNOSTIC,ch.framedev.extensions.ExtensionContext.MarkerSeverity.ERROR,0,500,"Invalid range"))));
+                assertEquals(2,d.area.getHighlighter().getHighlights().length);
+                Object unrelated=d.area.getHighlighter().addHighlight(6,7,new javax.swing.text.DefaultHighlighter.DefaultHighlightPainter(java.awt.Color.BLUE));
+                assertEquals(3,d.area.getHighlighter().getHighlights().length);
+                assertEquals("source text",d.area.getText());assertFalse(d.dirty);
+                editor.actions.get("extension.fixture.presentation.tree.project").actionPerformed(null);
+                var tree=findPresentation(editor,javax.swing.JTree.class,"extensionTree.fixture.presentation.project");assertNotNull(tree);
+                treeRef.set(tree);tree.expandRow(0);tree.setSelectionRow(1);
+                tree.getActionMap().get("activateExtensionNode").actionPerformed(null);
+                assertEquals(1,provider.getField("invoked").getInt(null));
+                var button=findPresentation(editor,javax.swing.JButton.class,"extensionStatusItems");assertNotNull(button);assertTrue(button.isVisible());
+                button.doClick();
+                var selection=javax.swing.MenuSelectionManager.defaultManager().getSelectedPath();
+                var menu=Arrays.stream(selection).filter(javax.swing.JPopupMenu.class::isInstance).map(javax.swing.JPopupMenu.class::cast).findFirst().orElseThrow();
+                ((javax.swing.JMenuItem)menu.getComponent(0)).doClick();
+                assertEquals(2,provider.getField("invoked").getInt(null));
+                editor.actions.get("extension.fixture.presentation.markers.analysis").actionPerformed(null);
+                var diagnostics=findPresentation(editor,javax.swing.JList.class,"extensionDiagnostics.fixture.presentation.analysis");assertNotNull(diagnostics);
+                listRef.set(diagnostics);assertEquals(1,diagnostics.getModel().getSize());diagnostics.setSelectedIndex(0);
+                diagnostics.getActionMap().get("gotoExtensionDiagnostic").actionPerformed(null);
+                assertEquals(3,d.area.getCaretPosition());assertEquals("source text",d.area.getText());
+                d.area.append("!");
+                assertEquals(1,d.area.getHighlighter().getHighlights().length,"Only extension-owned highlights may be removed");
+                d.area.getHighlighter().removeHighlight(unrelated);
+                assertEquals(0,diagnostics.getModel().getSize());
+                assertFalse(c.publishMarkers("analysis",scope,doc,List.of()));
+                editor.folder(other);
+                assertEquals(0,tree.getRowCount());assertFalse(button.isVisible());
+                assertFalse(c.publishTree("project",scope,List.of(parent)));
+                assertFalse(c.publishStatus("state",scope,"Stale"));
+                assertFalse(c.publishMarkers("analysis",scope,doc,List.of()));
+                String originalProfile=host.activeProfile();host.createProfile("No presentation",false);
+                assertFalse(editor.actions.containsKey("extension.fixture.presentation.tree.project"));
+                assertThrows(IllegalStateException.class,()->c.publishStatus("state",scope,"Disabled"));
+                host.selectProfile(originalProfile);assertTrue(editor.actions.containsKey("extension.fixture.presentation.tree.project"));
+                host.uninstallExtension(jar.getFileName().toString());assertFalse(Files.exists(jar));
+                assertFalse(editor.actions.containsKey("extension.fixture.presentation.markers.analysis"));
+                return null;
+            });
+        }finally{if(editorRef.get()!=null)edt(()->{editorRef.get().dispose();return null;});}
+    }
+    private static <T extends java.awt.Component>T findPresentation(java.awt.Component root,Class<T> type,String name){
+        if(type.isInstance(root)&&name.equals(root.getName()))return type.cast(root);
+        if(root instanceof java.awt.Container parent)for(var child:parent.getComponents()){
+            T match=findPresentation(child,type,name);if(match!=null)return match;
+        }
+        return null;
     }
     private static <T> T edt(java.util.concurrent.Callable<T> action)throws Exception{
         var task=new FutureTask<>(action);SwingUtilities.invokeAndWait(task);return task.get();

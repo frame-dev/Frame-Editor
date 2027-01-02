@@ -502,7 +502,7 @@ public class Editor extends JFrame {
             status.setFont(location.getFont());
             strip.add(location);
             var right=Box.createHorizontalBox(); languageSupport.setFocusable(true);languageSupport.setName("languageSupportAction");languageSupport.getAccessibleContext().setAccessibleName("Configure language support");right.add(languageSupport);lspStatus.setFont(location.getFont());projectUpdateStatus.setFont(location.getFont());right.add(projectUpdateStatus);toolSetupStatus.setFont(location.getFont());right.add(toolSetupStatus);right.add(lspStatus);right.add(memory);right.add(status);right.add(indentation);
-            var diagnosticButton=new JButton("Diagnostics");diagnosticButton.setName("diagnosticsButton");diagnosticButton.setToolTipText("Open diagnostics and status");diagnosticButton.putClientProperty("JButton.buttonType","toolBarButton");diagnosticButton.addActionListener(event->DiagnosticsView.show(this));right.add(diagnosticButton);right.add(notifications.button());strip.add(right,BorderLayout.EAST);
+            var diagnosticButton=new JButton("Diagnostics");diagnosticButton.setName("diagnosticsButton");diagnosticButton.setToolTipText("Open diagnostics and status");diagnosticButton.putClientProperty("JButton.buttonType","toolBarButton");diagnosticButton.addActionListener(event->DiagnosticsView.show(this));right.add(diagnosticButton);right.add(extensions.presentationStatus());right.add(notifications.button());strip.add(right,BorderLayout.EAST);
             root.add(strip, BorderLayout.SOUTH);
         }
         refreshToolSetupStatus();

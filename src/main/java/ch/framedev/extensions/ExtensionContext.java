@@ -256,6 +256,35 @@ public interface ExtensionContext {
     }
     /** Subscribe during activation; callbacks run on the EDT and cease when disabled. */
     default void onWorkspaceEvent(java.util.function.Consumer<WorkspaceEvent> listener) { throw new UnsupportedOperationException(); }
+    /** Immutable nodes for an extension-owned tree view, not the filesystem Explorer.
+     * Optional command is a local registered command ID; activation always requires user input. */
+    record TreeNode(String id,String label,String commandId,java.util.List<TreeNode> children){
+        public TreeNode {java.util.Objects.requireNonNull(id);java.util.Objects.requireNonNull(label);
+            children=children==null?java.util.List.of():java.util.List.copyOf(children);}
+        public TreeNode(String id,String label,String commandId){this(id,label,commandId,java.util.List.of());}
+    }
+    /** Register a project-scoped read-only tree dock and explicit open command during activation. */
+    default void registerTreeView(String id,String title){throw new UnsupportedOperationException("Extension tree views unavailable");}
+    /** EDT: publish a bounded tree for the exact current workspace/profile; never opens a view automatically. */
+    default boolean publishTree(String id,WorkspaceSnapshot scope,java.util.List<TreeNode> nodes){throw new UnsupportedOperationException("Extension tree views unavailable");}
+    /** Register a compact status item with optional local command; user activates it from the status menu. */
+    default void registerStatusItem(String id,String title,String commandId){throw new UnsupportedOperationException("Extension status unavailable");}
+    /** EDT: update status for current scope. Empty text removes it from the status menu. */
+    default boolean publishStatus(String id,WorkspaceSnapshot scope,String text){throw new UnsupportedOperationException("Extension status unavailable");}
+    enum MarkerKind { DECORATION, DIAGNOSTIC }
+    enum MarkerSeverity { ERROR, WARNING, INFORMATION, HINT }
+    /** Revision-specific UTF-16 range. Diagnostics are attributed to the extension, not an LSP provider. */
+    record EditorMarker(MarkerKind kind,MarkerSeverity severity,int start,int end,String message){
+        public EditorMarker {java.util.Objects.requireNonNull(kind);java.util.Objects.requireNonNull(severity);java.util.Objects.requireNonNull(message);}
+    }
+    /** Register owner-local markers and a separately attributed diagnostic dock during activation. */
+    default void registerMarkerProvider(String id,String title){throw new UnsupportedOperationException("Extension markers unavailable");}
+    /** EDT: replace this provider's markers for a still-open editable matching document and revision.
+     * Empty list clears that provider's marks. No document content or LSP diagnostics are modified. */
+    default boolean publishMarkers(String id,WorkspaceSnapshot scope,DocumentSnapshot document,java.util.List<EditorMarker> markers){
+        throw new UnsupportedOperationException("Extension markers unavailable");
+    }
+
     /** Remove the extension-owned panel without affecting other tools. */
     default void hideToolPanel(String id) { throw new UnsupportedOperationException(); }
     /** Install a platform-selected, checksum-pinned tool into the extension's Frame-local directory. Worker thread only. */

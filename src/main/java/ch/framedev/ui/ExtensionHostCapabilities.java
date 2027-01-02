@@ -18,6 +18,7 @@ final class ExtensionHostCapabilities {
             entry("tasks.scoped", 1), entry("documents.bounded-project", 1), entry("documents.reviewed-workspace-edits", 1), entry("profile.active", 1),
             entry("settings.private", 1), entry("settings.typed", 1), entry("settings.configuration-page", 1),
             entry("views.tool-panel", 1), entry("views.console", 1),
+            entry("views.tree", 1), entry("status.items", 1), entry("editor.markers", 1), entry("diagnostics.extension", 1),
             entry("notifications.actions", 1), entry("notifications.rich", 1),
             entry("themes.import", 1), entry("editor.syntax", 1),
             entry("languages.stdio", 1), entry("languages.npm", 1), entry("languages.managed", 1),
