@@ -13,7 +13,9 @@ class PortableProfileDialogTest {
     @Test void actualManagerExportPreviewAndInactiveImport(@TempDir Path root)throws Exception{
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
         Path destination=root.resolve("fixture.frame-profile.json");
-        var editor=ExtensionSettingsTest.edt(()->new Editor(new String[0]));
+        String importedName="Portable fixture "+java.util.UUID.randomUUID();
+        var editor=ExtensionSettingsTest.edt(()->{var e=new Editor(new String[0]);e.setVisible(true);e.open(null);e.current().area.setText("unsaved portable draft");return e;});
+        var draft=editor.current();
         try {
             var field=Editor.class.getDeclaredField("extensions");field.setAccessible(true);
             var host=(ExtensionHost)field.get(editor);
@@ -66,23 +68,30 @@ class PortableProfileDialogTest {
                                 var dialog=ExtensionSettingsTest.dialog("Review portable profile import");if(dialog==null)return;
                                 var preview=ExtensionSettingsTest.find(dialog,JTextArea.class,t->"portableProfilePreview".equals(t.getName()));assertNotNull(preview);
                                 assertTrue(preview.getText().contains("new inactive profile"));
-                                var name=ExtensionSettingsTest.find(dialog,JTextField.class,t->true);assertNotNull(name);name.setText("Portable fixture imported");
+                                var name=ExtensionSettingsTest.find(dialog,JTextField.class,t->true);assertNotNull(name);name.setText(importedName);
                                 stage.set(7);ExtensionSettingsTest.find(dialog,JOptionPane.class,p->true).setValue(JOptionPane.OK_OPTION);
                             }
                             case 7 -> {
-                                if(!profiles.names().contains("Portable fixture imported"))return;
-                                assertEquals(oldActive,profiles.active());assertTrue(profiles.enabled("Portable fixture imported").isEmpty());
-                                assertEquals(PortableProfile.read(destination).preferences(),profiles.preferences("Portable fixture imported"));
+                                if(!profiles.names().contains(importedName)||editor.notifications.history().stream().noneMatch(n->"Undo import".equals(n.actionLabel())))return;
+                                assertEquals(oldActive,profiles.active());assertTrue(profiles.enabled(importedName).isEmpty());
+                                assertSame(draft,editor.current());assertTrue(draft.dirty);assertEquals("unsaved portable draft",draft.area.getText());
+                                assertEquals(PortableProfile.read(destination).preferences(),profiles.preferences(importedName));
                                 stage.set(8);timer.stop();ExtensionSettingsTest.dialog("Extensions").dispose();
                             }
                         }
                     }catch(Throwable ex){failure.set(ex);timer.stop();closeDialogs(editor);}
                 });
-                var watchdog=new Timer(12000,event->{failure.set(new AssertionError("Portable profile GUI did not finish, stage "+stage.get()));timer.stop();closeDialogs(editor);});
+                var watchdog=new Timer(12000,event->{failure.set(new AssertionError("Portable profile GUI did not finish, stage "+stage.get()+" notices="+editor.notifications.history().stream().map(n->n.title()+":"+n.actionLabel()+":"+n.message()).toList()));timer.stop();closeDialogs(editor);});
                 watchdog.setRepeats(false);timer.start();watchdog.start();
                 try{editor.openExtensions();}finally{watchdog.stop();timer.stop();}
                 if(failure.get()!=null)throw new AssertionError(failure.get());
-                assertEquals(8,stage.get());return null;
+                assertEquals(8,stage.get());
+                var undo=editor.notifications.history().stream().filter(n->"Undo import".equals(n.actionLabel())).findFirst().orElseThrow();
+                undo.action().run();
+                assertFalse(profiles.names().contains(importedName));
+                assertEquals(oldActive,profiles.active());assertSame(draft,editor.current());
+                assertTrue(draft.dirty);assertEquals("unsaved portable draft",draft.area.getText());
+                return null;
             });
         } finally {ExtensionSettingsTest.edt(()->{editor.dispose();return null;});}
     }

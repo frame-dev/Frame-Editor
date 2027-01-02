@@ -46,6 +46,10 @@ class ExtensionSettingsTest {
         assertThrows(IllegalArgumentException.class,()->ExtensionSettings.applyPortable(owner,Map.of("count",99),ExtensionSettings.capturePortable(owner)));
         assertThrows(IllegalArgumentException.class,()->ExtensionSettings.applyPortable(owner,Map.of("tokenCount",3),captured));
         assertEquals(4,ExtensionSettings.read(id,count));
+        PortableProfileDialog.rollbackReviewedExtension(owner,Map.of("flag",true,"count",4),captured,()->List.of(owner));
+        assertEquals(false,ExtensionSettings.read(id,flag));assertEquals(2,ExtensionSettings.read(id,count));
+        assertEquals("private-value",ExtensionSettings.read(id,secret));assertEquals(9,ExtensionSettings.read(id,token));
+        assertThrows(IOException.class,()->PortableProfileDialog.rollbackReviewedExtension(owner,Map.of("count",4),captured,()->List.of(owner)));
     }    @Test void portableOwnerMustBeEnabledCompatibleAndReviewedAgain(){
         var flag=ExtensionSetting.bool("flag","Flag",false);
         var misleading=ExtensionSetting.integer("count","API token",2,1,8);

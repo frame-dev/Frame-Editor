@@ -45,3 +45,12 @@ Windows: six focused tests passed, no failures or skips. Included strict JSON an
 Portable profile/theme labels reject path separators, markup and control characters. Import/export reject symbolic-link files; existing export files cannot be overwritten. Extension portability checks both identifiers and labels for sensitive categories; only supported primitive values are selected. Disabled or incompatible owners cannot be selected, and a reviewed owner must still be enabled when Apply is confirmed. The original settings and unrelated extension fields stay unchanged.
 
 Windows focused privacy suite: nine tests, eight passed and one conditional skip because the environment could not create a symbolic link; no failures/errors. Native macOS 9/9 (11.158 s) and Arch Hyprland 9/9 (16.978 s) passed on exact code d6f91b5, including real symbolic-link rejection and GUI import; zero failures or skips. The Windows skip is limited to link creation support.
+### Conflict handling and undo
+
+The import preview suggests a unique inactive profile name, including case-insensitive conflicts. A conflicting user-edited name is rejected rather than replacing an existing profile. The import notification offers **Undo import**. It removes only the exact newly imported inactive profile if the profile manifest has not changed since import; switching, renaming, adding trust or another profile update invalidates the undo receipt. No current profile, shared preferences or open documents are overwritten.
+
+For separately reviewed extension preferences, **Undo preferences** restores only the reviewed values if the same extension is still enabled and those values have not changed. Other settings are preserved. If the review is stale, nothing is overwritten.
+
+Schema 1 is the initial portable format; earlier workbench-only files from the initial schema-1 implementation omit the optional extensionSettings section and remain readable. Older local extension profiles and enabled.txt migration retain their existing separate migration path; a trust manifest is never accepted as a portable import.
+
+Windows focused rollback suite: 13 cases, 12 passed and one conditional symlink-creation skip, no failures/errors. Existing legacy migration and profile lifecycle, collision-safe names, rollback after import, stale rollback rejection, and the real GUI with an unsaved document were verified; unrelated extension fields were preserved. Native macOS and Arch verification pending.

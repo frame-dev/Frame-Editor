@@ -147,12 +147,24 @@ final class ExtensionProfiles {
     }
 
     /** Import preferences into a new inactive profile, without copying trust or switching the current workspace. */
-    void importPreferences(String name, ProfilePreferences imported) throws IOException {
+    record ImportReceipt(String name,ProfilePreferences preferences,TextFileIO.Version version) {}
+    ImportReceipt importPreferences(String name, ProfilePreferences imported) throws IOException {
         name=validateName(name);
         if(profiles.keySet().stream().anyMatch(name::equalsIgnoreCase))throw new IllegalArgumentException("A profile with that name exists.");
         var next=copy();next.put(name,new LinkedHashMap<>());
         var nextPreferences=new LinkedHashMap<>(preferences);
         if(!imported.isEmpty())nextPreferences.put(name,imported);
+        commit(active,next,nextPreferences);
+        return new ImportReceipt(name,imported,expected);
+    }
+    /** Roll back only the exact untouched inactive import. Any intervening manifest write invalidates the receipt. */
+    void rollbackImport(ImportReceipt receipt)throws IOException {
+        Objects.requireNonNull(receipt);
+        if(!Objects.equals(expected,receipt.version())||receipt.name().equals(active)||!profiles.containsKey(receipt.name())
+                ||!enabled(receipt.name()).isEmpty()||!preferences(receipt.name()).equals(receipt.preferences()))
+            throw new IOException("Profile changed since import; nothing was removed.");
+        var next=copy();next.remove(receipt.name());
+        var nextPreferences=new LinkedHashMap<>(preferences);nextPreferences.remove(receipt.name());
         commit(active,next,nextPreferences);
     }
     void rename(String name) throws IOException {

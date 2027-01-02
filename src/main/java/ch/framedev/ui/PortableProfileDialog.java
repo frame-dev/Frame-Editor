@@ -69,12 +69,23 @@ final class PortableProfileDialog {
         var data=PortableProfile.read(chooser.getSelectedFile().toPath());
         // Validate against this editor's themes, known action IDs and shortcut conflict rules before review.
         validate(editor,data);
-        var name=new JTextField(data.name()+" (Imported)",24);
+        var name=new JTextField(suggestImportName(data.name(),profiles.names()),24);
         if(JOptionPane.showConfirmDialog(parent,new Object[]{previewPane(data),"New profile name",name},
                 "Review portable profile import",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;
         if(!PortableProfile.portableProfileName(name.getText()))throw new IllegalArgumentException("Use a plain profile name, without paths or markup.");
-        profiles.importPreferences(name.getText(),data.preferences());
-        editor.notifyUser("Portable profile imported","New inactive profile created. Select it when ready.",false);
+        var receipt=profiles.importPreferences(name.getText(),data.preferences());
+        editor.notifyUser("Portable profile imported","New inactive profile created. Select it when ready.",false,"Undo import",()->{
+            try{profiles.rollbackImport(receipt);editor.notifyUser("Portable profile import undone","Only the new inactive imported profile was removed.",false);}
+            catch(IOException conflict){editor.notifyUser("Import cannot be undone","Profiles changed since import. Nothing was removed.",true);}
+        });
+    }
+    static String suggestImportName(String base,java.util.List<String> existing){
+        for(int n=1;n<=10000;n++){
+            String suffix=n==1?" (Imported)":" (Imported "+n+")";
+            String name=base.substring(0,Math.min(base.length(),80-suffix.length())).stripTrailing()+suffix;
+            if(existing.stream().noneMatch(name::equalsIgnoreCase))return name;
+        }
+        throw new IllegalArgumentException("Choose a different profile name.");
     }
     static void applyExtensionPreferences(Window parent,Editor editor,java.util.function.Supplier<java.util.List<ExtensionSettings.Owner>> owners)throws IOException{
         var chooser=new JFileChooser();chooser.setDialogTitle("Open profile to review extension preferences");
@@ -94,7 +105,10 @@ final class PortableProfileDialog {
         text.setEditable(false);text.setRows(9);text.setColumns(46);
         if(JOptionPane.showConfirmDialog(parent,new JScrollPane(text),"Apply extension preferences",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;
         applyReviewedExtension(owner,values,expected,owners);
-        editor.notifyUser("Extension preferences applied","Only the reviewed compatible settings were changed.",false);
+        editor.notifyUser("Extension preferences applied","Only the reviewed compatible settings were changed.",false,"Undo preferences",()->{
+            try{rollbackReviewedExtension(owner,values,expected,owners);editor.notifyUser("Extension preferences restored","Only the reviewed values were restored.",false);}
+            catch(IOException|IllegalArgumentException conflict){editor.notifyUser("Preferences cannot be undone","The extension or its settings changed. Nothing was overwritten.",true);}
+        });
     }
     static Map<String,ExtensionSettings.Owner> compatibleOwners(PortableProfile data,java.util.List<ExtensionSettings.Owner> enabled){
         var compatible=new LinkedHashMap<String,ExtensionSettings.Owner>();
@@ -108,6 +122,12 @@ final class PortableProfileDialog {
                                        java.util.function.Supplier<java.util.List<ExtensionSettings.Owner>> enabled)throws IOException{
         if(!enabled.get().contains(owner))throw new IOException("Extension changed or was disabled; review again.");
         ExtensionSettings.applyPortable(owner,values,expected);
+    }
+    static void rollbackReviewedExtension(ExtensionSettings.Owner owner,Map<String,Object> applied,Map<String,Object> previous,
+                                          java.util.function.Supplier<java.util.List<ExtensionSettings.Owner>> enabled)throws IOException{
+        var restore=new LinkedHashMap<String,Object>();
+        for(String key:applied.keySet())restore.put(key,Objects.requireNonNull(previous.get(key),"Original reviewed setting"));
+        applyReviewedExtension(owner,restore,applied,enabled);
     }
     static void validate(Editor editor,PortableProfile data)throws IOException{
         new Config(editor.actions.keySet(),false).withProfilePreferences(editor.actions.keySet(),data.preferences());

@@ -73,6 +73,28 @@ class ExtensionProfilesTest {
         assertThrows(IllegalArgumentException.class,()->profiles.importPreferences("imported",imported));
         assertEquals("Default",ExtensionProfiles.open(root).active());
     }
+    @Test void rollbackOnlyExactUntouchedInactiveImport(@TempDir Path root)throws Exception{
+        var profiles=ExtensionProfiles.open(root);
+        var prefs=new ch.framedev.config.ProfilePreferences(Map.of("wordWrap",true),null);
+        profiles.enable("trusted.jar","a".repeat(64));
+        var receipt=profiles.importPreferences("Rollback",prefs);
+        profiles.rollbackImport(receipt);
+        assertEquals(List.of("Default"),profiles.names());
+        assertEquals(Map.of("trusted.jar","a".repeat(64)),profiles.enabled());
+        var stale=profiles.importPreferences("Changed",prefs);
+        profiles.importPreferences("Other",prefs);
+        assertThrows(IOException.class,()->profiles.rollbackImport(stale));
+        assertTrue(profiles.names().contains("Changed"));
+        var activeReceipt=profiles.importPreferences("Now active",prefs);
+        profiles.select("Now active");
+        assertThrows(IOException.class,()->profiles.rollbackImport(activeReceipt));
+        assertEquals("Now active",profiles.active());
+    }
+
+    @Test void portableImportNameSuggestionsPreserveExistingNames(){
+        assertEquals("Dev (Imported 2)",PortableProfileDialog.suggestImportName("Dev",List.of("dev (imported)")));
+        assertTrue(PortableProfileDialog.suggestImportName("x".repeat(80),List.of()).length()<=80);
+    }
     @Test void preferencesInheritAndFollowAtomicProfileLifecycle(@TempDir Path root)throws Exception {
         var profiles=ExtensionProfiles.open(root);
         Path manifest=root.resolve("profiles.json");
