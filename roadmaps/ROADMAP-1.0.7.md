@@ -15,7 +15,7 @@ Status: development (2027-01-02). Parallel start authorized in a separate worktr
 
 ## 2. Extension developer mode and SDK
 
-- [ ] Add an opt-in extension developer mode with discoverable local test installs, scoped logs, build status and safe reload/unload. Preserve dirty documents and other extensions; never auto-trust changed code or silently bypass a security review.
+- [x] Add an opt-in extension developer mode with discoverable local test installs, scoped logs, build status and safe reload/unload. Preserve dirty documents and other extensions; never auto-trust changed code or silently bypass a security review. ([Workflow and native evidence](../docs/EXTENSION-DEVELOPER-MODE-1.0.7.md); code e18b188, 15 distinct Windows focused cases, macOS and Arch 15/15 each, no errors/skips; actual reviewed JAR reload, isolated profile, real Maven build status, palette and GUI unload.)
 - [ ] Provide a standalone starter Maven project/template and maintained examples for commands, tool windows, settings, language integration, formatter, runner and workspace events.
 - [ ] Provide a local JAR/manifest validator for API range, extension ID/version, entry points, declared capabilities, dependencies and packaging; report actionable errors before installation without executing untrusted code.
 - [ ] Provide a lightweight extension development/test harness with synthetic project fixtures, deterministic lifecycle checks and compatibility tests for earlier supported APIs.
