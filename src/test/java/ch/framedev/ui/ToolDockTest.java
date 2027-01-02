@@ -183,7 +183,7 @@ class ToolDockTest {
             while(System.nanoTime()<end&&(Files.exists(failed)||edt(()->editor.terminals.automaticRunBusy())))Thread.sleep(50);
             assertFalse(Files.exists(failed),"Native startup failure must release stage");
             assertFalse(edt(()->editor.terminals.automaticRunBusy()));
-            assertTrue(edt(()->editor.notifications.history().stream().anyMatch(n->n.message().contains("Cannot run"))));
+            assertTrue(edt(()->editor.notifications.history().stream().anyMatch(n->n.error()&&n.title().equals("Cannot run command")&&n.message().equals(RecoveryMessage.Kind.MISSING_FILE.message))),"Startup failure must notify with the actionable, sanitized working-directory error");
 
             edt(()->{editor.terminals.executeRunner(project,"Successful staged runner",success,Map.of(),null);return null;});
             end=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(30);

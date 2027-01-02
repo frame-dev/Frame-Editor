@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class RecoveryMessageTest {
     @Test void meaningfulCategoriesNeverEchoArbitraryDetails(){
         String secret=" token=secret123 C:/Users/private/project.java\nsource code: secretFunction()";
+        assertEquals(RecoveryMessage.Kind.MISSING_FILE.message,RecoveryMessage.describe(new IOException("Working directory does not exist")));
         assertEquals(RecoveryMessage.Kind.NETWORK.message,RecoveryMessage.describe(new IOException(secret,new UnknownHostException(secret))));
         assertEquals(RecoveryMessage.Kind.TIMEOUT.message,RecoveryMessage.describe(new HttpTimeoutException(secret)));
         assertEquals(RecoveryMessage.Kind.INTEGRITY.message,RecoveryMessage.describe("Managed download SHA-256 verification failed"+secret));

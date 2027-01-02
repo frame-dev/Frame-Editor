@@ -503,7 +503,7 @@ final class TerminalDock extends JTabbedPane {
         static Shell start(
                 Path directory, List<String> command, java.util.Map<String, String> environment,RunnerEvents observer)
                 throws IOException {
-            if (!Files.isDirectory(directory)) throw new IOException("Directory no longer exists");
+            if (!Files.isDirectory(directory)) throw new IOException("Working directory does not exist");
             boolean windows = System.getProperty("os.name").startsWith("Windows");
             var env = new HashMap<>(System.getenv());
             Platform.applyEnvironment(env);
