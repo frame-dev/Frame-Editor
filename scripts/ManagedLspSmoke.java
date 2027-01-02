@@ -8,9 +8,22 @@ import org.eclipse.lsp4j.*;
 /** Native CI smoke tests: an isolated installation must provide real LSP completion. */
 public class ManagedLspSmoke {
     public static void main(String[] args) throws Exception {
+        if (args.length == 2 && args[0].equals("offline-reuse")) {
+            Path home = Path.of(args[1]).toRealPath();
+            System.setProperty("user.home", home.toString());
+            if (!"true".equalsIgnoreCase(System.getenv("npm_config_offline")))
+                throw new IllegalStateException("Expected enforced npm offline mode");
+            verifyOffline(home);
+            return;
+        }
         Path home = Files.createTempDirectory("frame-managed-lsp-ci-").toRealPath();
         System.setProperty("user.home", home.toString());
         Yaml.install();
+        if (args.length == 1 && args[0].equals("offline-only")) {
+            ensureIsolated(home, "python", List.of("pyright-langserver", "--stdio"), "pyright@1.1.414");
+            runOfflineChild(home);
+            return;
+        }
         verifyStructured(home,"json","vscode-json-language-server","vscode-langservers-extracted@4.10.0");
         verifyStructured(home,"yaml","yaml-language-server","yaml-language-server@2.0.0");
         if (args.length > 0 && args[0].equals("structured-only")) return;
@@ -47,9 +60,122 @@ public class ManagedLspSmoke {
         if (previous.equals(current) || !Files.exists(Path.of(previous.getFirst())))
             throw new IllegalStateException("Old server was not retained");
         System.out.println("MANAGED VERSION SWITCH VERIFIED");
+        runOfflineChild(home);
         String formatted = SourceFormatter.pythonFormat("class Example:\n def total(self,x,y):\n  return x+y\n",true);
         if (!formatted.contains("    def total(self, x, y):") || !formatted.contains("        return x + y")) throw new IllegalStateException("Python formatting failed");
         System.out.println("PYTHON FORMATTING VERIFIED");
+    }
+
+    /** Use an empty npm cache and explicit offline mode in a fresh JVM, without changing global networking. */
+    private static void runOfflineChild(Path home) throws Exception {
+        String java = Path.of(System.getProperty("java.home"), "bin",
+                ManagedToolDownloads.os().equals("windows") ? "java.exe" : "java").toString();
+        Path cache = Files.createDirectory(home.resolve("empty-offline-npm-cache"));
+        Path userConfig = Files.createFile(home.resolve("offline-user.npmrc"));
+        Path globalConfig = Files.createFile(home.resolve("offline-global.npmrc"));
+        var builder = new ProcessBuilder(java, "-cp", System.getProperty("java.class.path"),
+                Path.of("scripts/ManagedLspSmoke.java").toAbsolutePath().toString(), "offline-reuse", home.toString())
+                .inheritIO();
+        var env = builder.environment();
+        env.keySet().removeIf(key -> key.equalsIgnoreCase("npm_config_offline")
+                || key.equalsIgnoreCase("npm_config_cache") || key.equalsIgnoreCase("npm_config_userconfig")
+                || key.equalsIgnoreCase("npm_config_globalconfig"));
+        env.put("npm_config_offline", "true");
+        env.put("npm_config_cache", cache.toString());
+        env.put("npm_config_userconfig", userConfig.toString());
+        env.put("npm_config_globalconfig", globalConfig.toString());
+        Process child = builder.start();
+        try {
+            if (!child.waitFor(90, TimeUnit.SECONDS)) throw new IllegalStateException("Offline verification timed out");
+            if (child.exitValue() != 0) throw new IllegalStateException("Offline verification failed");
+        } finally {
+            if (child.isAlive()) {
+                child.descendants().forEach(ProcessHandle::destroyForcibly);
+                child.destroyForcibly();
+                child.waitFor(5, TimeUnit.SECONDS);
+            }
+        }
+    }
+
+    private static void verifyOffline(Path home) throws Exception {
+        var command = List.of("pyright-langserver", "--stdio");
+        var pin = List.of("pyright@1.1.414");
+        Path root = home.resolve(".framedev/tools/managed-lsp/python");
+        Path pointer = root.resolve("active");
+        String before = Files.readString(pointer);
+        List<String> active = ManagedLanguageServers.command("python", command);
+        if (active.equals(command) || !Path.of(active.getFirst()).toRealPath().startsWith(home))
+            throw new IllegalStateException("Offline test did not resolve the previously provisioned server");
+        if (!ManagedLanguageServers.due("python", command, pin))
+            throw new IllegalStateException("Expected initial update check in a fresh process");
+        if (ManagedLanguageServers.update("python", command, pin) || !before.equals(Files.readString(pointer)))
+            throw new IllegalStateException("Offline metadata check replaced the working compatible installation");
+        List<String> stagesBefore;
+        try (var files = Files.list(root)) {
+            stagesBefore = files.filter(p -> p.getFileName().toString().startsWith("server-"))
+                    .map(p -> p.getFileName().toString()).sorted().toList();
+        }
+        // A different pinned major cannot be satisfied by the existing installation or the empty offline cache.
+        var missing = List.of("pyright@99.99.99");
+        if (!ManagedLanguageServers.due("python", command, missing))
+            throw new IllegalStateException("New pin did not get a separate update check");
+        try {
+            ManagedLanguageServers.update("python", command, missing);
+            throw new IllegalStateException("Unavailable offline package was unexpectedly installed");
+        } catch (java.io.IOException expected) {
+            // Error propagated; active version must survive, and no immediate background retry.
+        }
+        if (ManagedLanguageServers.due("python", command, missing))
+            throw new IllegalStateException("Failed install retry was not throttled");
+        if (!active.equals(ManagedLanguageServers.command("python", command)) || !before.equals(Files.readString(pointer)))
+            throw new IllegalStateException("Failed installation changed the active server");
+        try (var files = Files.list(root)) {
+            if (!stagesBefore.equals(files.filter(p -> p.getFileName().toString().startsWith("server-"))
+                    .map(p -> p.getFileName().toString()).sorted().toList()))
+                throw new IllegalStateException("Failed install retained an incomplete stage");
+        }
+        // Manual retry with the supported pin is possible despite the earlier failed request.
+        if (ManagedLanguageServers.update("python", command, pin))
+            throw new IllegalStateException("Manual retry replaced the intact offline installation");
+        Path project = Files.createTempDirectory(home, "offline-project-");
+        Files.writeString(project.resolve("helper.py"), "class Helper:\n    def offline_reuse_method(self):\n        return 42\n");
+        String source = "from helper import Helper\nHelper().offline_reuse_m";
+        Path file = Files.writeString(project.resolve("main.py"), source);
+        boolean completed = false;
+        try (var servers = new LanguageServers();
+                var doc = servers.connect(file, project, "python", Map.of("python", active))) {
+            for (int attempt = 0; attempt < 8 && !completed; attempt++) {
+                var reply = doc.query(source, (service, identifier) -> service.completion(
+                        new CompletionParams(identifier, new Position(1, "Helper().offline_reuse_m".length()))))
+                        .get(35, TimeUnit.SECONDS);
+                if (reply != null) {
+                    var items = reply.isLeft() ? reply.getLeft() : reply.getRight().getItems();
+                    completed = items != null && items.stream().anyMatch(item -> item.getLabel().contains("offline_reuse_method"));
+                }
+                if (!completed) Thread.sleep(500);
+            }
+        }
+        LanguageServers.awaitShutdowns();
+        if (!completed) throw new IllegalStateException("Real offline completion missing after failed update");
+        if (ProcessHandle.current().descendants().anyMatch(ProcessHandle::isAlive))
+            throw new IllegalStateException("Offline validation retained an owned child process");
+        // A user-selected executable must take precedence over the cached managed server.
+        // Use a distinct existing executable only to verify resolution; do not launch it as an LSP.
+        Path explicit = Path.of(System.getProperty("java.home"), "bin",
+                ManagedToolDownloads.os().equals("windows") ? "java.exe" : "java").toRealPath();
+        Path settings = Yaml.HOME.resolve("executables.yml");
+        String original = Files.readString(settings);
+        try {
+            var configuration = new com.google.gson.JsonObject();
+            configuration.addProperty(command.getFirst(), explicit.toString());
+            Files.writeString(settings, configuration.toString());
+            if (!ManagedLanguageServers.command("python", command).equals(command)
+                    || !Runners.executable(command.getFirst()).toRealPath().equals(explicit)
+                    || ManagedLanguageServers.update("python", command, missing)
+                    || !before.equals(Files.readString(pointer)))
+                throw new IllegalStateException("Explicit executable override was not respected");
+        } finally { Files.writeString(settings, original); }
+        System.out.println("MANAGED OFFLINE REUSE, FAILED INSTALL ROLLBACK, RETRY, COMPLETION AND EXPLICIT OVERRIDE VERIFIED");
     }
 
     /** A schema-only property/enum proves these are independent, real LSPs rather than syntax markers. */
