@@ -3,6 +3,7 @@ package ch.framedev.ui;
 import static org.junit.jupiter.api.Assertions.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.io.CleanupMode;
 import ch.framedev.config.Yaml;
 import ch.framedev.theme.Theme;
 import javax.swing.tree.*;
@@ -16,7 +17,8 @@ import java.util.function.BooleanSupplier;
 
 class TestExplorerGuiTest {
     @TempDir static Path home;
-    @TempDir Path project;
+    // Keep synthetic Maven/Surefire workspaces on failure so hs_err/replay remain available.
+    @TempDir(cleanup = CleanupMode.ON_SUCCESS) Path project;
 
     @BeforeAll static void settings() throws Exception {
         String original = System.getProperty("user.home");
@@ -85,6 +87,7 @@ class TestExplorerGuiTest {
                     @Test void fails() { assertEquals(1, 2, "intentional failure"); }
                 }
                 """);
+        System.out.println("TEST EXPLORER SYNTHETIC PROJECT (retained on failure): "+project);
         var ref = new AtomicReference<Editor>();
         try {
             SwingUtilities.invokeAndWait(() -> {
