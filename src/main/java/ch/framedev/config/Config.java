@@ -347,6 +347,17 @@ public class Config {
             }
             layout.data().put("workbenchVersion",4);
         }
+        if(Integer.valueOf(4).equals(layout.data().get("workbenchVersion"))){
+            // Add Java commands to the stock Code menu only; preserve customized menus
+            // and let the normal shortcut collision check protect existing bindings.
+            var javaCommands=List.of("parameterInfo","organizeJavaImports");
+            var standard=defaultMenus.list("Code");
+            if(menus.data().containsKey("Code") &&
+                    menus.list("Code").equals(standard.stream().filter(id->!javaCommands.contains(id)).toList()))
+                menus.data().put("Code",standard);
+            additions.addAll(javaCommands);
+            layout.data().put("workbenchVersion",5);
+        }
         for (String title : List.of("Navigate", "Code", "Project", "Window"))
             previous.removeAll(defaultMenus.list(title));
         previous.removeAll(List.of("run", "complete"));
