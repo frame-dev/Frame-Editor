@@ -8,6 +8,7 @@
 - Remove unnecessary source and imports, preserving behavior and explicitly justified warning suppressions.
 
 ### Language tools and workbench
+- Shorten isolated RubyGems installation paths on Windows to avoid legacy path-length failures; add runnable C# and Ruby acceptance projects.
 - Show actual per-download progress and transferred/total size for official extension and language-tool downloads, with explicit verification, extraction and unknown-size package-manager phases.
 - Improve managed language-server lifecycle, retry/recovery, Java semantic completion, Quick Fix and diagnostics; organize imports manually and optionally on save or paste.
 - Discover installed Java project runtimes separately from the tooling runtime, with verified Java 8/27 endpoints and automatic explicitly configured Maven/Gradle annotation processing.
