@@ -420,6 +420,7 @@ For the complete public API, theme schema, lifecycle, command examples and LSP c
 
 - [Beginner-friendly step-by-step guide (Deutsch)](docs/EXTENSION-QUICKSTART.md)
 - [Full API reference](docs/EXTENSION-API.md)
+- [Versioned capability contract and API-1 compatibility policy (1.0.7 development)](docs/EXTENSION-CAPABILITY-CONTRACT.md)
 - [Complete extension capabilities (English)](docs/EXTENSION-CAPABILITIES-EN.md)
 - [Complete extension capabilities (Deutsch)](docs/EXTENSION-CAPABILITIES-DE.md)
 - [Runner API](docs/RUNNER-API.md)

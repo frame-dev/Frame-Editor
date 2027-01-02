@@ -1,10 +1,10 @@
 # Frame Editor 1.0.7 - extensions and public API expansion
 
-Status: planned (2027-01-01). Start after 1.0.6 quality, testing and existing API compatibility checks are complete. Keep 1.0.5 and 1.0.6 release gates independent; no publication without separate approval.
+Status: development (2027-01-02). Parallel start authorized in a separate worktree/branch while the final 1.0.6 validation runs. Start from candidate `6ec6dab`; integrate the final verified release baseline when available. Keep both release gates independent; no publication without separate acceptance and approval.
 
 ## 1. Public extension API: new capabilities
 
-- [ ] Inventory the public API and 1.0.6 compatibility findings. Publish an additive versioned capability contract and a clear compatibility policy; preserve working existing API 1 JARs unless an explicit migration is unavoidable.
+- [x] Inventory the public API and 1.0.6 compatibility findings. Publish an additive versioned capability contract and a clear compatibility policy; preserve working existing API 1 JARs unless an explicit migration is unavoidable. ([Contract, inventory and evidence](../docs/EXTENSION-CAPABILITY-CONTRACT.md); 329 frozen public binary entries retained, no new abstract API-1 obligations; 11 focused Windows tests passed, no errors/skips, actual legacy and capability-aware JARs and existing examples activated/unloaded. Full native release compatibility remains open in section 7.)
 - [ ] Add safe, lifecycle-owned workspace/document events and cancellable async tasks with bounded immutable context; expose revision-checked workspace edits and review before applying multi-file changes.
 - [ ] Extend contribution points for custom snippets, templates, project tasks and context-aware actions, including discoverable commands, shortcuts and menus. Respect project/profile isolation and existing editor workflows.
 - [ ] Expand the main editor Command Palette comprehensively: inventory and expose meaningful existing editor/workbench, file/workspace, navigation, Git/search, terminal, run/debug/test, settings/profile, preview and extension-management actions. Use searchable titles, categories, descriptions, aliases, displayed shortcuts, active-context availability, recent actions and keyboard-only navigation; do not duplicate commands or offer unavailable actions as working.

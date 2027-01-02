@@ -1,0 +1,330 @@
+# Public API 1 binary contract from 6ec6dab8aa77388e7143ed75289c49da79509571
+ctor ch.framedev.extensions.ExtensionConsole$ProcessSpec public (Ljava/util/List;Ljava/nio/file/Path;Ljava/util/Map;)V
+ctor ch.framedev.extensions.ExtensionContext$AppliedRefresh public (ILjava/util/List;)V
+ctor ch.framedev.extensions.ExtensionContext$ConfigurationPage public (Ljavax/swing/JComponent;)V
+ctor ch.framedev.extensions.ExtensionContext$ConfigurationPage public (Ljavax/swing/JComponent;Ljava/lang/Runnable;)V
+ctor ch.framedev.extensions.ExtensionContext$DocumentSelection public (Lch/framedev/extensions/ExtensionContext$DocumentSnapshot;II)V
+ctor ch.framedev.extensions.ExtensionContext$DocumentSnapshot public (Ljava/lang/String;Ljava/util/Optional;Ljava/lang/String;Ljava/lang/String;IZ)V
+ctor ch.framedev.extensions.ExtensionContext$InlineSuggestionRequest public (Lch/framedev/extensions/ExtensionContext$DocumentSnapshot;ILjava/lang/String;)V
+ctor ch.framedev.extensions.ExtensionContext$ManagedArtifact public (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+ctor ch.framedev.extensions.ExtensionContext$WorkspaceEvent public (Lch/framedev/extensions/ExtensionContext$WorkspaceEventType;Ljava/nio/file/Path;Ljava/nio/file/Path;)V
+ctor ch.framedev.extensions.ExtensionContext$WorkspaceEvent public (Lch/framedev/extensions/ExtensionContext$WorkspaceEventType;Ljava/nio/file/Path;Ljava/nio/file/Path;Ljava/nio/file/Path;)V
+ctor ch.framedev.extensions.ExtensionSetting$Choice public (Ljava/lang/String;Ljava/lang/String;)V
+ctor ch.framedev.extensions.NotificationContent public (Lch/framedev/extensions/NotificationContent$Format;Ljava/lang/String;)V
+ctor ch.framedev.extensions.ProjectRunner$Command public (Ljava/nio/file/Path;Ljava/util/List;Ljava/util/Map;)V
+ctor ch.framedev.extensions.ProjectRunner$ConfigTemplate public (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/Map;Ljava/lang/String;)V
+ctor ch.framedev.extensions.ProjectRunner$Descriptor public (Ljava/util/List;Ljava/util/List;)V
+ctor ch.framedev.extensions.ProjectRunner$Diagnostic public (Ljava/nio/file/Path;IILch/framedev/extensions/ProjectRunner$Severity;Ljava/lang/String;)V
+ctor ch.framedev.extensions.ProjectRunner$Event public (Lch/framedev/extensions/ProjectRunner$Request;Lch/framedev/extensions/ProjectRunner$Phase;Ljava/lang/String;Ljava/lang/Integer;)V
+ctor ch.framedev.extensions.ProjectRunner$Plan public (Ljava/util/List;)V
+ctor ch.framedev.extensions.ProjectRunner$ProjectType public (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)V
+ctor ch.framedev.extensions.ProjectRunner$Request public (Lch/framedev/extensions/ProjectRunner$Mode;Ljava/nio/file/Path;Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/Map;Ljava/nio/file/Path;)V
+field ch.framedev.extensions.ExtensionContext$ActionPlacement ACTIVITY public static final Lch/framedev/extensions/ExtensionContext$ActionPlacement;
+field ch.framedev.extensions.ExtensionContext$ActionPlacement EDITOR_CONTEXT public static final Lch/framedev/extensions/ExtensionContext$ActionPlacement;
+field ch.framedev.extensions.ExtensionContext$ActionPlacement MENU public static final Lch/framedev/extensions/ExtensionContext$ActionPlacement;
+field ch.framedev.extensions.ExtensionContext$ActionPlacement TOOLBAR public static final Lch/framedev/extensions/ExtensionContext$ActionPlacement;
+field ch.framedev.extensions.ExtensionContext$DockPosition BOTTOM public static final Lch/framedev/extensions/ExtensionContext$DockPosition;
+field ch.framedev.extensions.ExtensionContext$DockPosition LEFT public static final Lch/framedev/extensions/ExtensionContext$DockPosition;
+field ch.framedev.extensions.ExtensionContext$DockPosition RIGHT public static final Lch/framedev/extensions/ExtensionContext$DockPosition;
+field ch.framedev.extensions.ExtensionContext$InlineSuggestionCancelReason CARET_OR_SELECTION_CHANGED public static final Lch/framedev/extensions/ExtensionContext$InlineSuggestionCancelReason;
+field ch.framedev.extensions.ExtensionContext$InlineSuggestionCancelReason COMPLETION_INTERACTION public static final Lch/framedev/extensions/ExtensionContext$InlineSuggestionCancelReason;
+field ch.framedev.extensions.ExtensionContext$InlineSuggestionCancelReason DOCUMENT_EDITED public static final Lch/framedev/extensions/ExtensionContext$InlineSuggestionCancelReason;
+field ch.framedev.extensions.ExtensionContext$InlineSuggestionCancelReason ESCAPE public static final Lch/framedev/extensions/ExtensionContext$InlineSuggestionCancelReason;
+field ch.framedev.extensions.ExtensionContext$InlineSuggestionCancelReason EXTENSION_CLOSED public static final Lch/framedev/extensions/ExtensionContext$InlineSuggestionCancelReason;
+field ch.framedev.extensions.ExtensionContext$InlineSuggestionCancelReason FOCUS_LOST public static final Lch/framedev/extensions/ExtensionContext$InlineSuggestionCancelReason;
+field ch.framedev.extensions.ExtensionContext$InlineSuggestionCancelReason PREVIEW_UNAVAILABLE public static final Lch/framedev/extensions/ExtensionContext$InlineSuggestionCancelReason;
+field ch.framedev.extensions.ExtensionContext$InlineSuggestionCancelReason PROVIDER_CANCELLED public static final Lch/framedev/extensions/ExtensionContext$InlineSuggestionCancelReason;
+field ch.framedev.extensions.ExtensionContext$InlineSuggestionCancelReason PROVIDER_REPLACED public static final Lch/framedev/extensions/ExtensionContext$InlineSuggestionCancelReason;
+field ch.framedev.extensions.ExtensionContext$InlineSuggestionCancelReason STALE_CONTEXT public static final Lch/framedev/extensions/ExtensionContext$InlineSuggestionCancelReason;
+field ch.framedev.extensions.ExtensionContext$InlineSuggestionCancelReason WORKSPACE_CHANGED public static final Lch/framedev/extensions/ExtensionContext$InlineSuggestionCancelReason;
+field ch.framedev.extensions.ExtensionContext$WorkspaceEventType ACTIVE_FILE_CHANGED public static final Lch/framedev/extensions/ExtensionContext$WorkspaceEventType;
+field ch.framedev.extensions.ExtensionContext$WorkspaceEventType FILE_CLOSED public static final Lch/framedev/extensions/ExtensionContext$WorkspaceEventType;
+field ch.framedev.extensions.ExtensionContext$WorkspaceEventType FILE_OPENED public static final Lch/framedev/extensions/ExtensionContext$WorkspaceEventType;
+field ch.framedev.extensions.ExtensionContext$WorkspaceEventType FILE_SAVED public static final Lch/framedev/extensions/ExtensionContext$WorkspaceEventType;
+field ch.framedev.extensions.ExtensionContext$WorkspaceEventType PROJECT_CHANGED public static final Lch/framedev/extensions/ExtensionContext$WorkspaceEventType;
+field ch.framedev.extensions.ExtensionSetting$Kind BOOLEAN public static final Lch/framedev/extensions/ExtensionSetting$Kind;
+field ch.framedev.extensions.ExtensionSetting$Kind CHOICE public static final Lch/framedev/extensions/ExtensionSetting$Kind;
+field ch.framedev.extensions.ExtensionSetting$Kind INTEGER public static final Lch/framedev/extensions/ExtensionSetting$Kind;
+field ch.framedev.extensions.ExtensionSetting$Kind STRING public static final Lch/framedev/extensions/ExtensionSetting$Kind;
+field ch.framedev.extensions.NotificationContent$Format HTML public static final Lch/framedev/extensions/NotificationContent$Format;
+field ch.framedev.extensions.NotificationContent$Format MARKDOWN public static final Lch/framedev/extensions/NotificationContent$Format;
+field ch.framedev.extensions.NotificationContent$Format PLAIN public static final Lch/framedev/extensions/NotificationContent$Format;
+field ch.framedev.extensions.ProjectRunner$Mode BUILD public static final Lch/framedev/extensions/ProjectRunner$Mode;
+field ch.framedev.extensions.ProjectRunner$Mode DEBUG public static final Lch/framedev/extensions/ProjectRunner$Mode;
+field ch.framedev.extensions.ProjectRunner$Mode RUN public static final Lch/framedev/extensions/ProjectRunner$Mode;
+field ch.framedev.extensions.ProjectRunner$Phase CANCELLED public static final Lch/framedev/extensions/ProjectRunner$Phase;
+field ch.framedev.extensions.ProjectRunner$Phase FAILED public static final Lch/framedev/extensions/ProjectRunner$Phase;
+field ch.framedev.extensions.ProjectRunner$Phase FINISHED public static final Lch/framedev/extensions/ProjectRunner$Phase;
+field ch.framedev.extensions.ProjectRunner$Phase OUTPUT public static final Lch/framedev/extensions/ProjectRunner$Phase;
+field ch.framedev.extensions.ProjectRunner$Phase PREPARING public static final Lch/framedev/extensions/ProjectRunner$Phase;
+field ch.framedev.extensions.ProjectRunner$Phase STARTED public static final Lch/framedev/extensions/ProjectRunner$Phase;
+field ch.framedev.extensions.ProjectRunner$Phase STOP_REQUESTED public static final Lch/framedev/extensions/ProjectRunner$Phase;
+field ch.framedev.extensions.ProjectRunner$Severity ERROR public static final Lch/framedev/extensions/ProjectRunner$Severity;
+field ch.framedev.extensions.ProjectRunner$Severity INFO public static final Lch/framedev/extensions/ProjectRunner$Severity;
+field ch.framedev.extensions.ProjectRunner$Severity WARNING public static final Lch/framedev/extensions/ProjectRunner$Severity;
+method ch.framedev.extensions.ExtensionConsole append public abstract (Ljava/lang/String;)V
+method ch.framedev.extensions.ExtensionConsole close public abstract ()V
+method ch.framedev.extensions.ExtensionConsole launch public abstract (Lch/framedev/extensions/ExtensionConsole$ProcessSpec;)Ljava/util/concurrent/CompletableFuture;
+method ch.framedev.extensions.ExtensionConsole onInput public abstract (Ljava/util/function/Consumer;)Ljava/lang/AutoCloseable;
+method ch.framedev.extensions.ExtensionConsole progress public abstract (ILjava/lang/String;)V
+method ch.framedev.extensions.ExtensionConsole running public abstract ()Z
+method ch.framedev.extensions.ExtensionConsole sendInput public abstract (Ljava/lang/String;)Z
+method ch.framedev.extensions.ExtensionConsole status public abstract (Ljava/lang/String;)V
+method ch.framedev.extensions.ExtensionConsole stop public abstract ()V
+method ch.framedev.extensions.ExtensionConsole$ProcessSpec command public ()Ljava/util/List;
+method ch.framedev.extensions.ExtensionConsole$ProcessSpec directory public ()Ljava/nio/file/Path;
+method ch.framedev.extensions.ExtensionConsole$ProcessSpec environment public ()Ljava/util/Map;
+method ch.framedev.extensions.ExtensionConsole$ProcessSpec equals public final (Ljava/lang/Object;)Z
+method ch.framedev.extensions.ExtensionConsole$ProcessSpec hashCode public final ()I
+method ch.framedev.extensions.ExtensionConsole$ProcessSpec toString public final ()Ljava/lang/String;
+method ch.framedev.extensions.ExtensionContext activeDocument public default ()Ljava/util/Optional;
+method ch.framedev.extensions.ExtensionContext activeFile public abstract ()Ljava/util/Optional;
+method ch.framedev.extensions.ExtensionContext activeProfileName public default ()Ljava/util/Optional;
+method ch.framedev.extensions.ExtensionContext activeSelection public default ()Ljava/util/Optional;
+method ch.framedev.extensions.ExtensionContext activeText public abstract ()Ljava/util/Optional;
+method ch.framedev.extensions.ExtensionContext availableManagedTool public default (Ljava/lang/String;Ljava/util/List;)Ljava/util/Optional;
+method ch.framedev.extensions.ExtensionContext beginInlineSuggestion public default (Ljava/lang/Runnable;)Ljava/util/Optional;
+method ch.framedev.extensions.ExtensionContext beginInlineSuggestion public default (Ljava/util/function/Consumer;)Ljava/util/Optional;
+method ch.framedev.extensions.ExtensionContext cancelInlineSuggestion public default (Lch/framedev/extensions/ExtensionContext$InlineSuggestionRequest;)V
+method ch.framedev.extensions.ExtensionContext dataDirectory public default ()Ljava/nio/file/Path;
+method ch.framedev.extensions.ExtensionContext dirtyDocumentPaths public default ()Ljava/util/Set;
+method ch.framedev.extensions.ExtensionContext editDocument public default (Ljava/lang/String;IIILjava/lang/String;)Z
+method ch.framedev.extensions.ExtensionContext hideToolPanel public default (Ljava/lang/String;)V
+method ch.framedev.extensions.ExtensionContext installManagedTool public default (Ljava/lang/String;Ljava/util/List;)Ljava/nio/file/Path;
+method ch.framedev.extensions.ExtensionContext notifyRich public default (Ljava/lang/String;Lch/framedev/extensions/NotificationContent;ZLjava/lang/String;Ljava/lang/Runnable;)V
+method ch.framedev.extensions.ExtensionContext notifyUser public default (Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;Ljava/lang/Runnable;)V
+method ch.framedev.extensions.ExtensionContext onExplicitEnable public default (Ljava/lang/Runnable;)V
+method ch.framedev.extensions.ExtensionContext onInlineSuggestionTrigger public default (Ljava/lang/Runnable;)V
+method ch.framedev.extensions.ExtensionContext onInlineSuggestionTriggerRetry public default (Ljava/util/function/BooleanSupplier;)V
+method ch.framedev.extensions.ExtensionContext onWorkspaceEvent public default (Ljava/util/function/Consumer;)V
+method ch.framedev.extensions.ExtensionContext open public abstract (Ljava/nio/file/Path;)V
+method ch.framedev.extensions.ExtensionContext openConsole public default (Ljava/lang/String;Ljava/lang/String;)Lch/framedev/extensions/ExtensionConsole;
+method ch.framedev.extensions.ExtensionContext openConsole public default (Ljava/lang/String;Ljava/lang/String;Lch/framedev/extensions/ExtensionContext$DockPosition;)Lch/framedev/extensions/ExtensionConsole;
+method ch.framedev.extensions.ExtensionContext openDocuments public default ()Ljava/util/List;
+method ch.framedev.extensions.ExtensionContext openLanguageExtensions public abstract (Ljava/lang/String;)V
+method ch.framedev.extensions.ExtensionContext projectFolder public abstract ()Ljava/nio/file/Path;
+method ch.framedev.extensions.ExtensionContext readSetting public default (Ljava/lang/String;)Ljava/util/Optional;
+method ch.framedev.extensions.ExtensionContext refreshAppliedFiles public default (Ljava/nio/file/Path;Ljava/util/Map;)Lch/framedev/extensions/ExtensionContext$AppliedRefresh;
+method ch.framedev.extensions.ExtensionContext registerCommand public abstract (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Runnable;)V
+method ch.framedev.extensions.ExtensionContext registerConfiguration public default (Ljava/lang/String;Ljava/lang/String;Lch/framedev/extensions/ExtensionContext$ConfigurationFactory;)V
+method ch.framedev.extensions.ExtensionContext registerFormatter public default (Ljava/lang/String;Ljava/lang/String;Lch/framedev/extensions/ExtensionContext$Formatter;)V
+method ch.framedev.extensions.ExtensionContext registerLanguageServer public abstract (Ljava/lang/String;Ljava/util/List;)V
+method ch.framedev.extensions.ExtensionContext registerManagedLanguageServer public default (Ljava/lang/String;Ljava/util/List;Ljava/util/List;)V
+method ch.framedev.extensions.ExtensionContext registerNpmLanguageServer public abstract (Ljava/lang/String;Ljava/util/List;Ljava/util/List;)V
+method ch.framedev.extensions.ExtensionContext registerProjectRunner public default (Ljava/lang/String;Ljava/lang/String;Ljava/util/Set;Lch/framedev/extensions/ProjectRunner;)V
+method ch.framedev.extensions.ExtensionContext registerProvisioner public default (Ljava/lang/String;Ljava/lang/String;Lch/framedev/extensions/ExtensionContext$Provisioner;)V
+method ch.framedev.extensions.ExtensionContext registerSetting public default (Lch/framedev/extensions/ExtensionSetting;)V
+method ch.framedev.extensions.ExtensionContext registerSyntax public default (Ljava/lang/String;)V
+method ch.framedev.extensions.ExtensionContext registerTheme public abstract (Ljava/lang/String;)V
+method ch.framedev.extensions.ExtensionContext registerWorkbenchAction public default (Ljava/lang/String;Ljava/lang/String;Ljava/util/Set;Ljava/lang/String;Ljava/lang/Runnable;)V
+method ch.framedev.extensions.ExtensionContext registerWorkbenchAction public default (Ljava/lang/String;Ljava/lang/String;Ljava/util/Set;Ljava/lang/String;Ljava/lang/String;Ljavax/swing/Icon;Ljava/lang/Runnable;)V
+method ch.framedev.extensions.ExtensionContext replaceSelection public abstract (Ljava/lang/String;)V
+method ch.framedev.extensions.ExtensionContext requestProvisioning public default (Ljava/lang/String;)V
+method ch.framedev.extensions.ExtensionContext runOnUiThread public default (Ljava/lang/Runnable;)V
+method ch.framedev.extensions.ExtensionContext settingValue public default (Lch/framedev/extensions/ExtensionSetting;)Ljava/lang/Object;
+method ch.framedev.extensions.ExtensionContext showConfiguration public default (Ljava/lang/String;)V
+method ch.framedev.extensions.ExtensionContext showInlineSuggestion public default (Lch/framedev/extensions/ExtensionContext$InlineSuggestionRequest;Ljava/lang/String;)Z
+method ch.framedev.extensions.ExtensionContext showRightToolPanel public default (Ljava/lang/String;Ljava/lang/String;Ljavax/swing/JComponent;)V
+method ch.framedev.extensions.ExtensionContext showToolPanel public default (Ljava/lang/String;Ljava/lang/String;Ljavax/swing/JComponent;)V
+method ch.framedev.extensions.ExtensionContext showToolPanel public default (Ljava/lang/String;Ljava/lang/String;Ljavax/swing/JComponent;Lch/framedev/extensions/ExtensionContext$DockPosition;)V
+method ch.framedev.extensions.ExtensionContext status public abstract (Ljava/lang/String;)V
+method ch.framedev.extensions.ExtensionContext writeSetting public default (Ljava/lang/String;Ljava/lang/String;)V
+method ch.framedev.extensions.ExtensionContext$ActionPlacement valueOf public static (Ljava/lang/String;)Lch/framedev/extensions/ExtensionContext$ActionPlacement;
+method ch.framedev.extensions.ExtensionContext$ActionPlacement values public static ()[Lch/framedev/extensions/ExtensionContext$ActionPlacement;
+method ch.framedev.extensions.ExtensionContext$AppliedRefresh equals public final (Ljava/lang/Object;)Z
+method ch.framedev.extensions.ExtensionContext$AppliedRefresh hashCode public final ()I
+method ch.framedev.extensions.ExtensionContext$AppliedRefresh refreshed public ()I
+method ch.framedev.extensions.ExtensionContext$AppliedRefresh skipped public ()Ljava/util/List;
+method ch.framedev.extensions.ExtensionContext$AppliedRefresh toString public final ()Ljava/lang/String;
+method ch.framedev.extensions.ExtensionContext$ConfigurationFactory create public abstract ()Lch/framedev/extensions/ExtensionContext$ConfigurationPage;
+method ch.framedev.extensions.ExtensionContext$ConfigurationPage component public ()Ljavax/swing/JComponent;
+method ch.framedev.extensions.ExtensionContext$ConfigurationPage equals public final (Ljava/lang/Object;)Z
+method ch.framedev.extensions.ExtensionContext$ConfigurationPage hashCode public final ()I
+method ch.framedev.extensions.ExtensionContext$ConfigurationPage onClose public ()Ljava/lang/Runnable;
+method ch.framedev.extensions.ExtensionContext$ConfigurationPage toString public final ()Ljava/lang/String;
+method ch.framedev.extensions.ExtensionContext$DockPosition valueOf public static (Ljava/lang/String;)Lch/framedev/extensions/ExtensionContext$DockPosition;
+method ch.framedev.extensions.ExtensionContext$DockPosition values public static ()[Lch/framedev/extensions/ExtensionContext$DockPosition;
+method ch.framedev.extensions.ExtensionContext$DocumentSelection document public ()Lch/framedev/extensions/ExtensionContext$DocumentSnapshot;
+method ch.framedev.extensions.ExtensionContext$DocumentSelection end public ()I
+method ch.framedev.extensions.ExtensionContext$DocumentSelection equals public final (Ljava/lang/Object;)Z
+method ch.framedev.extensions.ExtensionContext$DocumentSelection hashCode public final ()I
+method ch.framedev.extensions.ExtensionContext$DocumentSelection selectedText public ()Ljava/lang/String;
+method ch.framedev.extensions.ExtensionContext$DocumentSelection start public ()I
+method ch.framedev.extensions.ExtensionContext$DocumentSelection toString public final ()Ljava/lang/String;
+method ch.framedev.extensions.ExtensionContext$DocumentSnapshot equals public final (Ljava/lang/Object;)Z
+method ch.framedev.extensions.ExtensionContext$DocumentSnapshot hashCode public final ()I
+method ch.framedev.extensions.ExtensionContext$DocumentSnapshot id public ()Ljava/lang/String;
+method ch.framedev.extensions.ExtensionContext$DocumentSnapshot language public ()Ljava/lang/String;
+method ch.framedev.extensions.ExtensionContext$DocumentSnapshot path public ()Ljava/util/Optional;
+method ch.framedev.extensions.ExtensionContext$DocumentSnapshot readOnly public ()Z
+method ch.framedev.extensions.ExtensionContext$DocumentSnapshot revision public ()I
+method ch.framedev.extensions.ExtensionContext$DocumentSnapshot text public ()Ljava/lang/String;
+method ch.framedev.extensions.ExtensionContext$DocumentSnapshot toString public final ()Ljava/lang/String;
+method ch.framedev.extensions.ExtensionContext$Formatter format public abstract (Ljava/lang/String;I)Ljava/lang/String;
+method ch.framedev.extensions.ExtensionContext$InlineSuggestionCancelReason valueOf public static (Ljava/lang/String;)Lch/framedev/extensions/ExtensionContext$InlineSuggestionCancelReason;
+method ch.framedev.extensions.ExtensionContext$InlineSuggestionCancelReason values public static ()[Lch/framedev/extensions/ExtensionContext$InlineSuggestionCancelReason;
+method ch.framedev.extensions.ExtensionContext$InlineSuggestionRequest caretOffset public ()I
+method ch.framedev.extensions.ExtensionContext$InlineSuggestionRequest document public ()Lch/framedev/extensions/ExtensionContext$DocumentSnapshot;
+method ch.framedev.extensions.ExtensionContext$InlineSuggestionRequest equals public final (Ljava/lang/Object;)Z
+method ch.framedev.extensions.ExtensionContext$InlineSuggestionRequest hashCode public final ()I
+method ch.framedev.extensions.ExtensionContext$InlineSuggestionRequest requestId public ()Ljava/lang/String;
+method ch.framedev.extensions.ExtensionContext$InlineSuggestionRequest toString public final ()Ljava/lang/String;
+method ch.framedev.extensions.ExtensionContext$ManagedArtifact arch public ()Ljava/lang/String;
+method ch.framedev.extensions.ExtensionContext$ManagedArtifact equals public final (Ljava/lang/Object;)Z
+method ch.framedev.extensions.ExtensionContext$ManagedArtifact executable public ()Ljava/lang/String;
+method ch.framedev.extensions.ExtensionContext$ManagedArtifact hashCode public final ()I
+method ch.framedev.extensions.ExtensionContext$ManagedArtifact os public ()Ljava/lang/String;
+method ch.framedev.extensions.ExtensionContext$ManagedArtifact sha256 public ()Ljava/lang/String;
+method ch.framedev.extensions.ExtensionContext$ManagedArtifact toString public final ()Ljava/lang/String;
+method ch.framedev.extensions.ExtensionContext$ManagedArtifact url public ()Ljava/lang/String;
+method ch.framedev.extensions.ExtensionContext$Provisioner prepare public abstract ()V
+method ch.framedev.extensions.ExtensionContext$WorkspaceEvent activeFile public ()Ljava/nio/file/Path;
+method ch.framedev.extensions.ExtensionContext$WorkspaceEvent equals public final (Ljava/lang/Object;)Z
+method ch.framedev.extensions.ExtensionContext$WorkspaceEvent file public ()Ljava/nio/file/Path;
+method ch.framedev.extensions.ExtensionContext$WorkspaceEvent hashCode public final ()I
+method ch.framedev.extensions.ExtensionContext$WorkspaceEvent project public ()Ljava/nio/file/Path;
+method ch.framedev.extensions.ExtensionContext$WorkspaceEvent toString public final ()Ljava/lang/String;
+method ch.framedev.extensions.ExtensionContext$WorkspaceEvent type public ()Lch/framedev/extensions/ExtensionContext$WorkspaceEventType;
+method ch.framedev.extensions.ExtensionContext$WorkspaceEventType valueOf public static (Ljava/lang/String;)Lch/framedev/extensions/ExtensionContext$WorkspaceEventType;
+method ch.framedev.extensions.ExtensionContext$WorkspaceEventType values public static ()[Lch/framedev/extensions/ExtensionContext$WorkspaceEventType;
+method ch.framedev.extensions.ExtensionSetting bool public static (Ljava/lang/String;Ljava/lang/String;Z)Lch/framedev/extensions/ExtensionSetting;
+method ch.framedev.extensions.ExtensionSetting choice public static (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)Lch/framedev/extensions/ExtensionSetting;
+method ch.framedev.extensions.ExtensionSetting choices public ()Ljava/util/List;
+method ch.framedev.extensions.ExtensionSetting defaultValue public ()Ljava/lang/Object;
+method ch.framedev.extensions.ExtensionSetting id public ()Ljava/lang/String;
+method ch.framedev.extensions.ExtensionSetting integer public static (Ljava/lang/String;Ljava/lang/String;III)Lch/framedev/extensions/ExtensionSetting;
+method ch.framedev.extensions.ExtensionSetting kind public ()Lch/framedev/extensions/ExtensionSetting$Kind;
+method ch.framedev.extensions.ExtensionSetting label public ()Ljava/lang/String;
+method ch.framedev.extensions.ExtensionSetting max public ()I
+method ch.framedev.extensions.ExtensionSetting min public ()I
+method ch.framedev.extensions.ExtensionSetting parse public (Ljava/lang/String;)Ljava/lang/Object;
+method ch.framedev.extensions.ExtensionSetting string public static (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lch/framedev/extensions/ExtensionSetting;
+method ch.framedev.extensions.ExtensionSetting$Choice equals public final (Ljava/lang/Object;)Z
+method ch.framedev.extensions.ExtensionSetting$Choice hashCode public final ()I
+method ch.framedev.extensions.ExtensionSetting$Choice label public ()Ljava/lang/String;
+method ch.framedev.extensions.ExtensionSetting$Choice toString public ()Ljava/lang/String;
+method ch.framedev.extensions.ExtensionSetting$Choice value public ()Ljava/lang/String;
+method ch.framedev.extensions.ExtensionSetting$Kind valueOf public static (Ljava/lang/String;)Lch/framedev/extensions/ExtensionSetting$Kind;
+method ch.framedev.extensions.ExtensionSetting$Kind values public static ()[Lch/framedev/extensions/ExtensionSetting$Kind;
+method ch.framedev.extensions.FrameExtension activate public abstract (Lch/framedev/extensions/ExtensionContext;)V
+method ch.framedev.extensions.FrameExtension apiVersion public default ()I
+method ch.framedev.extensions.FrameExtension close public default ()V
+method ch.framedev.extensions.FrameExtension id public abstract ()Ljava/lang/String;
+method ch.framedev.extensions.FrameExtension name public abstract ()Ljava/lang/String;
+method ch.framedev.extensions.NotificationContent equals public final (Ljava/lang/Object;)Z
+method ch.framedev.extensions.NotificationContent format public ()Lch/framedev/extensions/NotificationContent$Format;
+method ch.framedev.extensions.NotificationContent hashCode public final ()I
+method ch.framedev.extensions.NotificationContent html public static (Ljava/lang/String;)Lch/framedev/extensions/NotificationContent;
+method ch.framedev.extensions.NotificationContent markdown public static (Ljava/lang/String;)Lch/framedev/extensions/NotificationContent;
+method ch.framedev.extensions.NotificationContent plain public static (Ljava/lang/String;)Lch/framedev/extensions/NotificationContent;
+method ch.framedev.extensions.NotificationContent source public ()Ljava/lang/String;
+method ch.framedev.extensions.NotificationContent toString public final ()Ljava/lang/String;
+method ch.framedev.extensions.NotificationContent$Format valueOf public static (Ljava/lang/String;)Lch/framedev/extensions/NotificationContent$Format;
+method ch.framedev.extensions.NotificationContent$Format values public static ()[Lch/framedev/extensions/NotificationContent$Format;
+method ch.framedev.extensions.ProjectRunner descriptor public default ()Lch/framedev/extensions/ProjectRunner$Descriptor;
+method ch.framedev.extensions.ProjectRunner onEvent public default (Lch/framedev/extensions/ProjectRunner$Event;)Ljava/util/List;
+method ch.framedev.extensions.ProjectRunner prepare public abstract (Lch/framedev/extensions/ProjectRunner$Request;Lch/framedev/extensions/ProjectRunner$Tools;)Lch/framedev/extensions/ProjectRunner$Plan;
+method ch.framedev.extensions.ProjectRunner$Command arguments public ()Ljava/util/List;
+method ch.framedev.extensions.ProjectRunner$Command directory public ()Ljava/nio/file/Path;
+method ch.framedev.extensions.ProjectRunner$Command environment public ()Ljava/util/Map;
+method ch.framedev.extensions.ProjectRunner$Command equals public final (Ljava/lang/Object;)Z
+method ch.framedev.extensions.ProjectRunner$Command hashCode public final ()I
+method ch.framedev.extensions.ProjectRunner$Command toString public final ()Ljava/lang/String;
+method ch.framedev.extensions.ProjectRunner$ConfigTemplate arguments public ()Ljava/util/List;
+method ch.framedev.extensions.ProjectRunner$ConfigTemplate directory public ()Ljava/lang/String;
+method ch.framedev.extensions.ProjectRunner$ConfigTemplate environment public ()Ljava/util/Map;
+method ch.framedev.extensions.ProjectRunner$ConfigTemplate equals public final (Ljava/lang/Object;)Z
+method ch.framedev.extensions.ProjectRunner$ConfigTemplate hashCode public final ()I
+method ch.framedev.extensions.ProjectRunner$ConfigTemplate id public ()Ljava/lang/String;
+method ch.framedev.extensions.ProjectRunner$ConfigTemplate target public ()Ljava/lang/String;
+method ch.framedev.extensions.ProjectRunner$ConfigTemplate title public ()Ljava/lang/String;
+method ch.framedev.extensions.ProjectRunner$ConfigTemplate toString public ()Ljava/lang/String;
+method ch.framedev.extensions.ProjectRunner$Descriptor empty public static ()Lch/framedev/extensions/ProjectRunner$Descriptor;
+method ch.framedev.extensions.ProjectRunner$Descriptor equals public final (Ljava/lang/Object;)Z
+method ch.framedev.extensions.ProjectRunner$Descriptor hashCode public final ()I
+method ch.framedev.extensions.ProjectRunner$Descriptor projectTypes public ()Ljava/util/List;
+method ch.framedev.extensions.ProjectRunner$Descriptor templates public ()Ljava/util/List;
+method ch.framedev.extensions.ProjectRunner$Descriptor toString public final ()Ljava/lang/String;
+method ch.framedev.extensions.ProjectRunner$Diagnostic column public ()I
+method ch.framedev.extensions.ProjectRunner$Diagnostic equals public final (Ljava/lang/Object;)Z
+method ch.framedev.extensions.ProjectRunner$Diagnostic file public ()Ljava/nio/file/Path;
+method ch.framedev.extensions.ProjectRunner$Diagnostic hashCode public final ()I
+method ch.framedev.extensions.ProjectRunner$Diagnostic line public ()I
+method ch.framedev.extensions.ProjectRunner$Diagnostic message public ()Ljava/lang/String;
+method ch.framedev.extensions.ProjectRunner$Diagnostic severity public ()Lch/framedev/extensions/ProjectRunner$Severity;
+method ch.framedev.extensions.ProjectRunner$Diagnostic toString public final ()Ljava/lang/String;
+method ch.framedev.extensions.ProjectRunner$Event equals public final (Ljava/lang/Object;)Z
+method ch.framedev.extensions.ProjectRunner$Event exitCode public ()Ljava/lang/Integer;
+method ch.framedev.extensions.ProjectRunner$Event hashCode public final ()I
+method ch.framedev.extensions.ProjectRunner$Event phase public ()Lch/framedev/extensions/ProjectRunner$Phase;
+method ch.framedev.extensions.ProjectRunner$Event request public ()Lch/framedev/extensions/ProjectRunner$Request;
+method ch.framedev.extensions.ProjectRunner$Event text public ()Ljava/lang/String;
+method ch.framedev.extensions.ProjectRunner$Event toString public final ()Ljava/lang/String;
+method ch.framedev.extensions.ProjectRunner$Mode valueOf public static (Ljava/lang/String;)Lch/framedev/extensions/ProjectRunner$Mode;
+method ch.framedev.extensions.ProjectRunner$Mode values public static ()[Lch/framedev/extensions/ProjectRunner$Mode;
+method ch.framedev.extensions.ProjectRunner$Phase valueOf public static (Ljava/lang/String;)Lch/framedev/extensions/ProjectRunner$Phase;
+method ch.framedev.extensions.ProjectRunner$Phase values public static ()[Lch/framedev/extensions/ProjectRunner$Phase;
+method ch.framedev.extensions.ProjectRunner$Plan commands public ()Ljava/util/List;
+method ch.framedev.extensions.ProjectRunner$Plan equals public final (Ljava/lang/Object;)Z
+method ch.framedev.extensions.ProjectRunner$Plan hashCode public final ()I
+method ch.framedev.extensions.ProjectRunner$Plan toString public final ()Ljava/lang/String;
+method ch.framedev.extensions.ProjectRunner$ProjectType equals public final (Ljava/lang/Object;)Z
+method ch.framedev.extensions.ProjectRunner$ProjectType hashCode public final ()I
+method ch.framedev.extensions.ProjectRunner$ProjectType id public ()Ljava/lang/String;
+method ch.framedev.extensions.ProjectRunner$ProjectType markers public ()Ljava/util/List;
+method ch.framedev.extensions.ProjectRunner$ProjectType title public ()Ljava/lang/String;
+method ch.framedev.extensions.ProjectRunner$ProjectType toString public ()Ljava/lang/String;
+method ch.framedev.extensions.ProjectRunner$Request arguments public ()Ljava/util/List;
+method ch.framedev.extensions.ProjectRunner$Request environment public ()Ljava/util/Map;
+method ch.framedev.extensions.ProjectRunner$Request equals public final (Ljava/lang/Object;)Z
+method ch.framedev.extensions.ProjectRunner$Request hashCode public final ()I
+method ch.framedev.extensions.ProjectRunner$Request language public ()Ljava/lang/String;
+method ch.framedev.extensions.ProjectRunner$Request mode public ()Lch/framedev/extensions/ProjectRunner$Mode;
+method ch.framedev.extensions.ProjectRunner$Request projectDirectory public ()Ljava/nio/file/Path;
+method ch.framedev.extensions.ProjectRunner$Request runDirectory public (Ljava/nio/file/Path;)Ljava/nio/file/Path;
+method ch.framedev.extensions.ProjectRunner$Request source public ()Ljava/nio/file/Path;
+method ch.framedev.extensions.ProjectRunner$Request target public ()Ljava/lang/String;
+method ch.framedev.extensions.ProjectRunner$Request toString public final ()Ljava/lang/String;
+method ch.framedev.extensions.ProjectRunner$Request workingDirectory public ()Ljava/nio/file/Path;
+method ch.framedev.extensions.ProjectRunner$Severity valueOf public static (Ljava/lang/String;)Lch/framedev/extensions/ProjectRunner$Severity;
+method ch.framedev.extensions.ProjectRunner$Severity values public static ()[Lch/framedev/extensions/ProjectRunner$Severity;
+method ch.framedev.extensions.ProjectRunner$Tools cancelled public abstract ()Z
+method ch.framedev.extensions.ProjectRunner$Tools executable public abstract (Ljava/lang/String;)Ljava/nio/file/Path;
+method ch.framedev.extensions.ProjectRunner$Tools provision public default (Ljava/lang/String;Ljava/util/List;)Ljava/nio/file/Path;
+method ch.framedev.extensions.ProjectRunner$Tools pythonInterpreter public abstract (Ljava/nio/file/Path;Ljava/nio/file/Path;)Ljava/nio/file/Path;
+type ch.framedev.extensions.ExtensionConsole interface public abstract super=- interfaces=java.lang.AutoCloseable
+type ch.framedev.extensions.ExtensionConsole$ProcessSpec record public static final super=java.lang.Record interfaces=
+type ch.framedev.extensions.ExtensionContext interface public abstract super=- interfaces=
+type ch.framedev.extensions.ExtensionContext$ActionPlacement enum public static final super=java.lang.Enum interfaces=
+type ch.framedev.extensions.ExtensionContext$AppliedRefresh record public static final super=java.lang.Record interfaces=
+type ch.framedev.extensions.ExtensionContext$ConfigurationFactory interface public abstract static super=- interfaces=
+type ch.framedev.extensions.ExtensionContext$ConfigurationPage record public static final super=java.lang.Record interfaces=
+type ch.framedev.extensions.ExtensionContext$DockPosition enum public static final super=java.lang.Enum interfaces=
+type ch.framedev.extensions.ExtensionContext$DocumentSelection record public static final super=java.lang.Record interfaces=
+type ch.framedev.extensions.ExtensionContext$DocumentSnapshot record public static final super=java.lang.Record interfaces=
+type ch.framedev.extensions.ExtensionContext$Formatter interface public abstract static super=- interfaces=
+type ch.framedev.extensions.ExtensionContext$InlineSuggestionCancelReason enum public static final super=java.lang.Enum interfaces=
+type ch.framedev.extensions.ExtensionContext$InlineSuggestionRequest record public static final super=java.lang.Record interfaces=
+type ch.framedev.extensions.ExtensionContext$ManagedArtifact record public static final super=java.lang.Record interfaces=
+type ch.framedev.extensions.ExtensionContext$Provisioner interface public abstract static super=- interfaces=
+type ch.framedev.extensions.ExtensionContext$WorkspaceEvent record public static final super=java.lang.Record interfaces=
+type ch.framedev.extensions.ExtensionContext$WorkspaceEventType enum public static final super=java.lang.Enum interfaces=
+type ch.framedev.extensions.ExtensionSetting class public final super=java.lang.Object interfaces=
+type ch.framedev.extensions.ExtensionSetting$Choice record public static final super=java.lang.Record interfaces=
+type ch.framedev.extensions.ExtensionSetting$Kind enum public static final super=java.lang.Enum interfaces=
+type ch.framedev.extensions.FrameExtension interface public abstract super=- interfaces=java.lang.AutoCloseable
+type ch.framedev.extensions.NotificationContent record public final super=java.lang.Record interfaces=
+type ch.framedev.extensions.NotificationContent$Format enum public static final super=java.lang.Enum interfaces=
+type ch.framedev.extensions.ProjectRunner interface public abstract super=- interfaces=
+type ch.framedev.extensions.ProjectRunner$Command record public static final super=java.lang.Record interfaces=
+type ch.framedev.extensions.ProjectRunner$ConfigTemplate record public static final super=java.lang.Record interfaces=
+type ch.framedev.extensions.ProjectRunner$Descriptor record public static final super=java.lang.Record interfaces=
+type ch.framedev.extensions.ProjectRunner$Diagnostic record public static final super=java.lang.Record interfaces=
+type ch.framedev.extensions.ProjectRunner$Event record public static final super=java.lang.Record interfaces=
+type ch.framedev.extensions.ProjectRunner$Mode enum public static final super=java.lang.Enum interfaces=
+type ch.framedev.extensions.ProjectRunner$Phase enum public static final super=java.lang.Enum interfaces=
+type ch.framedev.extensions.ProjectRunner$Plan record public static final super=java.lang.Record interfaces=
+type ch.framedev.extensions.ProjectRunner$ProjectType record public static final super=java.lang.Record interfaces=
+type ch.framedev.extensions.ProjectRunner$Request record public static final super=java.lang.Record interfaces=
+type ch.framedev.extensions.ProjectRunner$Severity enum public static final super=java.lang.Enum interfaces=
+type ch.framedev.extensions.ProjectRunner$Tools interface public abstract static super=- interfaces=

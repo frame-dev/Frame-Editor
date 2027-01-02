@@ -8,7 +8,7 @@ General usage and API documentation: [docs](../docs/). Published releases: [GitH
 | 1.0.4 | Published, Build 27 | [Roadmap](ROADMAP-1.0.4.md) |
 | 1.0.5 | Published, Build 31 | [Roadmap](ROADMAP-1.0.5.md) |
 | 1.0.6 | Development | [Quality and performance](ROADMAP-1.0.6.md) |
-| 1.0.7 | Planned | [Extensions and API](ROADMAP-1.0.7.md) |
+| 1.0.7 | Development (separate branch) | [Extensions and API](ROADMAP-1.0.7.md) |
 | 1.0.8 | Planned | [Themes and design](ROADMAP-1.0.8.md) |
 
 Development branches: `roadmap/1.0.6`, `roadmap/1.0.7`, `roadmap/1.0.8`. Each version's work and progress updates stay on the corresponding branch until all required checks and release acceptance are complete. Main remains the published baseline.

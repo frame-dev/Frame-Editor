@@ -8,6 +8,8 @@
 
 This is the normative reference for the current **1.0.5 development source tree**, not a claim that the published 1.0.4 Build 27 contains the methods labelled 1.0.5. The numeric API remains 1: all additions since Build 27 are default interface methods and new nested types; existing API-1 providers keep their original activation and linkage contract. See [Language extension developer guide](../extensions/README.md) for a full Maven project and examples of language-server adapters.
 
+**1.0.7 development:** the additive [versioned capability contract and API-1 compatibility policy](EXTENSION-CAPABILITY-CONTRACT.md) takes precedence for capability discovery. The 1.0.7 branch begins from the 1.0.6 candidate; the historical 1.0.5 method labels below describe when they first appeared, not the version of the current development checkout.
+
 ## 1. Extension lifecycle
 
 An extension is a trusted Java JAR containing one or more public `FrameExtension` implementations and a Java ServiceLoader provider file:

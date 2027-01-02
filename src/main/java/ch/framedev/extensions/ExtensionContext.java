@@ -5,6 +5,8 @@ import java.util.Optional;
 
 /** Extension commands run on the Swing event thread. Keep them fast. */
 public interface ExtensionContext {
+    /** Versioned host capability snapshot. Unknown on implementations without explicit negotiation. */
+    default ExtensionCapabilities capabilities() { return ExtensionCapabilities.unknown(); }
     /** Explicitly opened project root, or null when no project is open. Configuration browsing does not change it. */
     Path projectFolder();
     Optional<Path> activeFile();

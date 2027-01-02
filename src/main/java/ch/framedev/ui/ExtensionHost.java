@@ -379,6 +379,7 @@ final class ExtensionHost implements AutoCloseable {
                 String settingsOwnerId = plugin.id();
                 var schema = new LinkedHashMap<String,ExtensionSetting<?>>();
                 plugin.activate(new ExtensionContext() {
+                    @Override public ExtensionCapabilities capabilities() { lifetime.check(); return ExtensionHostCapabilities.CURRENT; }
                     public void registerSetting(ExtensionSetting<?> setting) {
                         requireUi();
                         if (!lifetime.initializing) throw new IllegalStateException("Register settings during activation");

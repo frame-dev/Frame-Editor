@@ -146,6 +146,58 @@ class ExtensionExampleJarLifecycleTest {
         });
         SwingUtilities.invokeAndWait(task);task.get();
     }
+    @Test void capabilityAwareThirdPartyJarDiscoversHostContractAndUnloads(@TempDir Path work)throws Exception{
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        assertNotNull(ToolProvider.getSystemJavaCompiler(),"SDK JDK required");
+        Path base=work.resolve("provider/src/main");
+        Path java=Files.createDirectories(base.resolve("java/fixture"));
+        Files.writeString(java.resolve("CapabilityProvider.java"),"""
+                package fixture;
+                import ch.framedev.extensions.*;
+                public class CapabilityProvider implements FrameExtension {
+                    public String id(){return "fixture.capability-api";}
+                    public String name(){return "Capability fixture";}
+                    public void activate(ExtensionContext context){
+                        var caps=context.capabilities();
+                        if(caps.contractVersion()!=1||caps.apiVersion()!=1
+                                ||!caps.supports("documents.edit-revision",1)
+                                ||!caps.supports("views.console",1)
+                                ||!caps.supports("inline.typing-retry",1)
+                                ||caps.supports("documents.edit-revision",2)
+                                ||caps.supports("future.feature",1))throw new IllegalStateException("Incorrect host capability contract");
+                        context.registerCommand("report","Report capabilities",()->{
+                            if(!caps.equals(context.capabilities()))throw new IllegalStateException("Contract changed during activation");
+                            context.replaceSelection("capabilities:"+caps.revisions().size());
+                        });
+                    }
+                }
+                """);
+        Path services=Files.createDirectories(base.resolve("resources/META-INF/services"));
+        Files.writeString(services.resolve("ch.framedev.extensions.FrameExtension"),"fixture.CapabilityProvider");
+        Path metadata=Files.createDirectories(base.resolve("resources/META-INF/frame-editor"));
+        // Fixture compiled against the current development checkout only; published extensions requiring
+        // capability negotiation must declare a 1.0.7 minimum once that host is released.
+        Files.writeString(metadata.resolve("extension.properties"),"id=fixture.capability-api\nversion=1.0.0\nauthor=Fixture\nminFrameVersion="
+                +ExtensionMetadata.frameVersion()+"\nmaxFrameVersion=2.0.0\nminApiVersion=1\nmaxApiVersion=2\n");
+        Path jar=compileModule(work,"capability-provider",base,
+                Files.createDirectories(Yaml.HOME.resolve("extensions")).resolve("capability-example.jar"));
+        var task=new FutureTask<Void>(()->{
+            var editor=new Editor(new String[0]);
+            try {
+                var field=Editor.class.getDeclaredField("extensions");field.setAccessible(true);var host=(ExtensionHost)field.get(editor);
+                editor.open(null);
+                host.enableExtension(jar.getFileName().toString());
+                assertEquals("Enabled",host.extensionStatus(jar.getFileName().toString()));
+                String action="extension.fixture.capability-api.report";
+                editor.actions.get(action).actionPerformed(null);
+                assertEquals("capabilities:"+ExtensionHostCapabilities.CURRENT.revisions().size(),editor.current().area.getText());
+                host.disableExtension(jar.getFileName().toString());assertFalse(editor.actions.containsKey(action));
+                host.uninstallExtension(jar.getFileName().toString());assertFalse(Files.exists(jar));
+            }finally{editor.dispose();}
+            return null;
+        });
+        SwingUtilities.invokeAndWait(task);task.get();
+    }
     private static Path compileExample(Path work,String module,Path jar)throws Exception{
         return compileModule(work,module,Path.of("examples",module,"src/main"),jar);
     }
