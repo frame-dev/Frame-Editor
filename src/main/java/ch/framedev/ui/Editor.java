@@ -795,6 +795,7 @@ public class Editor extends JFrame {
         sessions.changed();
         views.collapse();
         status();
+        if(removed)extensions.documentEvent(ch.framedev.extensions.ExtensionContext.DocumentEventType.CLOSED,d);
         if(removed)extensions.fileEvent(ch.framedev.extensions.ExtensionContext.WorkspaceEventType.FILE_CLOSED,d.path);
     }
 
@@ -1392,6 +1393,7 @@ public class Editor extends JFrame {
                                 if (currentGroup.indexOfComponent(d.pane) >= 0)
                                     currentGroup.setTitleAt(currentGroup.indexOfComponent(d.pane), views.tabTitle(d));
                                 d.revision++;
+                                extensions.documentEvent(ch.framedev.extensions.ExtensionContext.DocumentEventType.CHANGED,d);
                                 sessions.changed();
                                 code.changed(d);
                                 views.changed(d);
@@ -1403,6 +1405,7 @@ public class Editor extends JFrame {
         bindShortcuts(d);
         if (select) d.area.requestFocusInWindow();
         status();
+        extensions.documentEvent(ch.framedev.extensions.ExtensionContext.DocumentEventType.OPENED,d);
         extensions.fileEvent(ch.framedev.extensions.ExtensionContext.WorkspaceEventType.FILE_OPENED,d.path);
     }
 
@@ -1477,6 +1480,7 @@ public class Editor extends JFrame {
             servers.fileSaved(d.path);
             tests.sourceChanged(d.path);
             status();
+            extensions.documentEvent(ch.framedev.extensions.ExtensionContext.DocumentEventType.SAVED,d);
             extensions.fileEvent(ch.framedev.extensions.ExtensionContext.WorkspaceEventType.FILE_SAVED,d.path);
             return true;
         } catch (IOException e) {

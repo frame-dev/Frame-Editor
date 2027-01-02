@@ -62,6 +62,43 @@ public interface ExtensionContext {
     record AppliedRefresh(int refreshed,java.util.List<Path> skipped) {
         public AppliedRefresh { skipped=java.util.List.copyOf(skipped); }
     }
+    /** Source-free document lifecycle/change notices including untitled tabs. Callback on EDT. */
+    enum DocumentEventType { OPENED, CHANGED, SAVED, CLOSED }
+    record DocumentEvent(DocumentEventType type, String id, Optional<Path> path, int revision) {}
+    default void onDocumentEvent(java.util.function.Consumer<DocumentEvent> listener) {
+        throw new UnsupportedOperationException("Document events unavailable");
+    }
+    /** Bounded immutable contents of open project buffers only. Omitted documents are counted. */
+    record WorkspaceSnapshot(Path project, String profile, long generation,
+                             java.util.List<DocumentSnapshot> documents, int omitted) {
+        public WorkspaceSnapshot { documents=java.util.List.copyOf(documents); }
+    }
+    default WorkspaceSnapshot workspaceSnapshot() { throw new UnsupportedOperationException("Workspace snapshots unavailable"); }
+    /** Work is cooperative: check cancellation and promptly return when interrupted. Never access Swing here. */
+    @FunctionalInterface interface TaskWork<T> { T run(WorkspaceSnapshot snapshot, Cancellation cancellation) throws Exception; }
+    interface Cancellation {
+        boolean isCancelled();
+        default void checkCancelled() { if(isCancelled())throw new java.util.concurrent.CancellationException(); }
+    }
+    interface TaskHandle { void cancel(); boolean isCancelled(); boolean isDone(); }
+    /** Start from an EDT user action. Completion/error runs on EDT only while this scope remains live.
+     * Cancellation suppresses completion; bounded immutable snapshot is captured by the host. */
+    default <T> TaskHandle submitTask(TaskWork<T> work, java.util.function.Consumer<T> success,
+                                      java.util.function.Consumer<Exception> failure) {
+        throw new UnsupportedOperationException("Extension tasks unavailable");
+    }
+    /** One replacement per open project document; UTF-16 offsets and exact captured revision. */
+    record WorkspaceReplacement(String documentId, int revision, int start, int end, String text) {
+        public WorkspaceReplacement { java.util.Objects.requireNonNull(documentId); java.util.Objects.requireNonNull(text); }
+    }
+    enum WorkspaceEditResult { APPLIED, CANCELLED, STALE, INVALID }
+    /** EDT, explicit user action. Reviews every changed buffer before applying; never writes disk.
+     * Revalidates scope and revisions after the review dialog. */
+    default WorkspaceEditResult reviewWorkspaceEdits(WorkspaceSnapshot snapshot,
+                                                     java.util.List<WorkspaceReplacement> edits) {
+        throw new UnsupportedOperationException("Reviewed workspace edits unavailable");
+    }
+
     /** EDT-only, after a successful disk transaction. Keys are project-relative paths, values are exact accepted UTF-8 contents.
      * The host verifies the original project and disk content, and never replaces a dirty document. */
     default AppliedRefresh refreshAppliedFiles(Path project,java.util.Map<Path,String> expectedContents) {

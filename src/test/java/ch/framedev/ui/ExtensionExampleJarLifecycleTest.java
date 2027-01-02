@@ -198,6 +198,139 @@ class ExtensionExampleJarLifecycleTest {
         });
         SwingUtilities.invokeAndWait(task);task.get();
     }
+    @Test void realExtensionScopedWorkAndReviewedEdits(@TempDir Path work)throws Exception{
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        Path base=work.resolve("scoped/src/main");
+        Path sources=Files.createDirectories(base.resolve("java/fixture"));
+        Files.writeString(sources.resolve("ScopedProvider.java"),"""
+                package fixture;
+                import ch.framedev.extensions.*;
+                import java.util.*;
+                public class ScopedProvider implements FrameExtension {
+                    public static ExtensionContext context;
+                    public static final List<ExtensionContext.DocumentEvent> events=new ArrayList<>();
+                    public String id(){return "fixture.scoped";}
+                    public String name(){return "Scoped fixture";}
+                    public void activate(ExtensionContext c){
+                        context=c;
+                        c.onDocumentEvent(events::add);
+                        c.registerCommand("capture","Capture context",()->c.workspaceSnapshot());
+                    }
+                }
+                """);
+        Path services=Files.createDirectories(base.resolve("resources/META-INF/services"));
+        Files.writeString(services.resolve("ch.framedev.extensions.FrameExtension"),"fixture.ScopedProvider");
+        Path jar=compileModule(work,"scoped-provider",base,Files.createDirectories(Yaml.HOME.resolve("extensions")).resolve("scoped-example.jar"));
+        Path project=Files.createDirectory(work.resolve("project")),outside=Files.writeString(work.resolve("outside.txt"),"secret");
+        Path one=Files.writeString(project.resolve("one.txt"),"one"),two=Files.writeString(project.resolve("two.txt"),"two");
+        var editorRef=new java.util.concurrent.atomic.AtomicReference<Editor>();
+        var contextRef=new java.util.concurrent.atomic.AtomicReference<ch.framedev.extensions.ExtensionContext>();
+        var hostRef=new java.util.concurrent.atomic.AtomicReference<ExtensionHost>();
+        var eventsRef=new java.util.concurrent.atomic.AtomicReference<List<?>>();
+        var started=new java.util.concurrent.CountDownLatch(1);
+        var completed=new java.util.concurrent.CountDownLatch(1);
+        var cancelled=new java.util.concurrent.CountDownLatch(1);
+        var failed=new java.util.concurrent.CountDownLatch(1);
+        var handle=new java.util.concurrent.atomic.AtomicReference<ch.framedev.extensions.ExtensionContext.TaskHandle>();
+        var unexpected=new java.util.concurrent.atomic.AtomicBoolean();
+        try{
+            edt(()->{
+                var editor=new Editor(new String[0]);editorRef.set(editor);
+                var field=Editor.class.getDeclaredField("extensions");field.setAccessible(true);var host=(ExtensionHost)field.get(editor);hostRef.set(host);
+                host.enableExtension(jar.getFileName().toString());
+                assertEquals("Enabled",host.extensionStatus(jar.getFileName().toString()));
+                var loaded=ExtensionHost.class.getDeclaredField("loaded");loaded.setAccessible(true);
+                Object entry=((Map<?,?>)loaded.get(host)).get(jar.getFileName().toString());
+                var loader=entry.getClass().getDeclaredMethod("loader");loader.setAccessible(true);
+                Class<?> provider=Class.forName("fixture.ScopedProvider",true,(ClassLoader)loader.invoke(entry));
+                var context=(ch.framedev.extensions.ExtensionContext)provider.getField("context").get(null);contextRef.set(context);
+                eventsRef.set((List<?>)provider.getField("events").get(null));
+                editor.folder(project);editor.open(one);editor.open(two);editor.open(outside);
+                var snapshot=context.workspaceSnapshot();
+                assertEquals(2,snapshot.documents().size());
+                assertThrows(UnsupportedOperationException.class,()->snapshot.documents().clear());
+                assertTrue(snapshot.documents().stream().noneMatch(d->d.text().contains("secret")));
+                // Exceed the document count without reading any closed workspace files.
+                var extra=new ArrayList<ch.framedev.editor.DocumentTab>();
+                for(int index=0;index<16;index++){
+                    editor.open(Files.writeString(project.resolve("extra-"+index+".txt"),"extra"));
+                    extra.add(editor.current());
+                }
+                var bounded=context.workspaceSnapshot();
+                assertEquals(16,bounded.documents().size());assertEquals(2,bounded.omitted());
+                extra.forEach(editor::removeTab);
+                assertEquals(2,context.workspaceSnapshot().documents().size());
+
+                context.submitTask((immutable,token)->{
+                    assertFalse(SwingUtilities.isEventDispatchThread());token.checkCancelled();
+                    return immutable.documents().size();
+                },count->{if(count!=2||!SwingUtilities.isEventDispatchThread())unexpected.set(true);completed.countDown();},
+                    failure->{unexpected.set(true);completed.countDown();});
+                context.submitTask((immutable,token)->{throw new java.io.IOException("expected fixture");},
+                    result->{unexpected.set(true);failed.countDown();},
+                    failure->{if(!SwingUtilities.isEventDispatchThread()||!"expected fixture".equals(failure.getMessage()))unexpected.set(true);failed.countDown();});
+                return null;
+            });
+            assertTrue(completed.await(10,java.util.concurrent.TimeUnit.SECONDS));assertTrue(failed.await(10,java.util.concurrent.TimeUnit.SECONDS));assertFalse(unexpected.get());
+            edt(()->{
+                var editor=editorRef.get();var context=contextRef.get();
+                var workspace=context.workspaceSnapshot();
+                var edits=workspace.documents().stream().map(d->new ch.framedev.extensions.ExtensionContext.WorkspaceReplacement(d.id(),d.revision(),0,d.text().length(),d.text().toUpperCase())).toList();
+                respondToReview(editor,"Cancel",null);
+                assertEquals(ch.framedev.extensions.ExtensionContext.WorkspaceEditResult.CANCELLED,context.reviewWorkspaceEdits(workspace,edits));
+                assertEquals("one",editor.documents.values().stream().filter(t->one.equals(t.path)).findFirst().orElseThrow().area.getText());
+                respondToReview(editor,"Apply",null);
+                assertEquals(ch.framedev.extensions.ExtensionContext.WorkspaceEditResult.APPLIED,context.reviewWorkspaceEdits(workspace,edits));
+                assertEquals("ONE",editor.documents.values().stream().filter(t->one.equals(t.path)).findFirst().orElseThrow().area.getText());
+                assertEquals("TWO",editor.documents.values().stream().filter(t->two.equals(t.path)).findFirst().orElseThrow().area.getText());
+                assertEquals("one",Files.readString(one));assertEquals("two",Files.readString(two));
+                assertEquals(ch.framedev.extensions.ExtensionContext.WorkspaceEditResult.STALE,context.reviewWorkspaceEdits(workspace,edits));
+                var next=context.workspaceSnapshot();
+                var nextEdits=next.documents().stream().map(d->new ch.framedev.extensions.ExtensionContext.WorkspaceReplacement(d.id(),d.revision(),0,d.text().length(),"modified")).toList();
+                respondToReview(editor,"Apply",()->editor.documents.values().stream().filter(t->one.equals(t.path)).findFirst().orElseThrow().area.append("!"));
+                assertEquals(ch.framedev.extensions.ExtensionContext.WorkspaceEditResult.STALE,context.reviewWorkspaceEdits(next,nextEdits));
+                assertEquals("TWO",editor.documents.values().stream().filter(t->two.equals(t.path)).findFirst().orElseThrow().area.getText());
+                handle.set(context.submitTask((immutable,token)->{
+                    started.countDown();
+                    try{Thread.sleep(60_000);return 1;}finally{cancelled.countDown();}
+                },result->unexpected.set(true),error->unexpected.set(true)));
+                return null;
+            });
+            assertTrue(started.await(10,java.util.concurrent.TimeUnit.SECONDS));
+            edt(()->{
+                assertTrue(eventsRef.get().stream().anyMatch(event->event instanceof ch.framedev.extensions.ExtensionContext.DocumentEvent d
+                        &&d.type()==ch.framedev.extensions.ExtensionContext.DocumentEventType.CHANGED));
+                hostRef.get().createProfile("Scoped copy",true);
+                assertEquals("Enabled",hostRef.get().extensionStatus(jar.getFileName().toString()));
+                assertTrue(handle.get().isCancelled());
+                return null;
+            });
+            assertTrue(cancelled.await(10,java.util.concurrent.TimeUnit.SECONDS));
+            edt(()->{assertFalse(unexpected.get());
+                int eventCount=eventsRef.get().size();
+                hostRef.get().disableExtension(jar.getFileName().toString());
+                editorRef.get().current().area.append("disabled");
+                assertEquals(eventCount,eventsRef.get().size());
+                assertThrows(IllegalStateException.class,()->contextRef.get().workspaceSnapshot());
+                hostRef.get().uninstallExtension(jar.getFileName().toString());return null;});
+        }finally{if(editorRef.get()!=null)edt(()->{editorRef.get().dispose();return null;});}
+    }
+    private static <T> T edt(java.util.concurrent.Callable<T> action)throws Exception{
+        var task=new FutureTask<>(action);SwingUtilities.invokeAndWait(task);return task.get();
+    }
+    private static void respondToReview(Editor editor,String choice,Runnable change){
+        var timer=new javax.swing.Timer(30,null);
+        timer.addActionListener(e->{
+            for(var window:editor.getOwnedWindows())if(window instanceof javax.swing.JDialog dialog&&dialog.isShowing()
+                    &&dialog.getTitle().contains("Review workspace changes")){
+                var pane=dialog.getContentPane().getComponent(0);
+                if(pane instanceof javax.swing.JOptionPane options){
+                    timer.stop();if(change!=null)change.run();options.setValue(choice);
+                }
+            }
+        });timer.start();
+    }
+
     private static Path compileExample(Path work,String module,Path jar)throws Exception{
         return compileModule(work,module,Path.of("examples",module,"src/main"),jar);
     }

@@ -58,10 +58,33 @@ final class ExtensionHost implements AutoCloseable {
     private record Loaded(URLClassLoader loader, Lifetime lifetime, List<FrameExtension> plugins, List<String> actions, List<ProvisionTask> provisioners, Map<String,String> panels, Map<String,ExtensionConsolePanel> consoles,List<Runnable> enableActions) {}
     private final Map<String,List<java.util.function.Consumer<ExtensionContext.WorkspaceEvent>>> workbenchEvents=new LinkedHashMap<>();
     private Path eventProject,eventFile;
+    private long workGeneration;
+    private final Map<String,List<java.util.function.BiConsumer<ExtensionContext.DocumentEventType,ch.framedev.editor.DocumentTab>>> documentEvents=new LinkedHashMap<>();
+    private final Map<ch.framedev.editor.DocumentTab,Long> pendingChanges=new IdentityHashMap<>();
+    private void invalidateWork(){
+        workGeneration++;pendingChanges.clear();
+        for(var entry:loaded.values())entry.lifetime().cancelTasks();
+    }
+    void documentEvent(ExtensionContext.DocumentEventType type,ch.framedev.editor.DocumentTab tab){
+        if(documentEvents.isEmpty())return;
+        // Coalesce edit bursts; no document contents are copied into event queues.
+        if(type==ExtensionContext.DocumentEventType.CHANGED){
+            if(pendingChanges.put(tab,workGeneration)!=null)return;
+        }
+        var listeners=documentEvents.values().stream().flatMap(List::stream).toList();
+        long generation=workGeneration;
+        SwingUtilities.invokeLater(()->{
+            if(type==ExtensionContext.DocumentEventType.CHANGED && !pendingChanges.remove(tab,generation))return;
+            if(generation!=workGeneration)return;
+            if(type!=ExtensionContext.DocumentEventType.CLOSED&&!editor.documents.containsValue(tab))return;
+            listeners.forEach(listener->listener.accept(type,tab));
+        });
+    }
     void workspaceChanged(){
         inlineSuggestions.workspaceChanged();
         Path project=editor.selectedProjectDirectory(),file=editor.current()==null?null:editor.current().path;
         var events=new ArrayList<ExtensionContext.WorkspaceEvent>();
+        if(!Objects.equals(eventProject,project))invalidateWork();
         if(!Objects.equals(eventProject,project))events.add(new ExtensionContext.WorkspaceEvent(ExtensionContext.WorkspaceEventType.PROJECT_CHANGED,project,file));
         if(!Objects.equals(eventFile,file))events.add(new ExtensionContext.WorkspaceEvent(ExtensionContext.WorkspaceEventType.ACTIVE_FILE_CHANGED,project,file));
         eventProject=project;eventFile=file;
@@ -75,7 +98,10 @@ final class ExtensionHost implements AutoCloseable {
     private void dispatchWorkspaceEvents(List<ExtensionContext.WorkspaceEvent> events){
         if(!events.isEmpty()){
             var listeners=workbenchEvents.values().stream().flatMap(List::stream).toList();
-            if(!listeners.isEmpty())SwingUtilities.invokeLater(()->events.forEach(event->listeners.forEach(listener->listener.accept(event))));
+            long generation=workGeneration;
+            if(!listeners.isEmpty())SwingUtilities.invokeLater(()->events.forEach(event->{
+                if(generation==workGeneration)listeners.forEach(listener->{if(generation==workGeneration)listener.accept(event);});
+            }));
         }
     }
     private static final class ProvisionTask {
@@ -91,7 +117,14 @@ final class ExtensionHost implements AutoCloseable {
         void check() {
             if (!live) throw new IllegalStateException("Extension no longer active");
         }
-        void stop() { live = false; }
+        private final Set<ExtensionWork.Task<?>> tasks = new HashSet<>();
+        synchronized void add(ExtensionWork.Task<?> task) {
+            check(); if(tasks.size()>=8)throw new IllegalStateException("Maximum 8 pending extension tasks");
+            tasks.add(task);
+        }
+        synchronized void remove(ExtensionWork.Task<?> task){tasks.remove(task);}
+        synchronized void cancelTasks(){for(var task:List.copyOf(tasks))task.cancel();}
+        void stop() { live = false; cancelTasks(); }
     }
     private static final java.util.logging.Logger LOG = java.util.logging.Logger.getLogger(ExtensionHost.class.getName());
 
@@ -361,6 +394,7 @@ final class ExtensionHost implements AutoCloseable {
         var stagedSyntax = new LinkedHashMap<String,Language>();
         var installedThemes = new ArrayList<ThemeContribution>();
         var commands = new ArrayList<String>();
+        var stagedDocumentEvents=new ArrayList<java.util.function.BiConsumer<ExtensionContext.DocumentEventType,ch.framedev.editor.DocumentTab>>();
         var stagedEvents=new ArrayList<java.util.function.Consumer<ExtensionContext.WorkspaceEvent>>();
         var stagedInlineTriggers=new ArrayList<java.util.function.BooleanSupplier>();
         var stagedEnableActions=new ArrayList<Runnable>();
@@ -420,13 +454,13 @@ final class ExtensionHost implements AutoCloseable {
                     }
                     public void open(Path path) { lifetime.check(); editor.openPath(path); }
                     public void status(String message) { lifetime.check(); editor.status.setText(message); }
-                    private final Map<ch.framedev.editor.DocumentTab,String> documentIds=new IdentityHashMap<>();
+                    private final Map<ch.framedev.editor.DocumentTab,String> documentIds=new WeakHashMap<>();
                     private final Object inlineOwner=new Object();
+                    private final List<java.util.function.Consumer<DocumentEvent>> ownDocumentListeners=new ArrayList<>();
                     private void requireUi(){lifetime.check();if(!SwingUtilities.isEventDispatchThread())throw new IllegalStateException("Editor document/UI access requires the Swing event thread");}
                     private String key(String id){if(id==null||!id.matches("[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,79}")||id.contains(".."))throw new IllegalArgumentException("Invalid extension resource ID");return id;}
                     private String namespace(){return UUID.nameUUIDFromBytes(plugin.id().getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();}
                     private ExtensionContext.DocumentSnapshot snapshot(ch.framedev.editor.DocumentTab d){
-                        documentIds.keySet().removeIf(tab->!editor.documents.containsValue(tab));
                         return new ExtensionContext.DocumentSnapshot(documentIds.computeIfAbsent(d,ignored->UUID.randomUUID().toString()),
                                 Optional.ofNullable(d.path),d.language,d.area.getText(),d.revision,d.readOnly());
                     }
@@ -437,6 +471,42 @@ final class ExtensionHost implements AutoCloseable {
                         return start==end?Optional.empty():Optional.of(new ExtensionContext.DocumentSelection(snapshot(d),start,end));
                     }
                     public List<ExtensionContext.DocumentSnapshot> openDocuments(){requireUi();return editor.documents.values().stream().map(this::snapshot).toList();}
+                    public void onDocumentEvent(java.util.function.Consumer<DocumentEvent> listener){
+                        requireUi();if(!lifetime.initializing)throw new IllegalStateException("Register document events during activation");
+                        Objects.requireNonNull(listener);
+                        if(ownDocumentListeners.size()>=64)throw new IllegalArgumentException("Too many document event listeners");
+                        ownDocumentListeners.add(listener);
+                        if(ownDocumentListeners.size()>1)return;
+                        stagedDocumentEvents.add((type,tab)->{
+                            if(!lifetime.live)return;
+                            String id=documentIds.computeIfAbsent(tab,ignored->UUID.randomUUID().toString());
+                            var event=new DocumentEvent(type,id,Optional.ofNullable(tab.path),tab.revision);
+                            try{for(var subscriber:ownDocumentListeners){
+                                if(!lifetime.live)break;
+                                try{subscriber.accept(event);}
+                                catch(RuntimeException|LinkageError|ServiceConfigurationError|AssertionError failure){
+                                    rethrowFatal(failure);editor.error(new IOException("Extension document listener failed",failure));
+                                }
+                            }}finally{if(type==DocumentEventType.CLOSED)documentIds.remove(tab);}
+                        });
+                    }
+                    public WorkspaceSnapshot workspaceSnapshot(){
+                        requireUi(); return ExtensionWork.capture(editor,activeProfileOrDefault(),workGeneration,this::snapshot);
+                    }
+                    public <T> TaskHandle submitTask(TaskWork<T> work,java.util.function.Consumer<T> success,java.util.function.Consumer<Exception> failure){
+                        requireUi();if(lifetime.initializing)throw new IllegalStateException("Start tasks after activation");
+                        var context=workspaceSnapshot();
+                        var task=new ExtensionWork.Task<T>(context,work,success,failure,
+                                ()->lifetime.live&&context.generation()==workGeneration,
+                                lifetime::remove,error->{rethrowFatal(error);editor.error(new IOException("Extension task callback failed",error));});
+                        lifetime.add(task); task.start(); return task;
+                    }
+                    public WorkspaceEditResult reviewWorkspaceEdits(WorkspaceSnapshot context,List<WorkspaceReplacement> edits){
+                        requireUi();if(lifetime.initializing)throw new IllegalStateException("Review edits after activation");
+                        return ExtensionWork.review(editor,context,edits,plugin.name(),
+                                ()->lifetime.live&&context.generation()==workGeneration&&Objects.equals(activeProfileOrDefault(),context.profile()),
+                                id->editor.documents.values().stream().filter(tab->Objects.equals(id,documentIds.get(tab))).findFirst().orElse(null));
+                    }
                     public Set<Path> dirtyDocumentPaths(){requireUi();return editor.documents.values().stream().filter(tab->tab.dirty && !tab.readOnly() && tab.path!=null).map(tab->tab.path.toAbsolutePath().normalize()).collect(java.util.stream.Collectors.toUnmodifiableSet());}
                     public AppliedRefresh refreshAppliedFiles(Path project,Map<Path,String> expectedContents){
                         requireUi();return editor.refreshAppliedFiles(project,Map.copyOf(expectedContents));
@@ -757,6 +827,7 @@ final class ExtensionHost implements AutoCloseable {
             formatters.put(name,stagedFormatters);
             runners.put(name,stagedRunners);
             workbenchEvents.put(name,List.copyOf(stagedEvents));
+            documentEvents.put(name,List.copyOf(stagedDocumentEvents));
             refreshWorkbench(commands);
             // Syntax registrations become visible only after successful JAR activation.
             syntaxByJar.put(name,Map.copyOf(stagedSyntax));
@@ -825,6 +896,7 @@ final class ExtensionHost implements AutoCloseable {
         runners.remove(name);
         editor.projectRunners.reconcile();
         workbenchEvents.remove(name);
+        documentEvents.remove(name);
         var entry = loaded.remove(name);
         if (entry == null) return;
         entry.lifetime().stop();
@@ -939,14 +1011,14 @@ final class ExtensionHost implements AutoCloseable {
         if(!previous.equals(profiles.preferences()))editor.reload();
     }
     void createProfile(String name, boolean copy) throws IOException {
-        var previous=profiles.preferences();profiles.create(name, copy);reconcile();applyChangedProfilePreferences(previous);
+        var previous=profiles.preferences();profiles.create(name, copy);invalidateWork();reconcile();applyChangedProfilePreferences(previous);
     }
-    void renameProfile(String name) throws IOException { profiles.rename(name); }
+    void renameProfile(String name) throws IOException { profiles.rename(name);invalidateWork(); }
     void deleteProfile() throws IOException {
-        var previous=profiles.preferences();profiles.deleteActive();reconcile();applyChangedProfilePreferences(previous);
+        var previous=profiles.preferences();profiles.deleteActive();invalidateWork();reconcile();applyChangedProfilePreferences(previous);
     }
     void selectProfile(String name) throws IOException {
-        var previous=profiles.preferences();profiles.select(name);reconcile();applyChangedProfilePreferences(previous);
+        var previous=profiles.preferences();profiles.select(name);invalidateWork();reconcile();applyChangedProfilePreferences(previous);
     }
     void enableExtension(String name) throws IOException {
         if (!safeName(name)) throw new IOException("Invalid extension filename");
