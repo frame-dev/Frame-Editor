@@ -1377,6 +1377,44 @@ class EditorTest {
     }
 
     @Test
+    void javaQuickFixTargetsCaretWhenTwoErrorsShareLine(@TempDir Path project)throws Exception{
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        String source="class Main { void run() { ArrayList<String> list; Date date; } }";
+        Path file=Files.writeString(project.resolve("Main.java"),source);
+        Editor editor=onEdt(()->{var e=new Editor(new String[0]);e.folder(project);e.open(file);e.setVisible(true);return e;});
+        try{
+            var tab=onEdt(editor::current);
+            await(()->tab.area.getParserNotices().stream().anyMatch(n->n.getMessage().contains("ArrayList"))
+                    && tab.area.getParserNotices().stream().anyMatch(n->n.getMessage().contains("Date")),90,"Both real JDT diagnostics must arrive");
+            onEdt(()->{tab.area.setCaretPosition(source.indexOf("Date")+2);return null;});
+            SwingUtilities.invokeLater(()->editor.actions.get("quickFix").actionPerformed(null));
+            await(()->{
+                for(Window w:editor.getOwnedWindows())if(w instanceof JDialog dialog && dialog.isShowing() && "Quick fixes".equals(dialog.getTitle())){
+                    var options=findComponent(dialog,JOptionPane.class,null);if(options==null)continue;
+                    var choices=java.util.Arrays.stream(options.getSelectionValues()).map(Object::toString).toList();
+                    assertTrue(choices.stream().anyMatch(v->v.contains("Import 'Date' (java.util)")),choices.toString());
+                    assertTrue(choices.stream().anyMatch(v->v.contains("Import 'Date' (java.sql)")),choices.toString());
+                    assertFalse(choices.stream().anyMatch(v->v.contains("Import")&&v.contains("ArrayList")),choices.toString());
+                    String pick=choices.stream().filter(v->v.contains("Import 'Date' (java.util)")).findFirst().orElseThrow();
+                    options.setInputValue(pick);options.setValue(JOptionPane.OK_OPTION);return true;
+                }
+                return false;
+            },45,"Quick Fix chooser did not target Date at the caret");
+            await(()->{
+                for(Window w:editor.getOwnedWindows())if(w instanceof JDialog dialog && dialog.isShowing() && dialog.getTitle().startsWith("Quick Fix:")){
+                    var after=findComponent(dialog,JTextArea.class,"refactoringAfter");if(after==null)continue;
+                    assertTrue(after.getText().contains("import java.util.Date;"));
+                    assertFalse(after.getText().contains("import java.util.ArrayList;"));
+                    findComponent(dialog,JOptionPane.class,null).setValue("Apply");return true;
+                }
+                return false;
+            },45,"Selected Date fix must expose its actual edit preview");
+            await(()->tab.area.getText().contains("import java.util.Date;"));
+            assertEquals(source,Files.readString(file));
+        }finally{onEdt(()->{for(Window w:editor.getOwnedWindows())w.dispose();editor.dispose();return null;});}
+    }
+
+    @Test
     void javaCheckedExceptionOffersAddThrowsQuickFix(@TempDir Path project) throws Exception {
         diagnosticFix(project,"import java.io.IOException; import java.nio.file.*; class Main { void run() { Files.readString(Path.of(\"x\")); } }",
                 "readString","Add throws",null,"throws IOException","IOException");

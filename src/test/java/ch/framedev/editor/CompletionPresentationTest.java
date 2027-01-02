@@ -11,6 +11,7 @@ import java.awt.*;
 import java.awt.image.BufferedImage;
 import java.awt.event.ActionEvent;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.*;
@@ -107,6 +108,32 @@ class CompletionPresentationTest {
             });
         }finally{edt(()->{popup.dispose();frame.dispose();return null;});}
     }
+    @Test void completionContextAndIncompleteReplyTravelOnActualProtocol(@org.junit.jupiter.api.io.TempDir java.nio.file.Path root)throws Exception{
+        var file=java.nio.file.Files.writeString(root.resolve("test.txt"),"value.");
+        var log=root.resolve("launch.log");
+        String javaExe=java.nio.file.Path.of(System.getProperty("java.home"),"bin",
+                System.getProperty("os.name").startsWith("Windows")?"java.exe":"java").toString();
+        var command=java.util.Map.of("test",List.of(javaExe,"-cp",System.getProperty("surefire.test.class.path",
+                System.getProperty("java.class.path")),CrashLspFixture.class.getName(),log.toString(),"smartCompletion"));
+        try(var servers=new LanguageServers();var doc=servers.connect(file,root,"test",command)){
+            var requested=new CompletableFuture<LanguageServers.CompletionReply>();
+            var trigger=CodeCompletion.context(false,Set.of("."),null,"value.",6,6,-1);
+            doc.requestDetailed("value.",new org.eclipse.lsp4j.Position(0,6),trigger,requested::complete,requested::completeExceptionally);
+            var first=requested.get(20,TimeUnit.SECONDS);
+            assertTrue(first.incomplete());assertEquals("actualMember",first.items().getFirst().getLabel());
+            long epoch=doc.connectionGeneration();
+            var second=new CompletableFuture<LanguageServers.CompletionReply>();
+            var context=CodeCompletion.context(false,Set.of("."),new CodeCompletion.IncompleteSnapshot("value.",6,6,epoch),"value.a",7,6,epoch);
+            doc.requestDetailed("value.a",new org.eclipse.lsp4j.Position(0,7),context,second::complete,second::completeExceptionally);
+            assertFalse(second.get(20,TimeUnit.SECONDS).incomplete());
+            var manual=new CompletableFuture<LanguageServers.CompletionReply>();
+            doc.requestDetailed("value.a",new org.eclipse.lsp4j.Position(0,7),CodeCompletion.context(true,Set.of("."),null,"value.a",7,6,epoch),manual::complete,manual::completeExceptionally);
+            assertTrue(manual.get(20,TimeUnit.SECONDS).incomplete());
+            assertEquals(List.of("TriggerCharacter:.","TriggerForIncompleteCompletions:","Invoked:"),
+                    java.nio.file.Files.readAllLines(root.resolve("launch.log.events")));
+        }
+        LanguageServers.awaitShutdowns();
+    }
     @Test void queuedAutomaticCompletionCannotCancelExplicitRequest(@org.junit.jupiter.api.io.TempDir java.nio.file.Path root)throws Exception{
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
         var file=java.nio.file.Files.writeString(root.resolve("test.txt"),"foo");
@@ -155,6 +182,20 @@ class CompletionPresentationTest {
             }finally{edt(()->{completion.uninstall();frame.dispose();return null;});}
         }
         LanguageServers.awaitShutdowns();
+    }
+
+    @Test void smartCompletionContextUsesOnlyAdvertisedTriggersAndExactIncompletePrefix(){
+        var old=new CodeCompletion.IncompleteSnapshot("value.ab",8,6,9L);
+        assertEquals(org.eclipse.lsp4j.CompletionTriggerKind.Invoked,
+                CodeCompletion.context(true,Set.of("."),old,"value.ab",8,6,9L).getTriggerKind());
+        var dot=CodeCompletion.context(false,Set.of("."),null,"value.",6,6,9L);
+        assertEquals(org.eclipse.lsp4j.CompletionTriggerKind.TriggerCharacter,dot.getTriggerKind());assertEquals(".",dot.getTriggerCharacter());
+        assertNull(CodeCompletion.context(false,Set.of(":"),null,"value.",6,6,9L));
+        assertEquals(org.eclipse.lsp4j.CompletionTriggerKind.TriggerForIncompleteCompletions,
+                CodeCompletion.context(false,Set.of("."),old,"value.abc",9,6,9L).getTriggerKind());
+        assertNull(CodeCompletion.context(false,Set.of("."),old,"other.abc",9,6,9L));
+        assertNull(CodeCompletion.context(false,Set.of("."),old,"value.abc",9,6,10L));
+        assertNull(CodeCompletion.context(false,Set.of("."),old,"value.ab!",9,6,9L));
     }
 
     @Test void structuredRangesKeepExactEligibleLabelsAndRejectObsoleteSnapshot()throws Exception{

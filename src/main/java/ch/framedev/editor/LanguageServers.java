@@ -40,6 +40,7 @@ public final class LanguageServers implements AutoCloseable {
     }
 
     public record Failure(String server, Path workspace, String detail, boolean retrying, int attempt) {}
+    record CompletionReply(List<CompletionItem> items,boolean incomplete) {}
     public enum JavaInspection { FAILED, SUCCEED, WITH_ERROR, CANCELLED, UNKNOWN;
         static JavaInspection decode(com.google.gson.JsonElement result){
             if(result==null || !result.isJsonPrimitive())return UNKNOWN;
@@ -286,6 +287,15 @@ public final class LanguageServers implements AutoCloseable {
             return current == null || !current.ready ? -1 : current.generation;
         }
         public boolean available() { return !closed && !session.stopped; }
+        boolean smartCompletionContexts(){return session.jdt();}
+        Set<String> completionTriggers(){
+            var connection=session.connection;
+            return connection!=null&&connection.ready?connection.completionTriggers:Set.of();
+        }
+        public boolean supportsCodeActionResolve(){
+            var connection=session.connection;
+            return connection!=null && connection.ready && connection.resolveCodeActions;
+        }
         public String progress() { return session.progressState; }
         public String serverName() {
             return displayServerName(session.key.command());
@@ -460,6 +470,11 @@ public final class LanguageServers implements AutoCloseable {
 
         synchronized void request(String text, Position position, boolean explicit,
                 Consumer<List<CompletionItem>> display, Consumer<Throwable> failure) {
+            requestDetailed(text,position,explicit?new CompletionContext(CompletionTriggerKind.Invoked):null,reply->display.accept(reply.items()),failure);
+        }
+
+        synchronized void requestDetailed(String text,Position position,CompletionContext context,
+                Consumer<CompletionReply> display,Consumer<Throwable> failure){
             cancelCompletion();
             int ticket = generation;
             var epoch = new java.util.concurrent.atomic.AtomicLong(-1);
@@ -468,7 +483,7 @@ public final class LanguageServers implements AutoCloseable {
                 if (current == null) return CompletableFuture.failedFuture(session.unavailable());
                 epoch.set(current.generation);
                 var params = new CompletionParams(id, position);
-                if (explicit) params.setContext(new CompletionContext(CompletionTriggerKind.Invoked));
+                if(context!=null)params.setContext(context);
                 return service.completion(params);
             });
             completion = requested;
@@ -476,9 +491,10 @@ public final class LanguageServers implements AutoCloseable {
                 if (ticket != generation || closed) return;
                 if (error != null) { failure.accept(error); return; }
                 if (epoch.get() != connectionGeneration()) return;
-                if (result == null) { display.accept(List.of()); return; }
-                var items = result.isLeft() ? result.getLeft() : result.getRight().getItems();
-                display.accept(items == null ? List.of() : items);
+                if (result == null) { display.accept(new CompletionReply(List.of(),false)); return; }
+                var list=result.isRight()?result.getRight():null;
+                var items=result.isLeft()?result.getLeft():list==null?null:list.getItems();
+                display.accept(new CompletionReply(items==null?List.of():items,list!=null&&list.isIncomplete()));
             }, SwingUtilities::invokeLater);
         }
 
@@ -544,7 +560,8 @@ public final class LanguageServers implements AutoCloseable {
         volatile org.eclipse.lsp4j.jsonrpc.Endpoint endpoint;
         volatile Future<?> listening;
         volatile boolean ready;
-        boolean incremental, prepareRename, workspaceSymbols;
+        boolean incremental, prepareRename, workspaceSymbols, resolveCodeActions;
+        Set<String> completionTriggers=Set.of();
 
         Connection(long generation, Process process) {
             this.generation = generation;
@@ -917,7 +934,9 @@ public final class LanguageServers implements AutoCloseable {
                 var completionItem = new CompletionItemCapabilities(true);
                 completionItem.setDocumentationFormat(List.of(MarkupKind.MARKDOWN, MarkupKind.PLAINTEXT));
                 completionItem.setResolveSupport(new CompletionItemResolveSupportCapabilities(List.of("documentation","detail","additionalTextEdits")));
-                text.setCompletion(new CompletionCapabilities(completionItem));
+                var completionCapabilities=new CompletionCapabilities(completionItem);
+                if(jdt)completionCapabilities.setContextSupport(true);
+                text.setCompletion(completionCapabilities);
                 var signature = new SignatureHelpCapabilities();
                 var signatureInformation = new SignatureInformationCapabilities();
                 signatureInformation.setDocumentationFormat(List.of(MarkupKind.PLAINTEXT));
@@ -934,6 +953,12 @@ public final class LanguageServers implements AutoCloseable {
                                                 "quickfix",
                                                 "source.organizeImports",
                                                 "refactor"))));
+                if(jdt){
+                    actions.setIsPreferredSupport(true);
+                    actions.setDisabledSupport(true);
+                    actions.setDataSupport(true);
+                    actions.setResolveSupport(new CodeActionResolveSupportCapabilities(List.of("edit")));
+                }
                 text.setCodeAction(actions);
                 text.setPublishDiagnostics(new PublishDiagnosticsCapabilities());
                 var rename = new RenameCapabilities();
@@ -963,6 +988,12 @@ public final class LanguageServers implements AutoCloseable {
                 CompletableFuture.anyOf(initialize, child.dead).get(30, TimeUnit.SECONDS);
                 if (!isCurrent(child)) return null;
                 var capabilities = initialize.get().getCapabilities();
+                var completionOptions=capabilities.getCompletionProvider();
+                if(jdt && completionOptions!=null && completionOptions.getTriggerCharacters()!=null)
+                    child.completionTriggers=Set.copyOf(completionOptions.getTriggerCharacters());
+                var codeActions=capabilities.getCodeActionProvider();
+                child.resolveCodeActions=jdt && codeActions!=null && codeActions.isRight()
+                        && Boolean.TRUE.equals(codeActions.getRight().getResolveProvider());
                 var renameProvider = capabilities.getRenameProvider();
                 child.prepareRename = renameProvider != null && renameProvider.isRight()
                         && Boolean.TRUE.equals(renameProvider.getRight().getPrepareProvider());

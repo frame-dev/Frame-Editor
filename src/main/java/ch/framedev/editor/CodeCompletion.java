@@ -3,6 +3,8 @@ package ch.framedev.editor;
 import ch.framedev.config.Completions.Vocabulary;
 
 import org.eclipse.lsp4j.CompletionItem;
+import org.eclipse.lsp4j.CompletionContext;
+import org.eclipse.lsp4j.CompletionTriggerKind;
 import org.eclipse.lsp4j.Position;
 import org.fife.ui.autocomplete.*;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
@@ -21,10 +23,28 @@ public final class CodeCompletion extends AutoCompletion {
     private long requestGeneration;
     private boolean priorityPopup;
     private long explicitRequestTicket = -1;
+    record IncompleteSnapshot(String text,int caret,int start,long epoch) {}
+    private IncompleteSnapshot lastIncomplete;
+
+    static CompletionContext context(boolean explicit,Set<String> triggers,IncompleteSnapshot incomplete,
+                                     String snapshot,int caret,int start,long epoch){
+        if(explicit)return new CompletionContext(CompletionTriggerKind.Invoked);
+        if(incomplete!=null&&incomplete.epoch()==epoch&&epoch>=0&&incomplete.start()==start&&caret>incomplete.caret()
+                &&caret<=snapshot.length()&&incomplete.caret()<=incomplete.text().length()
+                &&snapshot.regionMatches(0,incomplete.text(),0,incomplete.caret())
+                &&snapshot.substring(caret).equals(incomplete.text().substring(incomplete.caret()))
+                &&snapshot.substring(incomplete.caret(),caret).codePoints().allMatch(Character::isJavaIdentifierPart))
+            return new CompletionContext(CompletionTriggerKind.TriggerForIncompleteCompletions);
+        if(caret>0&&caret==start&&caret<=snapshot.length()){
+            String last=snapshot.substring(caret-1,caret);
+            if(triggers.contains(last))return new CompletionContext(CompletionTriggerKind.TriggerCharacter,last);
+        }
+        return null;
+    }
     private final java.awt.event.KeyAdapter inputGuard = new java.awt.event.KeyAdapter() {
         @Override public void keyPressed(java.awt.event.KeyEvent e) {
             int key=e.getKeyCode();
-            if (key == java.awt.event.KeyEvent.VK_ESCAPE) invalidateRequest();
+            if (key == java.awt.event.KeyEvent.VK_ESCAPE){lastIncomplete=null;invalidateRequest();}
             if(isPopupVisible()&&(key==java.awt.event.KeyEvent.VK_UP||key==java.awt.event.KeyEvent.VK_DOWN
                     ||key==java.awt.event.KeyEvent.VK_PAGE_UP||key==java.awt.event.KeyEvent.VK_PAGE_DOWN
                     ||key==java.awt.event.KeyEvent.VK_LEFT||key==java.awt.event.KeyEvent.VK_RIGHT
@@ -47,7 +67,7 @@ public final class CodeCompletion extends AutoCompletion {
         invalidateRequest();
     };
     private final java.awt.event.FocusAdapter focusGuard = new java.awt.event.FocusAdapter() {
-        @Override public void focusLost(java.awt.event.FocusEvent event) { invalidateRequest(); }
+        @Override public void focusLost(java.awt.event.FocusEvent event) { lastIncomplete=null;invalidateRequest(); }
     };
 
     private void invalidateRequest() {
@@ -182,7 +202,7 @@ public final class CodeCompletion extends AutoCompletion {
             LanguageServers.Document server) {
         if (snippet != null) { snippet.close(); snippet = null; }
         if (this.server != null && this.server != server) this.server.close();
-        invalidateRequest();
+        lastIncomplete=null;invalidateRequest();
         this.server = server;
         Provider provider = (Provider) getCompletionProvider();
         provider.vocabulary = vocabulary;
@@ -250,24 +270,28 @@ public final class CodeCompletion extends AutoCompletion {
         explicitRequestTicket = explicit ? ticket : -1;
         var requestedServer = server;
         status.accept("Language server: requesting suggestions...");
-        requestedServer.request(
+        int requestStart=caret-provider.getAlreadyEnteredText(area).length();
+        CompletionContext trigger=context(explicit,requestedServer.completionTriggers(),requestedServer.smartCompletionContexts()?lastIncomplete:null,snapshot,caret,requestStart,requestedServer.connectionGeneration());
+        requestedServer.requestDetailed(
                 snapshot,
                 position,
-                explicit,
-                items -> {
+                trigger,
+                reply -> {
+                    var items=reply.items();
                     if (ticket != requestGeneration || requestedServer != server || requestedServer.connectionGeneration() < 0
                             || caret != area.getCaretPosition()
                             || !snapshot.equals(area.getText())) {
                         if (ticket == requestGeneration) explicitRequestTicket = -1;
                         return;
                     }
+                    lastIncomplete=requestedServer.smartCompletionContexts()&&reply.incomplete()?new IncompleteSnapshot(snapshot,caret,requestStart,requestedServer.connectionGeneration()):null;
                     if (items.isEmpty()) { explicitRequestTicket = -1; status.accept("Language server: no matching suggestions"); return; }
                     if (explicit) priorityPopup = true;
                     provider.serverItems = items;
                     provider.serverEpoch = requestedServer.connectionGeneration();
                     provider.snapshot = snapshot;
                     provider.serverCaret = caret;
-                    status.accept("Language server: " + items.size() + " suggestions");
+                    status.accept("Language server: " + items.size() + " suggestions" + (reply.incomplete()?" (type to narrow)":""));
                     provider.serverStart = caret - provider.getAlreadyEnteredText(area).length();
                     provider.serverPosition = position;
                     // Cache a valid explicit response even if the OS window is

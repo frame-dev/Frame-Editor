@@ -323,8 +323,17 @@ class LanguageServersTest {
             var fixes=doc.query(invalid,(svc,id)->svc.codeAction(new org.eclipse.lsp4j.CodeActionParams(id,missing.getRange(),
                     new org.eclipse.lsp4j.CodeActionContext(List.of(missing))))).get(30,TimeUnit.SECONDS);
             assertNotNull(fixes);
-            assertTrue(fixes.stream().anyMatch(item->new com.google.gson.Gson().toJson(item).contains("import java.util.ArrayList;")),
-                    "JDT must supply a real import edit for java.util.ArrayList");
+            var selected=fixes.stream().filter(item->item.isRight() && item.getRight().getTitle().contains("ArrayList")
+                    && item.getRight().getTitle().contains("java.util")).findFirst().orElseThrow();
+            var importAction=selected.getRight();
+            if(importAction.getEdit()==null && importAction.getData()!=null){
+                assertTrue(doc.supportsCodeActionResolve(),"JDT advertises lazy edit resolution");
+                var unresolved=importAction;
+                importAction=doc.query(invalid,(svc,id)->svc.resolveCodeAction(unresolved)).get(30,TimeUnit.SECONDS);
+            }
+            assertNotNull(importAction);
+            assertTrue(new com.google.gson.Gson().toJson(importAction).contains("import java.util.ArrayList;"),
+                    "JDT must resolve the selected actual import edit");
             String partial="package demo; class Main { void run() { var list = new ArrayLis; } }";
             var reply=new CompletableFuture<List<org.eclipse.lsp4j.CompletionItem>>();
             doc.request(partial,new Position(0,partial.indexOf("ArrayLis")+"ArrayLis".length()),true,reply::complete,reply::completeExceptionally);
@@ -395,11 +404,17 @@ class LanguageServersTest {
             var actions=doc.query(source,(svc,id)->svc.codeAction(new org.eclipse.lsp4j.CodeActionParams(id,
                     new org.eclipse.lsp4j.Range(caret,caret),context))).get(30,TimeUnit.SECONDS);
             assertNotNull(actions);
-            assertTrue(actions.stream().anyMatch(entry->entry.isRight() && entry.getRight().getKind()!=null &&
-                    entry.getRight().getKind().startsWith("source.organizeImports") &&
-                    (entry.getRight().getEdit()!=null || (entry.getRight().getCommand()!=null &&
-                            "java.apply.workspaceEdit".equals(entry.getRight().getCommand().getCommand())))),
-                    ()->"Expected real organize-imports edit, got "+actions);
+            var selected=actions.stream().filter(entry->entry.isRight() && entry.getRight().getKind()!=null &&
+                    entry.getRight().getKind().startsWith("source.organizeImports")).findFirst().orElseThrow().getRight();
+            if(selected.getEdit()==null && selected.getData()!=null){
+                assertTrue(doc.supportsCodeActionResolve());
+                var unresolved=selected;
+                selected=doc.query(source,(svc,id)->svc.resolveCodeAction(unresolved)).get(30,TimeUnit.SECONDS);
+            }
+            assertNotNull(selected);
+            assertTrue(selected.getEdit()!=null || (selected.getCommand()!=null &&
+                            "java.apply.workspaceEdit".equals(selected.getCommand().getCommand())),
+                    "Expected actual resolved organize-imports edit");
             assertEquals(source,Files.readString(file),"Requests must not silently edit the file");
         }
         LanguageServers.awaitShutdowns();

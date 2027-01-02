@@ -6,7 +6,6 @@ import ch.framedev.config.Platform;
 import ch.framedev.editor.DocumentTab;
 import ch.framedev.editor.SourceFormatter;
 
-import com.google.gson.*;
 
 import org.eclipse.lsp4j.*;
 import org.eclipse.lsp4j.services.TextDocumentService;
@@ -1106,15 +1105,17 @@ final class CodeTools {
         var d = e.current();
         if (d == null || !feedback.containsKey(d)) return;
         var p = position(d);
-        var diagnostics =
-                (feedback.get(d).valid()?feedback.get(d).issues:List.<Diagnostic>of()).stream()
-                        .filter(
-                                i ->
-                                        i.getRange().getStart().getLine() <= p.getLine()
-                                                && i.getRange().getEnd().getLine() >= p.getLine())
-                        .toList();
-        var range = diagnostics.isEmpty() ? new Range(p, p) : diagnostics.getFirst().getRange();
-        fix(d, diagnostics, range);
+        var issues=feedback.get(d).valid()?feedback.get(d).issues:List.<Diagnostic>of();
+        Range selection=d.area.getSelectionStart()==d.area.getSelectionEnd()?null:
+                new Range(positionAt(d,d.area.getSelectionStart()),positionAt(d,d.area.getSelectionEnd()));
+        var target=QuickFixPlanner.at(issues,p,selection);
+        fix(d,target.diagnostics(),target.range());
+    }
+
+    private static Position positionAt(DocumentTab d,int offset){
+        var root=d.area.getDocument().getDefaultRootElement();
+        int line=root.getElementIndex(offset);
+        return new Position(line,offset-root.getElement(line).getStartOffset());
     }
 
     void fix(DocumentTab d, List<Diagnostic> diagnostics, Range range) {
@@ -1135,6 +1136,7 @@ final class CodeTools {
                 d,
                 (s, id) -> {
                     var context = new CodeActionContext(diagnostics);
+                    context.setTriggerKind(CodeActionTriggerKind.Invoked);
                     if (only != null) context.setOnly(List.of(only));
                     var response=s.codeAction(new CodeActionParams(id, range, context));
                     return "python".equalsIgnoreCase(d.language)
@@ -1142,30 +1144,14 @@ final class CodeTools {
                         : response;
                 },
                 values -> {
-                    var actions = new LinkedHashMap<String, WorkspaceEdit>();
+                    var actions = new LinkedHashMap<String, QuickFixPlanner.Choice>();
                     if ("python".equalsIgnoreCase(d.language)) {
                         try { for (var fix : ch.framedev.config.PythonPackageFixes.fixes(root, diagnostics)) packages.put(fix.title(), fix); }
                         catch (IOException failure) { e.notifyUser("Python requirements", failure.getMessage(), true); }
                     }
-                    for (var entry : values) {
-                        if(entry==null)continue;
-                        var action = entry.getRight();
-                        if (only != null && (action == null || action.getKind() == null ||
-                                !(only.equals(action.getKind()) || action.getKind().startsWith(only + ".")))) continue;
-                        if(action!=null && action.getDisabled()!=null)continue;
-                        var command = entry.isLeft() ? entry.getLeft() : action==null?null:action.getCommand();
-                        if (action != null && action.getEdit() != null)
-                            actions.put(uniqueActionTitle(actions, action.getTitle()), action.getEdit());
-                        else if (command != null
-                                && "java.apply.workspaceEdit".equals(command.getCommand())
-                                && command.getArguments()!=null && !command.getArguments().isEmpty()) {
-                            var gson = new Gson();
-                            actions.put(
-                                    uniqueActionTitle(actions, command.getTitle()),
-                                    gson.fromJson(
-                                            gson.toJsonTree(command.getArguments().getFirst()),
-                                            WorkspaceEdit.class));
-                        }
+                    for(var choice:QuickFixPlanner.choices(values,diagnostics,only,d.server!=null&&d.server.supportsCodeActionResolve())){
+                        String title=(choice.preferred()?"[Recommended] ":"")+choice.title();
+                        actions.put(uniqueActionTitle(actions,title),choice);
                     }
                     for (String title : packages.keySet()) actions.putIfAbsent(title,null);
                     if (actions.isEmpty()) {
@@ -1188,19 +1174,38 @@ final class CodeTools {
                             && epoch == server.connectionGeneration() && revision == d.revision
                             && feedback.containsKey(d) && Objects.equals(selectedProject,e.selectedProjectDirectory())) {
                         if (actions.get(pick)==null && packages.containsKey(pick)) installPythonPackage(d,root,packages.get(pick));
-                        else try {
-                            var plan=WorkspaceRefactor.plan(scope,actions.get(pick),snapshots,startedAt);
-                            if(!plan.moves().isEmpty())throw new IOException("Quick Fix does not support resource changes");
-                            if(plan.targets().isEmpty()){e.status.setText("No changes");return;}
-                            if(!WorkspaceRefactor.preview(e,scope,plan,"Quick Fix: "+pick))return;
-                            if(server!=d.server || epoch!=server.connectionGeneration() || revision!=d.revision
-                                    || !feedback.containsKey(d) || !Objects.equals(selectedProject,e.selectedProjectDirectory()))
-                                throw new IOException("Document or project changed during Quick Fix");
-                            WorkspaceRefactor.apply(e,plan,d);
-                        } catch(Exception ex){e.error(ex);}
+                        else {
+                            var choice=actions.get(pick);
+                            if(choice==null)return;
+                            java.util.function.BooleanSupplier current=()->server==d.server && epoch==server.connectionGeneration()
+                                    && revision==d.revision && feedback.containsKey(d) && Objects.equals(selectedProject,e.selectedProjectDirectory());
+                            if(choice.edit()!=null)reviewQuickFix(d,scope,snapshots,startedAt,pick.toString(),choice.edit(),current);
+                            else if(choice.unresolved()!=null){
+                                // Resolve only the user's selected action, never execute an arbitrary command.
+                                request(d,(service,id)->service.resolveCodeAction(choice.unresolved()),resolved->{
+                                    if(!current.getAsBoolean()){e.status.setText("Document changed; retry Quick Fix");return;}
+                                    var edit=QuickFixPlanner.textEdit(resolved,null);
+                                    if(edit==null){e.status.setText("Selected Quick Fix has no applicable text edit");return;}
+                                    reviewQuickFix(d,scope,snapshots,startedAt,pick.toString(),edit,current);
+                                });
+                            }
+                        }
                     }
                     else if (pick != null) e.status.setText("Document or language server changed; retry Quick Fix");
                 });
+    }
+
+    private void reviewQuickFix(DocumentTab d,Path scope,Map<Path,WorkspaceRefactor.Snapshot> snapshots,long startedAt,
+                                String title,WorkspaceEdit edit,java.util.function.BooleanSupplier current){
+        try{
+            if(!current.getAsBoolean())throw new IOException("Document or project changed during Quick Fix");
+            var plan=WorkspaceRefactor.plan(scope,edit,snapshots,startedAt);
+            if(!plan.moves().isEmpty())throw new IOException("Quick Fix does not support resource changes");
+            if(plan.targets().isEmpty()){e.status.setText("No changes");return;}
+            if(!WorkspaceRefactor.preview(e,scope,plan,"Quick Fix: "+title))return;
+            if(!current.getAsBoolean())throw new IOException("Document or project changed during Quick Fix");
+            WorkspaceRefactor.apply(e,plan,d);
+        }catch(Exception ex){e.error(ex);}
     }
 
     private boolean installingPython;
@@ -1240,7 +1245,7 @@ final class CodeTools {
             });
         });
     }
-    static String uniqueActionTitle(Map<String, WorkspaceEdit> actions, String title) {
+    static String uniqueActionTitle(Map<String, ?> actions, String title) {
         String result = title;
         for (int index = 2; actions.containsKey(result); index++) result = title + " (" + index + ")";
         return result;
