@@ -297,6 +297,16 @@ def fixture(root, lang):
     return file
 
 
+def close_streams(*streams):
+    # A peer that exits during initialize may close stdin before our buffer flush.
+    # The failure/disconnected receipt must not be replaced by a cleanup exception.
+    for stream in streams:
+        if stream:
+            try:
+                stream.close()
+            except OSError:
+                pass
+
 def probe(lang, command, source, timeout):
     with tempfile.TemporaryDirectory(prefix="frame-lsp-audit-") as directory:
         root = Path(directory)
@@ -356,9 +366,7 @@ def probe(lang, command, source, timeout):
                         except ProcessLookupError:
                             pass
                     process.wait(timeout=5)
-                for stream in (process.stdin, process.stdout):
-                    if stream:
-                        stream.close()
+                close_streams(process.stdin, process.stdout)
 
 
 def main():

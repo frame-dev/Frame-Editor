@@ -1,0 +1,410 @@
+{
+  "os": "Darwin",
+  "architecture": "arm64",
+  "scope": "lookup and initialize only, no full project/feature parity",
+  "languages": [
+    {
+      "language": "java",
+      "server": "jdtls",
+      "source": "host-managed-jdtls (separate Frame test)",
+      "runtime_lookup": {
+        "java": true,
+        "mvn": true,
+        "gradle": true
+      },
+      "protocol": "not-probed",
+      "advertised": []
+    },
+    {
+      "language": "yaml",
+      "server": "yaml-language-server",
+      "source": "isolated-pinned-npm",
+      "runtime_lookup": {
+        "node": true
+      },
+      "protocol": "initialized",
+      "advertised": [
+        "code action",
+        "completion",
+        "definition",
+        "document symbols",
+        "formatting",
+        "hover",
+        "rename"
+      ]
+    },
+    {
+      "language": "json",
+      "server": "vscode-json-language-server",
+      "source": "isolated-pinned-npm",
+      "runtime_lookup": {
+        "node": true
+      },
+      "protocol": "initialized",
+      "advertised": [
+        "code action",
+        "completion",
+        "document symbols",
+        "hover",
+        "pull diagnostics"
+      ]
+    },
+    {
+      "language": "xml",
+      "server": "lemminx",
+      "source": "not-resolved",
+      "runtime_lookup": {
+        "java": true
+      },
+      "protocol": "not-probed",
+      "advertised": []
+    },
+    {
+      "language": "properties",
+      "server": "frame-properties-lsp",
+      "source": "bundled-host-server",
+      "runtime_lookup": {
+        "java": true
+      },
+      "protocol": "not-probed",
+      "advertised": []
+    },
+    {
+      "language": "python",
+      "server": "pyright-langserver",
+      "source": "isolated-pinned-npm",
+      "runtime_lookup": {
+        "python": false,
+        "python3": true
+      },
+      "protocol": "initialized",
+      "advertised": [
+        "code action",
+        "completion",
+        "declaration",
+        "definition",
+        "document symbols",
+        "hover",
+        "references",
+        "rename",
+        "signature help",
+        "type definition",
+        "workspace symbols"
+      ]
+    },
+    {
+      "language": "javascript",
+      "server": "typescript-language-server",
+      "source": "isolated-pinned-npm",
+      "runtime_lookup": {
+        "node": true,
+        "npm": true
+      },
+      "protocol": "initialized",
+      "advertised": [
+        "code action",
+        "completion",
+        "definition",
+        "document symbols",
+        "formatting",
+        "hover",
+        "implementation",
+        "references",
+        "rename",
+        "signature help",
+        "type definition",
+        "workspace symbols"
+      ]
+    },
+    {
+      "language": "typescript",
+      "server": "typescript-language-server",
+      "source": "isolated-pinned-npm",
+      "runtime_lookup": {
+        "node": true,
+        "npm": true
+      },
+      "protocol": "initialized",
+      "advertised": [
+        "code action",
+        "completion",
+        "definition",
+        "document symbols",
+        "formatting",
+        "hover",
+        "implementation",
+        "references",
+        "rename",
+        "signature help",
+        "type definition",
+        "workspace symbols"
+      ]
+    },
+    {
+      "language": "html",
+      "server": "vscode-html-language-server",
+      "source": "isolated-pinned-npm",
+      "runtime_lookup": {
+        "node": true
+      },
+      "protocol": "initialized",
+      "advertised": [
+        "completion",
+        "definition",
+        "document symbols",
+        "hover",
+        "pull diagnostics",
+        "references",
+        "rename",
+        "signature help"
+      ]
+    },
+    {
+      "language": "css",
+      "server": "vscode-css-language-server",
+      "source": "isolated-pinned-npm",
+      "runtime_lookup": {
+        "node": true
+      },
+      "protocol": "initialized",
+      "advertised": [
+        "code action",
+        "completion",
+        "definition",
+        "document symbols",
+        "hover",
+        "pull diagnostics",
+        "references",
+        "rename"
+      ]
+    },
+    {
+      "language": "php",
+      "server": "intelephense",
+      "source": "isolated-pinned-npm",
+      "runtime_lookup": {
+        "php": true,
+        "composer": true
+      },
+      "protocol": "initialized",
+      "advertised": [
+        "completion",
+        "definition",
+        "document symbols",
+        "formatting",
+        "hover",
+        "references",
+        "signature help",
+        "workspace symbols"
+      ]
+    },
+    {
+      "language": "toml",
+      "server": "taplo",
+      "source": "not-resolved",
+      "runtime_lookup": {},
+      "protocol": "not-probed",
+      "advertised": []
+    },
+    {
+      "language": "shellscript",
+      "server": "bash-language-server",
+      "source": "isolated-pinned-npm",
+      "runtime_lookup": {
+        "node": true,
+        "bash": true,
+        "shellcheck": false,
+        "shfmt": false
+      },
+      "protocol": "initialized",
+      "advertised": [
+        "code action",
+        "completion",
+        "definition",
+        "document symbols",
+        "formatting",
+        "hover",
+        "references",
+        "rename",
+        "workspace symbols"
+      ]
+    },
+    {
+      "language": "rust",
+      "server": "rust-analyzer",
+      "source": "rustup-proxy-component-not-resolved",
+      "runtime_lookup": {
+        "rustc": true,
+        "cargo": true
+      },
+      "protocol": "not-probed",
+      "advertised": []
+    },
+    {
+      "language": "go",
+      "server": "gopls",
+      "source": "not-resolved",
+      "runtime_lookup": {
+        "go": false
+      },
+      "protocol": "not-probed",
+      "advertised": []
+    },
+    {
+      "language": "c",
+      "server": "clangd",
+      "source": "PATH",
+      "runtime_lookup": {
+        "clang": true,
+        "gcc": true,
+        "cl": false,
+        "cmake": true,
+        "gdb": false,
+        "lldb": true
+      },
+      "protocol": "initialized",
+      "advertised": [
+        "code action",
+        "completion",
+        "declaration",
+        "definition",
+        "document symbols",
+        "formatting",
+        "hover",
+        "implementation",
+        "references",
+        "rename",
+        "signature help",
+        "type definition",
+        "workspace symbols"
+      ]
+    },
+    {
+      "language": "cpp",
+      "server": "clangd",
+      "source": "PATH",
+      "runtime_lookup": {
+        "clang++": true,
+        "g++": true,
+        "cl": false,
+        "cmake": true,
+        "gdb": false,
+        "lldb": true
+      },
+      "protocol": "initialized",
+      "advertised": [
+        "code action",
+        "completion",
+        "declaration",
+        "definition",
+        "document symbols",
+        "formatting",
+        "hover",
+        "implementation",
+        "references",
+        "rename",
+        "signature help",
+        "type definition",
+        "workspace symbols"
+      ]
+    },
+    {
+      "language": "csharp",
+      "server": "csharp-ls",
+      "source": "not-resolved",
+      "runtime_lookup": {
+        "dotnet": true
+      },
+      "protocol": "not-probed",
+      "advertised": []
+    },
+    {
+      "language": "dart",
+      "server": "dart",
+      "source": "not-resolved",
+      "runtime_lookup": {
+        "dart": false,
+        "flutter": false
+      },
+      "protocol": "not-probed",
+      "advertised": []
+    },
+    {
+      "language": "kotlin",
+      "server": "kotlin-language-server",
+      "source": "not-resolved",
+      "runtime_lookup": {
+        "java": true,
+        "gradle": true,
+        "mvn": true
+      },
+      "protocol": "not-probed",
+      "advertised": []
+    },
+    {
+      "language": "lua",
+      "server": "lua-language-server",
+      "source": "not-resolved",
+      "runtime_lookup": {
+        "lua": false,
+        "luarocks": false
+      },
+      "protocol": "not-probed",
+      "advertised": []
+    },
+    {
+      "language": "markdown",
+      "server": "marksman",
+      "source": "not-resolved",
+      "runtime_lookup": {},
+      "protocol": "not-probed",
+      "advertised": []
+    },
+    {
+      "language": "ruby",
+      "server": "ruby-lsp",
+      "source": "not-resolved",
+      "runtime_lookup": {
+        "ruby": true,
+        "gem": true,
+        "bundle": true
+      },
+      "protocol": "not-probed",
+      "advertised": []
+    },
+    {
+      "language": "swift",
+      "server": "sourcekit-lsp",
+      "source": "installed-sdk",
+      "runtime_lookup": {
+        "swift": true
+      },
+      "protocol": "initialized",
+      "advertised": [
+        "code action",
+        "completion",
+        "declaration",
+        "definition",
+        "document symbols",
+        "formatting",
+        "hover",
+        "implementation",
+        "references",
+        "rename",
+        "signature help",
+        "type definition",
+        "workspace symbols"
+      ]
+    },
+    {
+      "language": "zig",
+      "server": "zls",
+      "source": "not-resolved",
+      "runtime_lookup": {
+        "zig": false
+      },
+      "protocol": "not-probed",
+      "advertised": []
+    }
+  ]
+}
