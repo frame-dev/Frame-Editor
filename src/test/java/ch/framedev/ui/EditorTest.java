@@ -1272,6 +1272,46 @@ class EditorTest {
         } finally { onEdt(()->{for(Window window:editor.getOwnedWindows()) window.dispose(); editor.dispose();return null;}); }
     }
     @Test
+    void javaProjectProblemsIncludeUnopenedFiles(@TempDir Path project) throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        Files.writeString(project.resolve("pom.xml"),"""
+                <project xmlns="http://maven.apache.org/POM/4.0.0">
+                <modelVersion>4.0.0</modelVersion><groupId>demo</groupId><artifactId>inspect</artifactId><version>1</version>
+                <properties><maven.compiler.release>17</maven.compiler.release></properties>
+                </project>
+                """);
+        var src=Files.createDirectories(project.resolve("src/main/java/demo"));
+        Path main=Files.writeString(src.resolve("Main.java"),"package demo; class Main {}");
+        Path broken=Files.writeString(src.resolve("Broken.java"),"package demo; class Broken { int value = \"text\"; }");
+        Editor editor=onEdt(()->{var e=new Editor(new String[0]);e.folder(project);e.open(main);e.setVisible(true);return e;});
+        try{
+            var tab=onEdt(editor::current);
+            assertNotNull(tab.server);
+            onEdt(()->{editor.status();assertTrue(editor.actions.get("inspectJavaProject").isEnabled());return null;});
+            SwingUtilities.invokeLater(()->editor.actions.get("inspectJavaProject").actionPerformed(null));
+            var list=onEdt(()->findComponent(editor.code.problemsPanel(),JList.class,"problemsList"));
+            assertNotNull(list);
+            await(()->{
+                boolean header=false;
+                for(int i=0;i<list.getModel().getSize();i++){
+                    String row=list.getModel().getElementAt(i).toString();
+                    if(row.contains("Broken.java"))header=true;
+                    else if(header && row.toLowerCase(java.util.Locale.ROOT).contains("type mismatch")){
+                        list.setSelectedIndex(i);return true;
+                    }
+                }
+                return false;
+            },100,"JDT closed-file diagnostic did not reach Problems panel");
+            assertEquals(main.toRealPath(),onEdt(editor::current).path,"Verification must not open the failing file");
+            onEdt(()->{var go=findComponent(editor.code.problemsPanel(),JButton.class,"problemsGoTo");
+                var fix=findComponent(editor.code.problemsPanel(),JButton.class,"problemsQuickFix");
+                assertTrue(go.isEnabled());assertFalse(fix.isEnabled(),"Closed-file Quick Fix must first open current source");go.doClick();return null;});
+            assertEquals(broken.toRealPath(),onEdt(editor::current).path);
+            await(()->editor.current().area.getParserNotices().stream().anyMatch(n->n.getMessage().contains("Type mismatch")),45,"Opened file did not receive its own live diagnostic");
+        }finally{onEdt(()->{for(Window w:editor.getOwnedWindows())w.dispose();editor.dispose();return null;});}
+    }
+
+    @Test
     void javaParameterInformationAndOrganizeImports(@TempDir Path project) throws Exception {
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
         String source="package demo;\nimport java.util.Set;\nimport java.util.List;\nclass Main { void run() { List<String> list = List.of(); list.get(0); } }";
@@ -1337,6 +1377,12 @@ class EditorTest {
     }
 
     @Test
+    void javaCheckedExceptionOffersAddThrowsQuickFix(@TempDir Path project) throws Exception {
+        diagnosticFix(project,"import java.io.IOException; import java.nio.file.*; class Main { void run() { Files.readString(Path.of(\"x\")); } }",
+                "readString","Add throws",null,"throws IOException","IOException");
+    }
+
+    @Test
     void diagnosticHoverOffersRealJavaQuickFix(@TempDir Path project) throws Exception {
         diagnosticFix(project, "class Main { void run() { Exception e = new Exception(); e.toStrinsg(); } }",
                 "toStrinsg", "toString", null, "e.toString()");
@@ -1348,6 +1394,10 @@ class EditorTest {
     }
 
     private static void diagnosticFix(Path project, String source, String symbol, String wanted, String alternative, String result) throws Exception {
+        diagnosticFix(project,source,symbol,wanted,alternative,result,symbol);
+    }
+
+    private static void diagnosticFix(Path project, String source, String symbol, String wanted, String alternative, String result,String diagnosticMessage) throws Exception {
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
         Path file = Files.writeString(project.resolve("Main.java"), source);
         Editor editor = onEdt(() -> {
@@ -1361,7 +1411,7 @@ class EditorTest {
         try {
             var tab = onEdt(editor::current);
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(90);
-            while (!onEdt(() -> tab.area.getParserNotices().stream().anyMatch(n -> n.getMessage().contains(symbol)))) {
+            while (!onEdt(() -> tab.area.getParserNotices().stream().anyMatch(n -> n.getMessage().contains(diagnosticMessage)))) {
                 if (System.nanoTime() >= deadline) fail("JDT did not report the misspelled method");
                 Thread.sleep(200);
             }

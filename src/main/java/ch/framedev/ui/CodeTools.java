@@ -27,10 +27,13 @@ import javax.swing.Timer;
 final class CodeTools {
     private final Editor e;
     private final Map<DocumentTab, Feedback> feedback = new LinkedHashMap<>();
-    private record Problem(DocumentTab document, Diagnostic issue, Feedback owner) {
+    private record Problem(DocumentTab document, Path file, Diagnostic issue, Feedback owner) {
+        Problem(DocumentTab document,Diagnostic issue,Feedback owner){this(document,document.path,issue,owner);}
         boolean header(){return issue==null;}
+        boolean closedFile(){return document==null;}
+        String title(){return closedFile()?file.toString():document.title();}
         public String toString(){
-            if(header()) return document.title();
+            if(header()) return title();
             var p=issue.getRange().getStart();
             return "    "+Objects.toString(issue.getSeverity(),"Problem")+"  L"+(p.getLine()+1)+":"+(p.getCharacter()+1)
                     +"  "+issue.getMessage().replace('\n', ' ')+(issue.getSource()==null?"":"  ["+issue.getSource()+"]");
@@ -41,7 +44,7 @@ final class CodeTools {
         @Override protected void paintComponent(java.awt.Graphics graphics){
             super.paintComponent(graphics);
             if(getModel().getSize()==0){
-                String message="No matching problems in open files";
+                String message="No matching reported problems";
                 graphics.setColor(DockStyle.muted(getBackground()));
                 var metrics=graphics.getFontMetrics();
                 graphics.drawString(message,Math.max(px(8),(getWidth()-metrics.stringWidth(message))/2),px(28));
@@ -56,6 +59,10 @@ final class CodeTools {
     private final JPanel problemControls = new JPanel(new java.awt.BorderLayout(4,4));
     private final javax.swing.Timer refreshProblems = new javax.swing.Timer(200,a -> {refreshCurrentProblems();});
     private DocumentTab lastProblemsDocument;
+    private Map<Path,List<Diagnostic>> workspaceSnapshot=Map.of();
+    private boolean workspaceTruncated;
+    private boolean inspectingJava;
+    private Path workspaceScopeInput,workspaceScopeReal;
     private final JScrollPane panel = new JScrollPane(problems);
 
     CodeTools(Editor e) {
@@ -77,7 +84,7 @@ final class CodeTools {
                 if(value instanceof Problem row){
                     setToolTipText(row.toString());setIconTextGap(px(6));
                     if(row.header()){
-                        setIcon(Glyph.file(row.document().title(),14));
+                        setIcon(Glyph.file(row.title(),14));
                         setFont(getFont().deriveFont(java.awt.Font.BOLD));
                     }else{
                         setIcon(new SeverityMark(row.issue().getSeverity(),getBackground()));
@@ -243,6 +250,7 @@ final class CodeTools {
         a.register("quickFix", "Quick fixes and imports…", this::fix);
         a.register("parameterInfo", "Java: Parameter information", this::parameterInfo);
         a.register("javaSymbolDocumentation", "Java: Symbol documentation", this::javaSymbolDocumentation);
+        a.register("inspectJavaProject", "Java: Inspect project", this::inspectJavaProject);
         a.register("organizeJavaImports", "Java: Organize imports", this::organizeJavaImports);
         a.register(
                 "problems",
@@ -427,7 +435,8 @@ final class CodeTools {
         }
 
         void publish(List<Diagnostic> values) {
-            if (timer.isRunning() || feedback.get(d) != this || d.server==null) return;
+            if (feedback.get(d) != this || d.server==null || d.area.getDocument().getLength()>1_000_000
+                    || !d.server.diagnosticsMatch(d.area.getText())) return;
             issues = values.stream().filter(issue->issue!=null&&issue.getRange()!=null&&issue.getRange().getStart()!=null&&issue.getRange().getEnd()!=null&&issue.getMessage()!=null).limit(5000).toList();
             publishedRevision=d.revision;publishedEpoch=d.server==null?-1:d.server.connectionGeneration();publishedProject=e.selectedProjectDirectory();
             d.area.forceReparsing(this);
@@ -518,25 +527,70 @@ final class CodeTools {
         }
     }
 
+    private record WorkspaceProblems(Map<Path,List<Diagnostic>> issues,boolean truncated){}
+    private WorkspaceProblems collectWorkspaceProblems(){
+        var selected=e.selectedProjectDirectory();
+        if(!Objects.equals(selected,workspaceScopeInput)){
+            workspaceScopeInput=selected;workspaceScopeReal=null;
+            if(selected!=null)try{workspaceScopeReal=selected.toRealPath();}catch(IOException|SecurityException ignored){}
+        }
+        var root=workspaceScopeReal;
+        if(root==null)return new WorkspaceProblems(Map.of(),false);
+        var openPaths=new HashSet<Path>();
+        for(var d:feedback.keySet())if(d.path!=null)openPaths.add(d.path.toAbsolutePath().normalize());
+        var seen=new HashSet<Path>();
+        var combined=new TreeMap<Path,List<Diagnostic>>();
+        boolean truncated=false;
+        for(var d:feedback.keySet()){
+            if(d.server==null || !"java".equalsIgnoreCase(d.language) || d.path==null ||
+                    !d.path.startsWith(root) || !seen.add(d.server.workspaceRoot()))continue;
+            truncated|=d.server.workspaceProblemsTruncated();
+            for(var entry:d.server.workspaceProblems().entrySet()){
+                Path file=entry.getKey();
+                if(file.startsWith(root) && !openPaths.contains(file))combined.putIfAbsent(file,entry.getValue());
+            }
+        }
+        return new WorkspaceProblems(Collections.unmodifiableMap(combined),truncated);
+    }
     private void refreshCurrentProblems(){
+        var workspace=collectWorkspaceProblems();
+        if(!workspaceSnapshot.equals(workspace.issues()) || workspaceTruncated!=workspace.truncated()){update();return;}
         if(currentFile.isSelected()&&lastProblemsDocument!=e.current()){update();return;}
         for(int i=0;i<problems.getModel().getSize();i++){
             var row=problems.getModel().getElementAt(i);
             if(row.header()&&!currentProblemOrHeader(row)){update();return;}
         }
     }
-    private boolean currentProblemOrHeader(Problem row){return feedback.get(row.document())==row.owner()&&row.owner().valid();}
+    private boolean currentProblemOrHeader(Problem row){return row.closedFile()?workspaceSnapshot.containsKey(row.file()):feedback.get(row.document())==row.owner()&&row.owner().valid();}
     private boolean currentProblem(Problem row) {
-        return row!=null && !row.header() && feedback.get(row.document())==row.owner()
-                && row.owner().issues.contains(row.issue()) && row.owner().valid();
+        return row!=null && !row.header() && (row.closedFile()?workspaceSnapshot.getOrDefault(row.file(),List.of()).contains(row.issue()):feedback.get(row.document())==row.owner()
+                && row.owner().issues.contains(row.issue()) && row.owner().valid());
     }
     private void problemButtons(){
         boolean available=currentProblem(problems.getSelectedValue());
-        goProblem.setEnabled(available); fixProblem.setEnabled(available && !problems.getSelectedValue().document().readOnly());
+        goProblem.setEnabled(available); fixProblem.setEnabled(available && !problems.getSelectedValue().closedFile() && !problems.getSelectedValue().document().readOnly());
     }
     private void activateProblem(boolean quickFix){
         var row=problems.getSelectedValue();
         if(!currentProblem(row)){update();e.status.setText("Problem changed; wait for refreshed diagnostics");return;}
+        if(row.closedFile()){
+            var latest=collectWorkspaceProblems();
+            if(!latest.issues().getOrDefault(row.file(),List.of()).contains(row.issue()) || !Files.isRegularFile(row.file())){
+                update();e.status.setText("Project problem changed; inspect again");return;
+            }
+            if(quickFix){e.status.setText("Open the file first to request a fresh Quick Fix");return;}
+            try{
+                Path real=row.file().toRealPath();
+                if(!real.equals(row.file())){update();return;}
+                e.navigation.mark();e.open(real);
+                var opened=e.current();
+                if(opened!=null && real.equals(opened.path)){
+                    opened.area.setCaretPosition(offset(opened,row.issue().getRange().getStart()));
+                    opened.area.requestFocusInWindow();
+                }
+            }catch(IOException|IllegalArgumentException stale){e.status.setText("Project problem location changed");}
+            return;
+        }
         var d=row.document();
         try{
             int at=offset(d,row.issue().getRange().getStart());
@@ -546,6 +600,8 @@ final class CodeTools {
     }
     void update() {
         var hits = new ArrayList<Problem>();
+        var workspace=collectWorkspaceProblems();
+        workspaceSnapshot=workspace.issues();workspaceTruncated=workspace.truncated();
         var previous=problems.getSelectedValue();
         int total=0,shown=0;
         lastProblemsDocument=e.current();
@@ -568,9 +624,22 @@ final class CodeTools {
                     .thenComparingInt(p->p.issue().getRange().getStart().getLine()).thenComparingInt(p->p.issue().getRange().getStart().getCharacter()));
             hits.add(new Problem(d,null,f));hits.addAll(rows);shown+=rows.size();
         }
+        if(!currentFile.isSelected())for(var entry:workspaceSnapshot.entrySet()){
+            total+=entry.getValue().size();var rows=new ArrayList<Problem>();
+            for(var issue:entry.getValue()){
+                String level=Objects.toString(issue.getSeverity(),"Other");
+                if(!"All severities".equals(filter)&&!level.equals(filter))continue;
+                if(!(entry.getKey()+" "+issue.getMessage()+" "+Objects.toString(issue.getSource(),"")).toLowerCase(Locale.ROOT).contains(query))continue;
+                rows.add(new Problem(null,entry.getKey(),issue,null));
+            }
+            if(rows.isEmpty())continue;
+            rows.sort(Comparator.comparingInt((Problem p)->p.issue().getSeverity()==null?5:p.issue().getSeverity().getValue())
+                    .thenComparingInt(p->p.issue().getRange().getStart().getLine()).thenComparingInt(p->p.issue().getRange().getStart().getCharacter()));
+            hits.add(new Problem(null,entry.getKey(),null,null));hits.addAll(rows);shown+=rows.size();
+        }
         problems.setListData(hits.toArray(Problem[]::new));
         if(previous!=null&&hits.contains(previous))problems.setSelectedValue(previous,true);
-        problemCount.setText(shown+" of "+total+" problems in open files");
+        problemCount.setText(shown+" of "+total+" reported problems"+(workspaceTruncated?" (limit reached)":""));
         problemButtons();
     }
     private <T> void request(
@@ -628,7 +697,7 @@ final class CodeTools {
             {"Go to Definition", "definition"}, {"Go to Declaration", "declaration"},
             {"Go to Type Definition", "typeDefinition"}, {"Go to Implementation", "implementation"},
             {"Find All References", "references"}, {"Rename Symbol...", "renameSymbol"}, {"Quick Fix...", "quickFix"},
-            {"Java: Parameter Information", "parameterInfo"}, {"Java: Symbol Documentation", "javaSymbolDocumentation"}, {"Java: Organize Imports", "organizeJavaImports"}
+            {"Java: Parameter Information", "parameterInfo"}, {"Java: Symbol Documentation", "javaSymbolDocumentation"}, {"Java: Organize Imports", "organizeJavaImports"}, {"Java: Inspect Project", "inspectJavaProject"}
         }) {
             var item = new JMenuItem(option[0]);
             item.addActionListener(event -> { e.select(d); e.actions.get(option[1]).actionPerformed(event); });
@@ -934,6 +1003,30 @@ final class CodeTools {
                                 apply(d, resolved.getAdditionalTextEdits());
                         },
                         SwingUtilities::invokeLater);
+    }
+
+    private void inspectJavaProject(){
+        var d=e.current();var project=e.selectedProjectDirectory();
+        if(d==null || d.server==null || !"java".equalsIgnoreCase(d.language) || project==null)return;
+        if(inspectingJava){e.status.setText("Java project inspection already running");return;}
+        var server=d.server;
+        workspaceScopeInput=null; // refresh canonical root for an explicit new inspection
+        inspectingJava=true;
+        e.status.setText("Inspecting Java project using JDT LS...");
+        currentFile.setSelected(false);update();e.terminals.panel("Problems",panel);
+        server.inspectJavaWorkspace(d.area.getText()).whenCompleteAsync((result,error)->{
+            inspectingJava=false;
+            if(d.server!=server || !Objects.equals(project,e.selectedProjectDirectory()))return;
+            update();
+            if(error!=null){e.status.setText("Java project inspection failed; retry after server is ready");return;}
+            e.status.setText(switch(result){
+                case SUCCEED -> "Java inspection finished; showing reported diagnostics";
+                case WITH_ERROR -> "Java inspection found errors; see Problems";
+                case CANCELLED -> "Java inspection cancelled";
+                case FAILED -> "Java inspection failed";
+                case UNKNOWN -> "Java inspection returned an unknown status";
+            });
+        },SwingUtilities::invokeLater);
     }
 
     private void parameterInfo() {

@@ -10,7 +10,7 @@ menus:
   Edit: [undo, redo, cut, copy, paste, selectAll, find, complete]
   View: [explorer, searchProject, terminal, newTerminal, wrap, resetZoom, syntax, themes, extensions, config, backToProject, reload, notifications]
   Navigate: [everywhere, palette, back, forward, goLine, structure, quickOpen, workspaceSymbols, recentLocations, focusBreadcrumbs, searchProject, definition, declaration, typeDefinition, implementation, references, renameSymbol, breadcrumbs]
-  Code: [format, formatWith, duplicate, quickFix, parameterInfo, javaSymbolDocumentation, organizeJavaImports, problems, servers, rainbow, guides, clearCarets]
+  Code: [format, formatWith, duplicate, quickFix, parameterInfo, javaSymbolDocumentation, organizeJavaImports, inspectJavaProject, problems, servers, rainbow, guides, clearCarets]
   Project: [newJava, addJars, runConfig, runProject, stopRun, build, refreshDependencies, forceRefreshDependencies, cleanWorkspace, gradle, git, testExplorer, breakpoint, clearBreakpoints, debug, resume, step, stepInto, stepOut, stopDebug, recent]
   Window: [searchProject, pinTab, nextTab, previousTab, moveTabLeft, moveTabRight, splitRight, splitDown, unsplit, focusOtherGroup, moveOtherGroup, minimap, preview, icons]
   Help: [checkUpdates, whatsNew]

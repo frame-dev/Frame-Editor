@@ -23,7 +23,7 @@ class EditorMigrationGuiTest {
         var file=Yaml.HOME.resolve("layout.yml");var keysFile=Yaml.HOME.resolve("keybindings.yml");var layout=Yaml.read(file);var keys=Yaml.read(keysFile);
         var nav=List.of("workspaceSymbols","recentLocations","focusBreadcrumbs");
         var win=List.of("pinTab","nextTab","previousTab","moveTabLeft","moveTabRight","focusOtherGroup","moveOtherGroup");
-        var javaCommands=List.of("parameterInfo","javaSymbolDocumentation","organizeJavaImports");
+        var javaCommands=List.of("parameterInfo","javaSymbolDocumentation","organizeJavaImports","inspectJavaProject");
         var menus=layout.group("menus");menus.data().remove("Help");
         for(var entry:Map.of("Navigate",nav,"Window",win,"Code",javaCommands).entrySet()){
             var items=new ArrayList<>(menus.list(entry.getKey()));items.removeAll(entry.getValue());menus.data().put(entry.getKey(),items);

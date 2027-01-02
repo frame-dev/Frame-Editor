@@ -105,6 +105,16 @@ class LanguageServersTest {
                 if (!found) Thread.sleep(1000);
             }
             assertTrue(found, "JDT must discover the dependency without restarting the workspace");
+            String chained=text.replace("refreshedM","refreshedMethod().subs");
+            int chainedCaret=chained.indexOf("subs")+4;
+            boolean chainFound=false;
+            for(int attempt=0;attempt<6&&!chainFound;attempt++){
+                var result=doc.query(chained,(svc,id)->svc.completion(new org.eclipse.lsp4j.CompletionParams(id,new Position(0,chainedCaret)))).get(48,TimeUnit.SECONDS);
+                var choices=result==null?List.<org.eclipse.lsp4j.CompletionItem>of():result.isLeft()?result.getLeft():result.getRight().getItems();
+                chainFound=choices!=null && choices.stream().anyMatch(item->item.getLabel().contains("substring"));
+                if(!chainFound)Thread.sleep(500);
+            }
+            assertTrue(chainFound,"Reloaded dependency method must preserve its return type for chained completion");
             System.out.println((gradle ? "GRADLE" : "MAVEN") + " DEPENDENCY LIVE REINDEX VERIFIED");
         }
     }
@@ -277,6 +287,11 @@ class LanguageServersTest {
                 }
                 assertTrue(methods,"Nested List<String> field must offer add/get/size after dot, explicit="+explicit);
             }
+            String deep="package demo; import java.util.*; class Main { void run() { Map<String,List<String>> data = new HashMap<>(); data.get(\"x\").get(0).subs } }";
+            var deepReply=new CompletableFuture<List<org.eclipse.lsp4j.CompletionItem>>();
+            doc.request(deep,new Position(0,deep.indexOf("subs")+4),true,deepReply::complete,deepReply::completeExceptionally);
+            assertTrue(deepReply.get(30,TimeUnit.SECONDS).stream().anyMatch(item->item.getLabel().contains("substring")),
+                    "Generic Map<String,List<String>> -> List<String> -> String member must retain its concrete type");
             assertEquals(valid,Files.readString(file),"Unsaved changes must not modify the real file");
         }
         LanguageServers.awaitShutdowns();
@@ -318,6 +333,43 @@ class LanguageServersTest {
             var json=new com.google.gson.Gson();
             assertTrue((json.toJson(candidate)+json.toJson(resolved)).contains("import java.util.ArrayList;"),
                     "Java type completion must supply or resolve its actual import edit");
+        }
+        LanguageServers.awaitShutdowns();
+    }
+
+    @Test
+    void realJdtInspectsUnopenedProjectFiles(@TempDir Path root) throws Exception {
+        requireServer(BundledJdt.available() || LanguageServers.findJdtHome().isPresent(), "JDT LS required");
+        Files.writeString(root.resolve("pom.xml"),"""
+                <project xmlns="http://maven.apache.org/POM/4.0.0">
+                  <modelVersion>4.0.0</modelVersion><groupId>demo</groupId><artifactId>project-inspection</artifactId><version>1</version>
+                  <properties><maven.compiler.release>17</maven.compiler.release></properties>
+                </project>
+                """);
+        Path src=Files.createDirectories(root.resolve("src/main/java/demo"));
+        String folderSource="package demo; class Main { void run() {} }";
+        Path open=Files.writeString(src.resolve("Main.java"),folderSource);
+        Path broken=Files.writeString(src.resolve("Broken.java"),"package demo; class Broken { int wrong = \"text\"; }");
+        try(var servers=new LanguageServers();var doc=servers.connect(open,root,"java",Map.of("java",List.of("jdtls")))){
+            var result=doc.inspectJavaWorkspace(folderSource).get(100,TimeUnit.SECONDS);
+            assertNotNull(result,"JDT must reply to workspace inspection");
+            assertEquals(LanguageServers.JavaInspection.WITH_ERROR,result,"The actual workspace build must report errors");
+            long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(30);
+            boolean found=false;
+            while(!found && System.nanoTime()<end){
+                found=doc.workspaceProblems().getOrDefault(broken.toRealPath(),List.of()).stream().anyMatch(d->
+                    d.getSeverity()==org.eclipse.lsp4j.DiagnosticSeverity.Error && d.getMessage().toLowerCase(Locale.ROOT).contains("type mismatch"));
+                if(!found)Thread.sleep(200);
+            }
+            assertTrue(found,()->"JDT must report actual errors in unopened Broken.java; build="+result+" problems="+doc.workspaceProblems());
+            assertFalse(doc.workspaceProblems().containsKey(open.toRealPath()),"Open diagnostics must not be duplicated");
+            Files.writeString(broken,"package demo; class Broken { int wrong = 1; }");
+            servers.fileSaved(broken);
+            var repaired=doc.inspectJavaWorkspace(folderSource).get(100,TimeUnit.SECONDS);
+            assertNotNull(repaired);assertEquals(LanguageServers.JavaInspection.SUCCEED,repaired,"Repaired project must build without errors");
+            long clearEnd=System.nanoTime()+TimeUnit.SECONDS.toNanos(15);
+            while(doc.workspaceProblems().containsKey(broken.toRealPath()) && System.nanoTime()<clearEnd) Thread.sleep(100);
+            assertFalse(doc.workspaceProblems().containsKey(broken.toRealPath()),"Repaired unopened file must clear its stale error");
         }
         LanguageServers.awaitShutdowns();
     }
