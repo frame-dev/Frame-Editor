@@ -40,7 +40,14 @@ class LspProfileSwitchGuiTest {
         Path settings = Yaml.HOME.resolve("settings.yml");
         Files.writeString(settings, Files.readString(settings).replace("autoUpdateLanguageServers: true", "autoUpdateLanguageServers: false"));
         Path servers = Yaml.HOME.resolve("servers.yml");
-        Files.writeString(servers, Files.readString(servers).replace("python: [pyright-langserver, --stdio]\n", ""));
+        // Exercise Windows-style line endings on every platform. The original
+        // text replacement missed CRLF, leaving the real Pyright command in the
+        // fixture and preventing the contributed server from being selected.
+        Files.writeString(servers, Files.readString(servers).replace("\r\n", "\n").replace("\n", "\r\n"));
+        var serverConfig = new java.util.LinkedHashMap<>(Yaml.read(servers).data());
+        assertEquals(List.of("pyright-langserver", "--stdio"), serverConfig.remove("python"));
+        Files.writeString(servers, new com.google.gson.Gson().toJson(serverConfig));
+        assertFalse(Yaml.read(servers).data().containsKey("python"));
         Path directory = Files.createDirectories(Yaml.HOME.resolve("extensions"));
         Path classes = Files.createDirectory(home.resolve("classes"));
         Path project = Files.createDirectory(home.resolve("project"));
@@ -83,6 +90,10 @@ class LspProfileSwitchGuiTest {
                 editor.folder(project);
                 editor.config.settings.data().put("autoComplete", false);
                 host.enableExtension("lsp-profile-fixture.jar");
+                assertEquals(List.of(System.getProperty("frame.test.profile.java"), "-cp",
+                        System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")),
+                        "ch.framedev.editor.CrashLspFixture", log.toString(), "completionCancellation"),
+                        editor.config.servers.get("python"), "Test must use the contributed fixture, not a host LSP");
                 editor.open(source);
                 return editor.current();
             });
@@ -90,6 +101,8 @@ class LspProfileSwitchGuiTest {
             assertNotNull(first);
             var initial = first.query("# initial", (svc, id) -> svc.completion(
                     new CompletionParams(id, new Position(0, 4)))).get(15, TimeUnit.SECONDS);
+            assertNotNull(initial);
+            assertTrue(initial.isLeft(), "Fixture must return its expected wire completion list");
             assertTrue(initial.getLeft().stream().anyMatch(i -> i.getLabel().equals("launch1")));
             long firstPid = Long.parseLong(Files.readAllLines(log).getFirst());
             String unsaved = "# unsaved slowResponse";
@@ -125,6 +138,8 @@ class LspProfileSwitchGuiTest {
             edt(() -> { tab.area.setText(revised); return null; });
             var reply = second.query(revised, (svc, id) -> svc.completion(
                     new CompletionParams(id, new Position(0, revised.length())))).get(15, TimeUnit.SECONDS);
+            assertNotNull(reply);
+            assertTrue(reply.isLeft(), "Reactivated fixture must return its expected wire completion list");
             assertEquals(List.of("launch2", "docs:" + revised), reply.getLeft().stream().map(i -> i.getLabel()).toList());
             edt(() -> null);
             assertTrue(callbacks.isEmpty(), "Old profile response or error reached the editor: " + callbacks);
