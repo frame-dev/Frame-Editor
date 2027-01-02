@@ -44,4 +44,4 @@ Windows: six focused tests passed, no failures or skips. Included strict JSON an
 
 Portable profile/theme labels reject path separators, markup and control characters. Import/export reject symbolic-link files; existing export files cannot be overwritten. Extension portability checks both identifiers and labels for sensitive categories; only supported primitive values are selected. Disabled or incompatible owners cannot be selected, and a reviewed owner must still be enabled when Apply is confirmed. The original settings and unrelated extension fields stay unchanged.
 
-Windows focused privacy suite: nine tests, eight passed and one conditional skip because the environment could not create a symbolic link; no failures/errors. Native macOS and Arch validation pending.
+Windows focused privacy suite: nine tests, eight passed and one conditional skip because the environment could not create a symbolic link; no failures/errors. Native macOS 9/9 (11.158 s) and Arch Hyprland 9/9 (16.978 s) passed on exact code d6f91b5, including real symbolic-link rejection and GUI import; zero failures or skips. The Windows skip is limited to link creation support.

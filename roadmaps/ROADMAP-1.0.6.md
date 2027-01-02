@@ -1,6 +1,6 @@
 # Frame Editor 1.0.6 - faster, precise validation
 
-Status: in progress (2027-01-02). 1.0.5 Build 31 is published. Current focus: portable profile privacy and compatibility, item 5.2; sections 1-4 and item 5.1 are complete (21/28). See [the measured release baseline](VALIDATION-BASELINE-1.0.5.md) and [coverage inventory](VALIDATION-COVERAGE-1.0.6.md). Keep the previously published 1.0.5 release and its gates unchanged. No release without separate approval. Development acceptance order: finish each numbered item with focused local/native or smoke/changed-area checks and record its actual evidence; do not dispatch the complete GitHub matrix after each individual item. Finish all implementation and targeted checks, launch the isolated local acceptance preview with example workspace, obtain the user's acceptance of the preview, then run the complete three-platform GitHub validation-only matrix on the exact accepted candidate. Fix and reverify any failures before release; a release still requires explicit authorization. The already-running 3.3 matrix may finish.
+Status: in progress (2027-01-02). 1.0.5 Build 31 is published. Current focus: profile conflicts and rollback, item 5.3; sections 1-4 and items 5.1-5.2 are complete (22/28). See [the measured release baseline](VALIDATION-BASELINE-1.0.5.md) and [coverage inventory](VALIDATION-COVERAGE-1.0.6.md). Keep the previously published 1.0.5 release and its gates unchanged. No release without separate approval. Development acceptance order: finish each numbered item with focused local/native or smoke/changed-area checks and record its actual evidence; do not dispatch the complete GitHub matrix after each individual item. Finish all implementation and targeted checks, launch the isolated local acceptance preview with example workspace, obtain the user's acceptance of the preview, then run the complete three-platform GitHub validation-only matrix on the exact accepted candidate. Fix and reverify any failures before release; a release still requires explicit authorization. The already-running 3.3 matrix may finish.
 
 ## 1. Test performance and coverage
 
@@ -39,7 +39,7 @@ Status: in progress (2027-01-02). 1.0.5 Build 31 is published. Current focus: po
 ## 5. Portable profiles
 
 - [x] Add explicit profile export/import for selected theme, keyboard shortcuts, editor preferences and compatible extension settings; use a versioned, documented portable format, validate imported data and show a preview before applying.
-- [ ] Exclude credentials, tokens, private chats, account sessions, machine-specific executable paths and trust approvals by default. Never silently activate imported extensions; verify compatibility and require fresh review where necessary.
+- [x] Exclude credentials, tokens, private chats, account sessions, machine-specific executable paths and trust approvals by default. Never silently activate imported extensions; verify compatibility and require fresh review where necessary.
 - [ ] Support safe conflict handling, new-profile import and rollback without overwriting the current profile or dirty documents. Verify cross-platform Windows/macOS/Linux round trips, invalid data and older format migration.
 
 ## 6. Accessibility and high-DPI usability
