@@ -53,7 +53,7 @@ final class ExtensionHost implements AutoCloseable {
     private boolean eligible(ExtensionContext.ActionContext scope){
         var d=editor.current();Path project=editor.selectedProjectDirectory();
         if(scope.projectRequired()&&project==null)return false;
-        if(scope.projectDocument()&&(project==null||d==null||d.path==null||!d.path.startsWith(project)||d.path.equals(project)))return false;
+        if(scope.projectDocument()&&(d==null||!ExtensionWork.within(project,d.path)))return false;
         if(scope.writableDocument()&&(d==null||d.readOnly()||!d.area.isEditable()))return false;
         if(scope.selectionRequired()&&(d==null||d.area.getSelectionStart()==d.area.getSelectionEnd()))return false;
         return scope.languages().isEmpty()||d!=null&&d.language!=null&&scope.languages().stream().anyMatch(lang->languageId(lang).equals(languageId(d.language)));

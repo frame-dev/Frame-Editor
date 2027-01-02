@@ -25,7 +25,7 @@ final class ExtensionWork {
         }
         return new WorkspaceSnapshot(project,profile,generation,result,omitted);
     }
-    private static boolean within(Path project,Path file){
+    static boolean within(Path project,Path file){
         if(project==null||file==null)return false;
         try{
             Path root=project.toRealPath(),real=file.toRealPath();
@@ -96,7 +96,10 @@ final class ExtensionWork {
             previews.add(new WorkspaceRefactor.Target(tab.path,new WorkspaceRefactor.Snapshot(tab,tab.revision,snapshot.text()),snapshot.text(),after,1));
         }
         if(targets.isEmpty())return WorkspaceEditResult.INVALID;
-        if(!WorkspaceRefactor.preview(editor,context.project(),new WorkspaceRefactor.Plan(List.copyOf(previews),List.of()),owner+": Review workspace changes"))
+        Path reviewRoot;
+        try{reviewRoot=context.project().toRealPath();}
+        catch(java.io.IOException|RuntimeException invalid){return WorkspaceEditResult.STALE;}
+        if(!WorkspaceRefactor.preview(editor,reviewRoot,new WorkspaceRefactor.Plan(List.copyOf(previews),List.of()),owner+": Review workspace changes"))
             return WorkspaceEditResult.CANCELLED;
         // A modal review pumps the EDT; the provider may have been disabled, project changed, or buffer modified.
         if(!live.getAsBoolean()||!Objects.equals(context.project(),editor.selectedProjectDirectory())

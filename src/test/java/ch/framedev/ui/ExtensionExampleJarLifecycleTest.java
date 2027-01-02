@@ -226,7 +226,7 @@ class ExtensionExampleJarLifecycleTest {
         Files.writeString(services.resolve("ch.framedev.extensions.FrameExtension"),"fixture.ScopedProvider");
         Path jar=compileModule(work,"scoped-provider",base,Files.createDirectories(Yaml.HOME.resolve("extensions")).resolve("scoped-example.jar"));
         Path project=Files.createDirectory(work.resolve("project")),outside=Files.writeString(work.resolve("outside.txt"),"secret");
-        Path one=Files.writeString(project.resolve("one.txt"),"one"),two=Files.writeString(project.resolve("two.txt"),"two");
+        Path one=Files.writeString(project.resolve("one.txt"),"one").toRealPath(),two=Files.writeString(project.resolve("two.txt"),"two").toRealPath();
         var editorRef=new java.util.concurrent.atomic.AtomicReference<Editor>();
         var contextRef=new java.util.concurrent.atomic.AtomicReference<ch.framedev.extensions.ExtensionContext>();
         var hostRef=new java.util.concurrent.atomic.AtomicReference<ExtensionHost>();
