@@ -241,6 +241,8 @@ final class CodeTools {
         a.register("format", "Format document", this::format);
         a.register("formatWith", "Format document with...", () -> format(true));
         a.register("quickFix", "Quick fixes and imports…", this::fix);
+        a.register("parameterInfo", "Java: Parameter information", this::parameterInfo);
+        a.register("organizeJavaImports", "Java: Organize imports", this::organizeJavaImports);
         a.register(
                 "problems",
                 "Problems",
@@ -624,7 +626,8 @@ final class CodeTools {
         for (String[] option : new String[][] {
             {"Go to Definition", "definition"}, {"Go to Declaration", "declaration"},
             {"Go to Type Definition", "typeDefinition"}, {"Go to Implementation", "implementation"},
-            {"Find All References", "references"}, {"Rename Symbol...", "renameSymbol"}, {"Quick Fix...", "quickFix"}
+            {"Find All References", "references"}, {"Rename Symbol...", "renameSymbol"}, {"Quick Fix...", "quickFix"},
+            {"Java: Parameter Information", "parameterInfo"}, {"Java: Organize Imports", "organizeJavaImports"}
         }) {
             var item = new JMenuItem(option[0]);
             item.addActionListener(event -> { e.select(d); e.actions.get(option[1]).actionPerformed(event); });
@@ -932,6 +935,50 @@ final class CodeTools {
                         SwingUtilities::invokeLater);
     }
 
+    private void parameterInfo() {
+        var d = e.current();
+        if (d == null || !"java".equalsIgnoreCase(d.language)) return;
+        var p = position(d);
+        request(d, (service,id) -> service.signatureHelp(new SignatureHelpParams(id,p)), help -> {
+            if (e.current() != d || !p.equals(position(d))) return;
+            var labels = new StringJoiner("\n");
+            if (help.getSignatures() != null) {
+                int active = help.getActiveSignature() == null ? 0 : help.getActiveSignature();
+                for (int i = 0; i < help.getSignatures().size(); i++) {
+                    var info = help.getSignatures().get(i);
+                    if (info == null || info.getLabel() == null) continue;
+                    labels.add((i == active ? "> " : "  ") + info.getLabel());
+                    Integer parameter = info.getActiveParameter() == null ? help.getActiveParameter() : info.getActiveParameter();
+                    if (i == active && parameter != null && info.getParameters() != null
+                            && parameter >= 0 && parameter < info.getParameters().size()) {
+                        var label = info.getParameters().get(parameter).getLabel();
+                        if (label != null && label.isLeft()) labels.add("Active parameter: " + label.getLeft());
+                        else if (label != null && label.getRight() != null) {
+                            int start = label.getRight().getFirst(), end = label.getRight().getSecond();
+                            if (start >= 0 && end >= start && end <= info.getLabel().length())
+                                labels.add("Active parameter: " + info.getLabel().substring(start,end));
+                        }
+                    }
+                }
+            }
+            if (labels.length() == 0) { e.status.setText("No parameter information at caret"); return; }
+            var area = new JTextArea(labels.toString(), Math.min(12, labels.toString().split("\n").length+1), 56);
+            area.setName("javaSignatureInformation");
+            area.setEditable(false);
+            area.setLineWrap(true);
+            area.setWrapStyleWord(true);
+            area.setCaretPosition(0);
+            JOptionPane.showMessageDialog(e, new JScrollPane(area), "Java parameter information", JOptionPane.INFORMATION_MESSAGE);
+        });
+    }
+
+    private void organizeJavaImports() {
+        var d = e.current();
+        if (d == null || !"java".equalsIgnoreCase(d.language) || d.readOnly()) return;
+        var p = position(d);
+        fix(d, List.of(), new Range(p,p), "source.organizeImports");
+    }
+
     void fix() {
         var d = e.current();
         if (d == null || !feedback.containsKey(d)) return;
@@ -948,6 +995,10 @@ final class CodeTools {
     }
 
     void fix(DocumentTab d, List<Diagnostic> diagnostics, Range range) {
+        fix(d, diagnostics, range, null);
+    }
+
+    private void fix(DocumentTab d, List<Diagnostic> diagnostics, Range range, String only) {
         if(d.path==null || d.readOnly() || d.server==null)return;
         var selectedProject=e.selectedProjectDirectory();
         Path scope;
@@ -960,7 +1011,9 @@ final class CodeTools {
         request(
                 d,
                 (s, id) -> {
-                    var response=s.codeAction(new CodeActionParams(id, range, new CodeActionContext(diagnostics)));
+                    var context = new CodeActionContext(diagnostics);
+                    if (only != null) context.setOnly(List.of(only));
+                    var response=s.codeAction(new CodeActionParams(id, range, context));
                     return "python".equalsIgnoreCase(d.language)
                         ? response.handle((result,failure)->result==null?List.of():result)
                         : response;
@@ -974,6 +1027,8 @@ final class CodeTools {
                     for (var entry : values) {
                         if(entry==null)continue;
                         var action = entry.getRight();
+                        if (only != null && (action == null || action.getKind() == null ||
+                                !(only.equals(action.getKind()) || action.getKind().startsWith(only + ".")))) continue;
                         if(action!=null && action.getDisabled()!=null)continue;
                         var command = entry.isLeft() ? entry.getLeft() : action==null?null:action.getCommand();
                         if (action != null && action.getEdit() != null)

@@ -61,3 +61,21 @@ Explorer now recognizes a double-click on the full visible file row, not only th
 Focused Mac checks after code changes: 4/4 (real JDT, stale diagnostics, GUI manual completion priority, Explorer refreshed double-click) passed, no skips/failures. The complete independent local tests on Mac, Windows and Arch requested by the user were started on previous exact commit 144e128; do not conflate their results with this new correction. Full corrected native validation remains open.
 
 Further Java quality regression: a real unmanaged Java workspace reports missing ArrayList import, incompatible assignment type and undefined local name simultaneously, offers a real java.util.ArrayList import edit through JDT code actions, and type completion for new ArrayLis supplies or resolves the actual import edit. Native Mac targeted test 1/1 passed. Existing real GUI Date import choices and reviewed edit application remain covered. Java analysis depends on actual language-server/project classpath and cannot claim IntelliJ engine parity.
+
+### Java language-server feature audit (JDT LS retained)
+
+The Java engine remains Eclipse JDT LS. Review the host integration end-to-end against the actual server rather than substituting lexical guesses or claiming IntelliJ parity.
+
+| Area | Evidence / next verification |
+| --- | --- |
+| Start, stop, provisioning, offline cache, reconnect, project/profile changes | Existing managed LSP lifecycle and offline tests; validate final revision on all native platforms. |
+| Project model and classpath | Real Maven and Gradle dependency refresh, unmanaged Java projects, JDK/library source and cross-file methods; retain regressions. |
+| Diagnostics | Actual checked exceptions and clearing on repair, missing type/import, incompatible assignment and undefined local; version and canonical URI protection. Arch independently reproduced lost alias diagnostics on the old revision. Full workspace diagnostic coverage beyond open documents remains a separate limitation. |
+| Completion | Actual explicit and automatic nested generic members, library and project methods, fields, locals and import edits. Native Ctrl+Space and request-cancellation regression; keep all assertions. |
+| Navigation/refactoring | Existing native references, class rename with file-move preview, go-to-library-source, code actions and alternative import choices; final platform regression required. |
+| Parameter information and import organization | New Java commands, accessible from Code menu, command palette and editor context menu. Default Ctrl+Shift+I and Ctrl+Alt+I avoid overriding Ctrl+P quick-open and Ctrl+Shift+O folder-open. Server-supplied overload labels/active parameter, filtered source.organizeImports; edit preview and explicit Apply required, no unconditional server command execution. |
+| Broader features | Further audit symbol documentation at caret, formatting, warnings, general code actions, and capability-dependent advanced features. Do not declare unimplemented semantic highlighting, inlay hints, code lenses or arbitrary server-command execution supported. |
+
+Independent corrected native tests: Arch Hyprland 47/47 (10 visible completion/Explorer and 37 actual server/editor cases, zero skips), Windows 4/4 targeted native core plus 4/4 independent corrected Copilot geometry checks. Exact original Arch and Windows full-validation receipts are separate from these corrected checks.
+
+New focused Windows test run on isolated JDK 25 test home: 3/3 passed, zero skips/errors/failures, including real signatureHelp returning List.get(int), real source.organizeImports edit, multiple simultaneous semantic errors and real import resolution, and native editor UI opening the parameter dialog then reviewing and applying removal of unused Set while preserving List and the unsaved disk file. Initial protocol-only run 2/2 also passed. The full expanded matrix and other platforms are still outstanding; item 3.1 remains unchecked.

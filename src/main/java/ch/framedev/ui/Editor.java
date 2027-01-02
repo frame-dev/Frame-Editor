@@ -877,6 +877,9 @@ public class Editor extends JFrame {
                         projectRunners.hasProjectSelection() || d != null && !d.readOnly() && (d.path == null || !config.runners.forFile(d.path).isEmpty() || projectRunners.supports(ch.framedev.extensions.ProjectRunner.Mode.RUN,d)));
         if (d != null) for (String action : java.util.List.of("save","saveAs","undo","redo","cut","paste","format","formatWith","duplicate","complete","quickFix","renameSymbol","replace"))
             if (actions.containsKey(action)) actions.get(action).setEnabled(!d.readOnly());
+        boolean javaServer = d != null && "java".equalsIgnoreCase(d.language) && d.server != null;
+        actions.get("parameterInfo").setEnabled(javaServer);
+        actions.get("organizeJavaImports").setEnabled(javaServer && !d.readOnly());
         suggestLanguage(d);
         showLspStatus(d == null || d.server == null ? "" : d.server.serverName() + ": " + d.server.progress());
         updateIndentationStatus(d);
@@ -1063,6 +1066,8 @@ public class Editor extends JFrame {
                         "renameSymbol",
                         "format",
                         "quickFix",
+                        "parameterInfo",
+                        "organizeJavaImports",
                         "breakpoint",
                         "debug",
                         "preview",

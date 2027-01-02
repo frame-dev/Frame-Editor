@@ -323,6 +323,37 @@ class LanguageServersTest {
     }
 
     @Test
+    void realJdtReturnsSignatureAndOrganizeImports(@TempDir Path root) throws Exception {
+        requireServer(BundledJdt.available() || LanguageServers.findJdtHome().isPresent(), "JDT LS required");
+        Path src=Files.createDirectories(root.resolve("src/demo"));
+        String source="package demo; import java.util.Set; import java.util.List; class Main { void run() { List<String> list = List.of(); list.get(0); } }";
+        Path file=Files.writeString(src.resolve("Main.java"),source);
+        try(var servers=new LanguageServers();var doc=servers.connect(file,root,"java",Map.of("java",List.of("jdtls")))){
+            var caret=new Position(0,source.indexOf("get(")+4);
+            boolean signatureFound=false;
+            for(int attempt=0;attempt<6 && !signatureFound;attempt++){
+                var help=doc.query(source,(svc,id)->svc.signatureHelp(new org.eclipse.lsp4j.SignatureHelpParams(id,caret))).get(30,TimeUnit.SECONDS);
+                signatureFound=help!=null && help.getSignatures()!=null && help.getSignatures().stream().anyMatch(sig->
+                        sig.getLabel().contains("get(") && sig.getLabel().contains("int"));
+                if(!signatureFound)Thread.sleep(500);
+            }
+            assertTrue(signatureFound,"JDT must return its actual List.get(int) signature");
+            var context=new org.eclipse.lsp4j.CodeActionContext(List.of());
+            context.setOnly(List.of("source.organizeImports"));
+            var actions=doc.query(source,(svc,id)->svc.codeAction(new org.eclipse.lsp4j.CodeActionParams(id,
+                    new org.eclipse.lsp4j.Range(caret,caret),context))).get(30,TimeUnit.SECONDS);
+            assertNotNull(actions);
+            assertTrue(actions.stream().anyMatch(entry->entry.isRight() && entry.getRight().getKind()!=null &&
+                    entry.getRight().getKind().startsWith("source.organizeImports") &&
+                    (entry.getRight().getEdit()!=null || (entry.getRight().getCommand()!=null &&
+                            "java.apply.workspaceEdit".equals(entry.getRight().getCommand().getCommand())))),
+                    ()->"Expected real organize-imports edit, got "+actions);
+            assertEquals(source,Files.readString(file),"Requests must not silently edit the file");
+        }
+        LanguageServers.awaitShutdowns();
+    }
+
+    @Test
     void realPythonAndJavaScriptMethods(@TempDir Path root) throws Exception {
         for (String[] example : new String[][] {
                 {"python", "pyright-langserver", "py", "value = 'abc'" + (char)10 + "value.uppe", "upper"},

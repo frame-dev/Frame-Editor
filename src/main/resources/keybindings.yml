@@ -25,6 +25,8 @@ references: alt F7
 renameSymbol: shift F6
 format: ctrl alt L
 quickFix: alt ENTER
+parameterInfo: ctrl shift I
+organizeJavaImports: ctrl alt I
 problems: ctrl shift M
 debug: shift F9
 breakpoint: ctrl F8

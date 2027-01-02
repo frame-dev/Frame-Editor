@@ -1272,6 +1272,59 @@ class EditorTest {
         } finally { onEdt(()->{for(Window window:editor.getOwnedWindows()) window.dispose(); editor.dispose();return null;}); }
     }
     @Test
+    void javaParameterInformationAndOrganizeImports(@TempDir Path project) throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        String source="package demo;\nimport java.util.Set;\nimport java.util.List;\nclass Main { void run() { List<String> list = List.of(); list.get(0); } }";
+        Path file=Files.writeString(Files.createDirectories(project.resolve("src/demo")).resolve("Main.java"),source);
+        Editor editor=onEdt(()->{var e=new Editor(new String[0]);e.folder(project);e.open(file);e.setVisible(true);return e;});
+        try {
+            var tab=onEdt(editor::current);
+            int offset=source.indexOf("get(")+4;
+            var pos=new org.eclipse.lsp4j.Position(3, offset-source.lastIndexOf('\n',offset)-1);
+            assertNotNull(tab.server);
+            var help=tab.server.query(source,(s,id)->s.signatureHelp(new org.eclipse.lsp4j.SignatureHelpParams(id,pos)),45).get(80,TimeUnit.SECONDS);
+            assertNotNull(help);
+            assertFalse(help.getSignatures().isEmpty());
+            onEdt(()->{tab.area.setCaretPosition(offset);editor.status();return null;});
+            SwingUtilities.invokeLater(()->editor.actions.get("parameterInfo").actionPerformed(null));
+            await(()->{
+                for(Window w:editor.getOwnedWindows())if(w instanceof JDialog dialog && dialog.isShowing()
+                        && "Java parameter information".equals(dialog.getTitle())){
+                    var area=findComponent(dialog,JTextArea.class,"javaSignatureInformation");
+                    if(area==null)continue;
+                    assertTrue(area.getText().contains("get(") && area.getText().contains("int"),area.getText());
+                    dialog.dispose();return true;
+                }
+                return false;
+            },45,"Real JDT parameter information did not appear");
+            SwingUtilities.invokeLater(()->editor.actions.get("organizeJavaImports").actionPerformed(null));
+            await(()->{
+                for(Window w:editor.getOwnedWindows())if(w instanceof JDialog dialog && dialog.isShowing() && "Quick fixes".equals(dialog.getTitle())){
+                    var pane=findComponent(dialog,JOptionPane.class,null);
+                    if(pane==null)continue;
+                    for(Object choice:pane.getSelectionValues())if(choice.toString().toLowerCase(java.util.Locale.ROOT).contains("organize imports")){
+                        pane.setInputValue(choice);pane.setValue(JOptionPane.OK_OPTION);return true;
+                    }
+                    fail("Organize imports action not offered");
+                }
+                return false;
+            },45,"Real JDT organize imports choice did not appear");
+            await(()->{
+                for(Window w:editor.getOwnedWindows())if(w instanceof JDialog dialog && dialog.isShowing() && dialog.getTitle().startsWith("Quick Fix:")){
+                    var after=findComponent(dialog,JTextArea.class,"refactoringAfter");
+                    if(after==null)continue;
+                    assertFalse(after.getText().contains("import java.util.Set;"));
+                    assertTrue(after.getText().contains("import java.util.List;"));
+                    findComponent(dialog,JOptionPane.class,null).setValue("Apply");return true;
+                }
+                return false;
+            },30,"Organize imports preview did not appear");
+            await(()->!tab.area.getText().contains("import java.util.Set;"));
+            assertEquals(source,Files.readString(file),"Unsaved change must stay in editor");
+        }finally{onEdt(()->{for(Window w:editor.getOwnedWindows())w.dispose();editor.dispose();return null;});}
+    }
+
+    @Test
     void diagnosticHoverOffersRealJavaQuickFix(@TempDir Path project) throws Exception {
         diagnosticFix(project, "class Main { void run() { Exception e = new Exception(); e.toStrinsg(); } }",
                 "toStrinsg", "toString", null, "e.toString()");

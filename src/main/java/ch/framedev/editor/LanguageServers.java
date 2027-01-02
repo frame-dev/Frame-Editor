@@ -102,6 +102,7 @@ public final class LanguageServers implements AutoCloseable {
                         "project", project,
                         "configuration", Map.of("updateBuildConfiguration", "automatic"),
                         "completion", Map.of("maxResults", 150),
+                        "signatureHelp", Map.of("enabled", true),
                         "autobuild", Map.of("enabled", false));
         return Map.of(
                 "workspaceFolders",
@@ -789,6 +790,11 @@ public final class LanguageServers implements AutoCloseable {
                 completionItem.setDocumentationFormat(List.of(MarkupKind.MARKDOWN, MarkupKind.PLAINTEXT));
                 completionItem.setResolveSupport(new CompletionItemResolveSupportCapabilities(List.of("documentation","detail","additionalTextEdits")));
                 text.setCompletion(new CompletionCapabilities(completionItem));
+                var signature = new SignatureHelpCapabilities();
+                var signatureInformation = new SignatureInformationCapabilities();
+                signatureInformation.setDocumentationFormat(List.of(MarkupKind.PLAINTEXT));
+                signature.setSignatureInformation(signatureInformation);
+                text.setSignatureHelp(signature);
                 var actions = new CodeActionCapabilities();
                 actions.setCodeActionLiteralSupport(
                         new CodeActionLiteralSupportCapabilities(
