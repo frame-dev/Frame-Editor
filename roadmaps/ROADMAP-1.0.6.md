@@ -1,6 +1,6 @@
 # Frame Editor 1.0.6 - faster, precise validation
 
-Status: in progress (2027-01-02). 1.0.5 Build 31 is published. Current focus: typography, contrast and high-DPI usability, item 6.2; sections 1-5 and item 6.1 are complete (24/28). See [the measured release baseline](VALIDATION-BASELINE-1.0.5.md) and [coverage inventory](VALIDATION-COVERAGE-1.0.6.md). Keep the previously published 1.0.5 release and its gates unchanged. No release without separate approval. Development acceptance order: finish each numbered item with focused local/native or smoke/changed-area checks and record its actual evidence; do not dispatch the complete GitHub matrix after each individual item. Finish all implementation and targeted checks, launch the isolated local acceptance preview with example workspace, obtain the user's acceptance of the preview, then run the complete three-platform GitHub validation-only matrix on the exact accepted candidate. Fix and reverify any failures before release; a release still requires explicit authorization. The already-running 3.3 matrix may finish.
+Status: in progress (2027-01-02). 1.0.5 Build 31 is published. Current focus: representative keyboard and visual regression checks, item 6.3; sections 1-5 and items 6.1-6.2 are complete (25/28). See [the measured release baseline](VALIDATION-BASELINE-1.0.5.md) and [coverage inventory](VALIDATION-COVERAGE-1.0.6.md). Keep the previously published 1.0.5 release and its gates unchanged. No release without separate approval. Development acceptance order: finish each numbered item with focused local/native or smoke/changed-area checks and record its actual evidence; do not dispatch the complete GitHub matrix after each individual item. Finish all implementation and targeted checks, launch the isolated local acceptance preview with example workspace, obtain the user's acceptance of the preview, then run the complete three-platform GitHub validation-only matrix on the exact accepted candidate. Fix and reverify any failures before release; a release still requires explicit authorization. The already-running 3.3 matrix may finish.
 
 ## 1. Test performance and coverage
 
@@ -45,7 +45,7 @@ Status: in progress (2027-01-02). 1.0.5 Build 31 is published. Current focus: ty
 ## 6. Accessibility and high-DPI usability
 
 - [x] Audit keyboard-only navigation, focus visibility, accessible names, menus/dialogs, editor and tool-window actions, and shortcuts; improve gaps without breaking existing keybindings.
-- [ ] Verify readable typography, contrast and button states in bundled light/dark themes, high-DPI scaling, narrow docks and enlarged text, including live theme changes. Preserve custom theme choices and OS accessibility settings.
+- [x] Verify readable typography, contrast and button states in bundled light/dark themes, high-DPI scaling, narrow docks and enlarged text, including live theme changes. Preserve custom theme choices and OS accessibility settings.
 - [ ] Add representative keyboard and visual regression checks; document screen-reader and physical multi-monitor limitations rather than asserting untested support.
 
 ## 7. Release acceptance
