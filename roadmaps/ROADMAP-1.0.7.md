@@ -65,6 +65,8 @@ Designed for developers across languages and workflows. Keep these independently
 
 ## 7. Verification and release
 
+- [ ] Add an opt-in global **Debug Mode** in Settings for exercising the complete editor safely: a clear visible active indicator and richer structured, sanitized diagnostic levels/logs (no secrets, source contents, or credentials by default); feature-specific non-destructive smoke/test controls or a guided isolated fixture workspace; explicit export of a safe diagnostic report. Turning it off restores normal logging and behavior. Never make silent provider calls, bypass trust/review, or modify real projects to test features. Validate with isolated settings and native Windows/macOS/Linux smoke workflows.
+
 - [ ] Verify old and new public API binary/source compatibility with representative official and third-party JARs, including failed activation and clean removal, on Windows, macOS and Linux.
 - [ ] Run the optimized 1.0.6 validation paths plus required real native and package/update gates, with coverage receipts and documented conditional skips or unsupported capabilities.
 - [ ] Prepare a local preview with developer-mode and official-extension samples. Confirm roadmap acceptance and obtain explicit release approval before publishing.
