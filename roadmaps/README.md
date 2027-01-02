@@ -8,7 +8,7 @@ General usage and API documentation: [docs](../docs/). Published releases: [GitH
 | 1.0.4 | Published, Build 27 | [Roadmap](ROADMAP-1.0.4.md) |
 | 1.0.5 | Published, Build 31 | [Roadmap](ROADMAP-1.0.5.md) |
 | 1.0.6 | Published, Build 53 | [Quality and performance](ROADMAP-1.0.6.md) |
-| 1.0.7 | In development, 16/45 items | [Extensions and API](ROADMAP-1.0.7.md) |
+| 1.0.7 | In development, 17/45 items | [Extensions and API](ROADMAP-1.0.7.md) |
 | 1.0.8 | Planned | [Themes and design](ROADMAP-1.0.8.md) |
 | 1.0.9 | Planned | [Java and project workflow](ROADMAP-1.0.9.md) |
 
