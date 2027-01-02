@@ -111,6 +111,12 @@ public final class CrashLspFixture implements LanguageServer, TextDocumentServic
     }
     @Override public CompletableFuture<Either<List<CompletionItem>, CompletionList>> completion(CompletionParams p) {
         String text = docs.getOrDefault(p.getTextDocument().getUri(),"");
+        if(mode.equals("smartCompletion")){
+            var context=p.getContext();
+            event(context==null?"none":context.getTriggerKind().name()+":"+Objects.toString(context.getTriggerCharacter(),""));
+            boolean incomplete=context==null||context.getTriggerKind()!=CompletionTriggerKind.TriggerForIncompleteCompletions;
+            return CompletableFuture.completedFuture(Either.forRight(new CompletionList(incomplete,List.of(new CompletionItem("actualMember")))));
+        }
         if(mode.equals("completionPriority")){
             boolean explicit=p.getContext()!=null&&p.getContext().getTriggerKind()==CompletionTriggerKind.Invoked;
             event(explicit?"explicit":"automatic");
