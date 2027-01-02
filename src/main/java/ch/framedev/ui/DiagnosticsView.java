@@ -1,6 +1,7 @@
 package ch.framedev.ui;
 
 import javax.swing.*;
+import static ch.framedev.config.InterfaceScale.px;
 import java.awt.*;
 import java.awt.datatransfer.StringSelection;
 import java.util.List;
@@ -63,7 +64,7 @@ final class DiagnosticsView {
         list.setCellRenderer((component,row,index,selected,focus)->{
             var label=(JLabel)renderer.getListCellRendererComponent(component,row.area()+"  |  "+row.state(),index,selected,focus);
             label.setForeground(ch.framedev.theme.ThemePalette.readable(label.getForeground(),label.getBackground()));
-            label.setBorder(BorderFactory.createCompoundBorder(label.getBorder(),BorderFactory.createEmptyBorder(5,7,5,7)));
+            label.setBorder(BorderFactory.createCompoundBorder(label.getBorder(),BorderFactory.createEmptyBorder(px(5),px(7),px(5),px(7))));
             return label;
         });
         var detail=new JTextArea();detail.setName("diagnosticDetails");detail.setEditable(false);detail.setLineWrap(true);detail.setWrapStyleWord(true);detail.setRows(4);
@@ -104,11 +105,22 @@ final class DiagnosticsView {
                 doc.server.javaProjectLevel(doc.area.getText()).whenCompleteAsync((result,error)->{if(dialog.isDisplayable())populate.run();},SwingUtilities::invokeLater);
         };
         refresh.addActionListener(event->{populate.run();checkJava.run();});
-        var compact=new JPanel(new GridLayout(1,2,6,0));compact.add(refresh);compact.add(copy);
-        var buttons=new JPanel(new BorderLayout(0,6));buttons.add(compact,BorderLayout.NORTH);buttons.add(open,BorderLayout.SOUTH);
-        var body=new JPanel(new BorderLayout(8,8));body.setBorder(BorderFactory.createEmptyBorder(12,12,12,12));body.add(new JScrollPane(list),BorderLayout.CENTER);
-        var bottom=new JPanel(new BorderLayout(0,8));bottom.add(new JScrollPane(detail),BorderLayout.CENTER);bottom.add(buttons,BorderLayout.SOUTH);body.add(bottom,BorderLayout.SOUTH);
-        dialog.add(body);dialog.setSize(690,440);dialog.setMinimumSize(new Dimension(350,340));dialog.setLocationRelativeTo(e);populate.run();
+        var compact=new JPanel(new GridLayout(1,2,px(6),0));compact.add(refresh);compact.add(copy);
+        var buttons=new JPanel(new BorderLayout(0,px(6)));buttons.add(compact,BorderLayout.NORTH);buttons.add(open,BorderLayout.SOUTH);
+        var body=new JPanel(new BorderLayout(px(8),px(8)));body.setBorder(BorderFactory.createEmptyBorder(px(12),px(12),px(12),px(12)));body.add(new JScrollPane(list),BorderLayout.CENTER);
+        var bottom=new JPanel(new BorderLayout(0,px(8)));bottom.add(new JScrollPane(detail),BorderLayout.CENTER);bottom.add(buttons,BorderLayout.SOUTH);body.add(bottom,BorderLayout.SOUTH);
+        dialog.add(body);
+        var gc=e.getGraphicsConfiguration();
+        Rectangle bounds=new Rectangle(gc.getBounds());
+        Insets insets=Toolkit.getDefaultToolkit().getScreenInsets(gc);
+        bounds.x+=insets.left;bounds.y+=insets.top;
+        bounds.width-=insets.left+insets.right;bounds.height-=insets.top+insets.bottom;
+        int width=Math.max(1,bounds.width-px(12)),height=Math.max(1,bounds.height-px(12));
+        dialog.setMinimumSize(new Dimension(Math.min(px(350),width),Math.min(px(340),height)));
+        dialog.setSize(Math.min(px(690),width),Math.min(px(440),height));dialog.setLocationRelativeTo(e);
+        dialog.setLocation(Math.clamp(dialog.getX(),bounds.x,bounds.x+Math.max(0,bounds.width-dialog.getWidth())),
+                Math.clamp(dialog.getY(),bounds.y,bounds.y+Math.max(0,bounds.height-dialog.getHeight())));
+        populate.run();
         var timer=new Timer(750,event->populate.run());dialog.addWindowListener(new java.awt.event.WindowAdapter(){@Override public void windowClosed(java.awt.event.WindowEvent event){timer.stop();}});timer.start();dialog.setVisible(true);list.requestFocusInWindow();checkJava.run();
     }
 }
