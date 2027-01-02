@@ -283,6 +283,46 @@ class LanguageServersTest {
     }
 
     @Test
+    void realJdtReportsSemanticErrorsAndOffersImportFixes(@TempDir Path root) throws Exception {
+        requireServer(BundledJdt.available() || LanguageServers.findJdtHome().isPresent(), "JDT LS required");
+        Path src=Files.createDirectories(root.resolve("src/demo"));
+        String good="package demo; class Main { void run() {} }";
+        String invalid="package demo; class Main { void run() { ArrayList<String> values; int count = \"text\"; int copy = missingName; } }";
+        Path file=Files.writeString(src.resolve("Main.java"),good);
+        var diagnostics=new java.util.concurrent.atomic.AtomicReference<List<org.eclipse.lsp4j.Diagnostic>>(List.of());
+        var received=new CountDownLatch(1);
+        try(var servers=new LanguageServers();var doc=servers.connect(file,root,"java",Map.of("java",List.of("jdtls")))){
+            doc.listen(items->{
+                var errors=items.stream().filter(item->item.getSeverity()==org.eclipse.lsp4j.DiagnosticSeverity.Error).toList();
+                if(errors.stream().anyMatch(item->item.getMessage().contains("ArrayList")) &&
+                        errors.stream().anyMatch(item->item.getMessage().contains("missingName")) &&
+                        errors.stream().anyMatch(item->item.getMessage().toLowerCase(Locale.ROOT).contains("type mismatch"))){
+                    diagnostics.set(errors);received.countDown();
+                }
+            });
+            doc.query(good,(svc,id)->svc.hover(new org.eclipse.lsp4j.HoverParams(id,new Position(0,good.indexOf("run"))))).get(55,TimeUnit.SECONDS);
+            doc.sync(invalid);
+            doc.query(invalid,(svc,id)->svc.hover(new org.eclipse.lsp4j.HoverParams(id,new Position(0,invalid.indexOf("ArrayList"))))).get(55,TimeUnit.SECONDS);
+            assertTrue(received.await(35,TimeUnit.SECONDS),"Missing import, incompatible type and undefined name must all appear as real errors");
+            var missing=diagnostics.get().stream().filter(item->item.getMessage().contains("ArrayList")).findFirst().orElseThrow();
+            var fixes=doc.query(invalid,(svc,id)->svc.codeAction(new org.eclipse.lsp4j.CodeActionParams(id,missing.getRange(),
+                    new org.eclipse.lsp4j.CodeActionContext(List.of(missing))))).get(30,TimeUnit.SECONDS);
+            assertNotNull(fixes);
+            assertTrue(fixes.stream().anyMatch(item->new com.google.gson.Gson().toJson(item).contains("import java.util.ArrayList;")),
+                    "JDT must supply a real import edit for java.util.ArrayList");
+            String partial="package demo; class Main { void run() { var list = new ArrayLis; } }";
+            var reply=new CompletableFuture<List<org.eclipse.lsp4j.CompletionItem>>();
+            doc.request(partial,new Position(0,partial.indexOf("ArrayLis")+"ArrayLis".length()),true,reply::complete,reply::completeExceptionally);
+            var candidate=reply.get(30,TimeUnit.SECONDS).stream().filter(item->item.getLabel().contains("ArrayList")).findFirst().orElseThrow();
+            var resolved=doc.query(partial,(svc,id)->svc.resolveCompletionItem(candidate)).get(30,TimeUnit.SECONDS);
+            var json=new com.google.gson.Gson();
+            assertTrue((json.toJson(candidate)+json.toJson(resolved)).contains("import java.util.ArrayList;"),
+                    "Java type completion must supply or resolve its actual import edit");
+        }
+        LanguageServers.awaitShutdowns();
+    }
+
+    @Test
     void realPythonAndJavaScriptMethods(@TempDir Path root) throws Exception {
         for (String[] example : new String[][] {
                 {"python", "pyright-langserver", "py", "value = 'abc'" + (char)10 + "value.uppe", "upper"},
