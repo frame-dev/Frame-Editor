@@ -8,11 +8,11 @@ General usage and API documentation: [docs](../docs/). Published releases: [GitH
 | 1.0.4 | Published, Build 27 | [Roadmap](ROADMAP-1.0.4.md) |
 | 1.0.5 | Published, Build 31 | [Roadmap](ROADMAP-1.0.5.md) |
 | 1.0.6 | Published, Build 53 | [Quality and performance](ROADMAP-1.0.6.md) |
-| 1.0.7 | In development, 14/45 items | [Extensions and API](ROADMAP-1.0.7.md) |
+| 1.0.7 | In development, 15/45 items | [Extensions and API](ROADMAP-1.0.7.md) |
 | 1.0.8 | Planned | [Themes and design](ROADMAP-1.0.8.md) |
 | 1.0.9 | Planned | [Java and project workflow](ROADMAP-1.0.9.md) |
 
-Development branches: `roadmap/1.0.6`, `roadmap/1.0.7`, `roadmap/1.0.8`, `roadmap/1.0.9`. Implementation stays on the respective version branch until release acceptance and validation are complete. Main mirrors verified roadmap progress and planning documents without containing unreleased implementation. Use each version branch for current implementation-specific evidence (including links to future documentation).
+Development branches: `roadmap/1.0.6`, `roadmap/1.0.7`, `roadmap/1.0.8`, `roadmap/1.0.9`. Implementation stays on the respective version branch until release acceptance and validation are complete. Main mirrors verified roadmap progress and planning documents without containing unreleased implementation. Use each version branch for current implementation-specific evidence (including links to future documentation): [1.0.7](https://github.com/frame-dev/Frame-Editor/tree/roadmap/1.0.7), [1.0.8](https://github.com/frame-dev/Frame-Editor/tree/roadmap/1.0.8), [1.0.9](https://github.com/frame-dev/Frame-Editor/tree/roadmap/1.0.9).
 
 ## Development and acceptance workflow
 

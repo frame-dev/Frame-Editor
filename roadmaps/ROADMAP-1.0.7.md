@@ -23,7 +23,7 @@ Status: development (2027-01-02). Parallel start authorized in a separate worktr
 
 ## 3. Extension browser and compatibility
 
-- [ ] Improve catalog search, categories, author/version, platform/architecture and prerequisites. Clearly distinguish installed, enabled, available update, missing dependency, incompatible and needs-review conditions.
+- [x] Improve catalog search, categories, author/version, platform/architecture and prerequisites. Clearly distinguish installed, enabled, available update, missing dependency, incompatible and needs-review conditions. ([Catalog UX and evidence](../docs/EXTENSION-CATALOG-1.0.7.md); exact 7993e4d, Windows/macOS/Arch Hyprland each 22/24 with two existing opt-in live catalog cases not run; zero failures/errors. Actual native filters, profile enable/disable and required/optional dependency distinction, narrow-dialog controls, verified metadata round-trip and legacy compatibility; release metadata 14/14 each. All 20 current official manifests carry categories/descriptions.)
 - [ ] Show declared extension dependencies and compatibility ranges; plan installation/update of required items explicitly and safely, including dependency cycles, conflicting versions and optional dependencies.
 - [ ] Add clear per-extension version history/changelog and reviewed update/rollback controls. Preserve offline cached inventory and custom manually installed extensions; no silent publication or forced update.
 - [ ] Verify checksums and exact JAR fingerprints, compatibility and activation isolation; fail safely on interrupted install, invalid catalog or stale profile. Do not claim a Java sandbox that does not exist.

@@ -49,7 +49,7 @@ Frame Editor **1.0.5 (Build 31)**. These screenshots show the actual Windows wor
 - Improved multi-line Codex suggestions, live preview recovery, portable profile import/export and rollback, theme contrast, keyboard accessibility, and reachable Extension Manager controls in narrow windows.
 - Native release validation: [Build 53](https://github.com/frame-dev/Frame-Editor/actions/runs/53281948382) passed on Windows, macOS and Ubuntu: 1,580 Maven cases, 1,540 passed, 40 conditional skips, zero failures/errors. All native package checks passed; the 26 published payload digests match the checksum manifest (27 assets including the manifest).
 
-See the [1.0.6 roadmap](roadmaps/ROADMAP-1.0.6.md), [release notes](https://github.com/frame-dev/Frame-Editor/releases/tag/v1.0.6-build.53), and [version roadmap overview](roadmaps/README.md). Performance remains workload-dependent; previous screenshots below are retained as labeled release history.
+See the [1.0.6 roadmap](roadmaps/ROADMAP-1.0.6.md), [release notes](https://github.com/frame-dev/Frame-Editor/releases/tag/v1.0.6-build.53), and [version roadmap overview](roadmaps/README.md). Performance remains workload-dependent; previous screenshots above are retained as labeled release history.
 ### New in 1.0.5
 
 - Modern theme-aware tool windows, menus, settings and editor controls; both sides support independent stacked groups and ordinary tabs, with remembered placement and group dimensions.
