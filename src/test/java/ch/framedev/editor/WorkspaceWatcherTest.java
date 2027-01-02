@@ -31,6 +31,20 @@ class WorkspaceWatcherTest {
         assertEquals(before,WorkspaceWatcher.monitorCount());
     }
 
+    @Test void closingDuringInitialScanReleasesDirectoryHandles(@TempDir Path scratch)throws Exception {
+        for (int cycle=0; cycle<12; cycle++) {
+            Path root=Files.createDirectory(scratch.resolve("scan-"+cycle));
+            for(int n=0;n<32;n++) Files.createDirectories(root.resolve("dir-"+n).resolve("nested"));
+            var watcher=new WorkspaceWatcher(root,(p,k)->{});
+            watcher.close();
+            watcher.awaitClosed();
+            try(var entries=Files.walk(root)) {
+                for(Path path:entries.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(path);
+            }
+            assertFalse(Files.exists(root),"Closed monitor must release workspace directory handles");
+        }
+    }
+
     @Test void repeatedWorkspaceTransitionsReleaseEveryMonitor(@TempDir Path root)throws Exception{
         int before=WorkspaceWatcher.monitorCount();
         for(int n=0;n<5;n++){

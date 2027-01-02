@@ -59,6 +59,10 @@ final class WorkspaceWatcher implements AutoCloseable {
         monitor.ready.thenAccept(complete->{if(!complete||!monitor.complete)subscription.gap(monitor.root,monitor.root);});
     }
     CompletableFuture<Boolean> ready(){return monitor.ready.copy();}
+    /** Wait off the UI thread for the final subscriber's directory scan to release handles. */
+    void awaitClosed() throws Exception {
+        if (closed && monitor.closed) monitor.finished.get(5, TimeUnit.SECONDS);
+    }
     static int monitorCount(){synchronized(MONITORS){return MONITORS.size();}}
     @Override public void close(){
         if(closed)return;
@@ -88,6 +92,7 @@ final class WorkspaceWatcher implements AutoCloseable {
         private final Path root;
         private final CopyOnWriteArrayList<Subscription> listeners=new CopyOnWriteArrayList<>();
         private final CompletableFuture<Boolean> ready=new CompletableFuture<>();
+        private final CompletableFuture<Void> finished=new CompletableFuture<>();
         private volatile boolean complete=true;
         private long deadline;
         private volatile boolean closed;
@@ -115,6 +120,7 @@ final class WorkspaceWatcher implements AutoCloseable {
                     if(!closed)gap(root);
                     close();
                     synchronized(MONITORS){MONITORS.remove(root,this);}
+                    finished.complete(null);
                 }
             });
         }
