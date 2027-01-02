@@ -14,6 +14,8 @@ final class DiagnosticsView {
         if(!document)return "No active document";
         if(!configured)return "No configured server";
         String value=progress==null?"":progress;
+        if(value.startsWith("Language server stopped:"))return "Stopped; retry required";
+        if(value.startsWith("Language server restarting"))return "Reconnecting automatically";
         if(value.startsWith("Error:"))return "Server error";
         if(value.startsWith("Interpreter needs attention"))return "Interpreter needs attention";
         if(!connected)return "Starting or reconnecting";

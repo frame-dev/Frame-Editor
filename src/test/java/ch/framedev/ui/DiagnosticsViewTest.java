@@ -17,6 +17,8 @@ class DiagnosticsViewTest{
         assertEquals("No active document",DiagnosticsView.lspState(true,false,false,false,null));
         assertEquals("No configured server",DiagnosticsView.lspState(true,true,false,false,null));
         assertEquals("Starting or reconnecting",DiagnosticsView.lspState(true,true,true,false,"Starting"));
+        assertEquals("Stopped; retry required",DiagnosticsView.lspState(true,true,true,false,"Language server stopped: "+secret));
+        assertEquals("Reconnecting automatically",DiagnosticsView.lspState(true,true,true,false,"Language server restarting (1/3)"));
         assertEquals("Connected; work in progress",DiagnosticsView.lspState(true,true,true,true,"secret/path"));
     }
     @Test void actionShowsActualSubsystemsAndSanitizedReport(@TempDir Path root)throws Exception{
