@@ -121,8 +121,12 @@ class LanguageServersTest {
     }
     private static void verifyAutomaticAnnotationProcessing(Path file,Path project,String source)throws Exception{
         try(var servers=new LanguageServers();var doc=servers.connect(file,project,"java",Map.of("java",List.of("jdtls")))){
-            // Start the real server and wait for automatic project import/processing.
-            doc.query(source,(svc,id)->svc.hover(new org.eclipse.lsp4j.HoverParams(id,new Position(0,source.indexOf("Generated"))))).get(60,TimeUnit.SECONDS);
+            // This first request waits for a cold Maven/Gradle project import and automatic
+            // annotation processing, not an interactive hover on an already indexed project.
+            // Keep the normal editor timeout intact; use the explicit bounded import budget.
+            long started=System.nanoTime();
+            doc.query(source,(svc,id)->svc.hover(new org.eclipse.lsp4j.HoverParams(id,new Position(0,source.indexOf("Generated")))),60).get(100,TimeUnit.SECONDS);
+            System.out.println("JDT cold annotation-import hover completed in "+TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started)+" ms");
             long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
             boolean generated=false;
             while(!generated&&System.nanoTime()<deadline){
