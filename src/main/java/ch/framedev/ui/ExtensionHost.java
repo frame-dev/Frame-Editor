@@ -1271,11 +1271,12 @@ final class ExtensionHost implements AutoCloseable {
         buttons.add(ProjectTools.button("Enable", () -> {
             String name = list.getSelectedValue();
             if (name == null || loaded.containsKey(name)) return;
+            boolean setupSwift=name.equals("frame-swift-lsp.jar")&&ch.framedev.config.WindowsSwiftSetup.needsInstall();
             if (JOptionPane.showConfirmDialog(dialog, "Enable " + name + " in '" + profiles.active()
-                    + "'? Java plugins run with your normal account permissions. Only enable trusted code.",
+                    + "'? Java plugins run with your normal account permissions. Only enable trusted code."+(setupSwift?ch.framedev.config.WindowsSwiftSetup.NOTICE:""),
                     "Trust extension", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION) return;
             try {
-                change.accept(() -> enableExtension(name));
+                change.accept(() -> {enableExtension(name);if(setupSwift&&extensionStatus(name).equals("Enabled"))editor.setupApprovedSwift();});
 
             } catch (Exception ex) { editor.error(ex); }
         }));

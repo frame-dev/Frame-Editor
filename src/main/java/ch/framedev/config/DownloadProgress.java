@@ -14,6 +14,7 @@ public final class DownloadProgress {
         LISTENER.set(Objects.requireNonNull(listener));
         return () -> { if (previous == null) LISTENER.remove(); else LISTENER.set(previous); };
     }
+    public static Consumer<String> listener() { var listener=LISTENER.get(); return listener==null ? ignored -> {} : listener; }
     public static void phase(String text) {
         var listener = LISTENER.get();
         if (listener != null) listener.accept(text);

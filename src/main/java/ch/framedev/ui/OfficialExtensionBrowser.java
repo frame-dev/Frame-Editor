@@ -186,13 +186,14 @@ final class OfficialExtensionBrowser {
             var entry=list.getSelectedValue();if(entry==null||!install.isEnabled())return;
             String reviewedProfile=host.activeProfile();
             String reviewedDigest=entry.asset().hash();
+            boolean setupSwift=entry.metadata().id().equals("frame-swift-lsp")&&ch.framedev.config.WindowsSwiftSetup.needsInstall();
             Object[] options={"Install & Enable","Install only (disabled)","Cancel"};
             int choice=JOptionPane.showOptionDialog(dialog,
                     "Install verified official "+entry.metadata().id()+" "+entry.metadata().version()+"?\n"
                             +"Profile: "+reviewedProfile+"\nSHA-256: "+reviewedDigest+"\n"
                             +"Enabling runs Java extension code with your account privileges. Only enable trusted code.\n"
                             +"If language servers and automatic updates are enabled, all registered managed servers\n"
-                            +"will be prepared in the background. Install only keeps the extension disabled.",
+                            +"will be prepared in the background. Install only keeps the extension disabled."+(setupSwift?ch.framedev.config.WindowsSwiftSetup.NOTICE:""),
                     "Install & trust official extension",JOptionPane.DEFAULT_OPTION,JOptionPane.WARNING_MESSAGE,
                     null,options,options[0]);
             if(choice!=0&&choice!=1)return;
@@ -208,6 +209,7 @@ final class OfficialExtensionBrowser {
                     String message;
                     try{if(!dialog.isDisplayable())return;if(failure!=null)throw failure;
                         message=host.completeOfficialInstall(entry,file,enableAfterInstall,reviewedProfile,reviewedDigest);changed.run();
+                        if(setupSwift&&enableAfterInstall&&message.startsWith("Installed and enabled."))editor.setupApprovedSwift();
                     }catch(Exception problem){message="Installation failed: "+issue(problem,"Refresh, inspect Extensions, then retry.");}
                     finally{if(file!=null)try{Files.deleteIfExists(file);}catch(Exception ignored){}}
                     refreshInstalled.accept(message);
@@ -217,9 +219,10 @@ final class OfficialExtensionBrowser {
         enable.addActionListener(e->{
             var entry=list.getSelectedValue();if(entry==null||!enable.isEnabled())return;var names=locals.apply(entry);if(names.size()!=1)return;
             var local=names.getFirst();String name=local.name(),profile=host.activeProfile(),approvedDigest=local.digest();
-            if(JOptionPane.showConfirmDialog(dialog,"Enable "+name+" ("+local.version()+") in "+profile+"?\nSHA-256: "+approvedDigest+"\nJava extensions execute with your account privileges. Only enable trusted code.","Trust extension",JOptionPane.YES_NO_OPTION,JOptionPane.WARNING_MESSAGE)!=JOptionPane.YES_OPTION)return;
+            boolean setupSwift=entry.metadata().id().equals("frame-swift-lsp")&&ch.framedev.config.WindowsSwiftSetup.needsInstall();
+            if(JOptionPane.showConfirmDialog(dialog,"Enable "+name+" ("+local.version()+") in "+profile+"?\nSHA-256: "+approvedDigest+"\nJava extensions execute with your account privileges. Only enable trusted code."+(setupSwift?ch.framedev.config.WindowsSwiftSetup.NOTICE:""),"Trust extension",JOptionPane.YES_NO_OPTION,JOptionPane.WARNING_MESSAGE)!=JOptionPane.YES_OPTION)return;
             String message;
-            try{host.enableReviewedExtension(name,approvedDigest,profile);message="Extension "+host.extensionStatus(name);changed.run();}
+            try{host.enableReviewedExtension(name,approvedDigest,profile);message="Extension "+host.extensionStatus(name);changed.run();if(setupSwift&&host.extensionStatus(name).equals("Enabled"))editor.setupApprovedSwift();}
             catch(Exception error){message="Enable failed: "+issue(error,"Inspect Extensions and Extension Console; review trust before retrying.");}
             refreshInstalled.accept(message);
         });

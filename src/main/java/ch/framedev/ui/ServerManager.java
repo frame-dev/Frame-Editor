@@ -144,9 +144,10 @@ final class ServerManager {
                 List.copyOf(catalog.getOrDefault(id,List.of())),editor.languageServerPackages(id),editor.languageServerArtifacts(id));
         java.util.function.Consumer<List<InstallRequest>> installRequests=requests->{
             if(requests.isEmpty()){help.setText("No trusted enabled servers.");return;}
+            boolean installSwift = requests.stream().anyMatch(r->r.id().equals("swift")&&r.command().equals(List.of("sourcekit-lsp"))) && ch.framedev.config.WindowsSwiftSetup.needsInstall();
             if(JOptionPane.showConfirmDialog(dialog,
                     "Provision Frame-local language servers?\n"+String.join(", ",requests.stream().map(InstallRequest::id).toList())
-                    +"\nExisting explicit or system executables are preserved.",
+                    +"\nExisting explicit or system executables are preserved."+(installSwift?ch.framedev.config.WindowsSwiftSetup.NOTICE:""),
                     "Install language servers",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;
             pack.setEnabled(false);install.setEnabled(false);
             help.setText("Provisioning "+requests.size()+" language server(s)...");
@@ -164,7 +165,7 @@ final class ServerManager {
                         String status;
                         try (var progress=ch.framedev.config.DownloadProgress.observe(detail -> SwingUtilities.invokeLater(() -> {
                             if(dialog.isDisplayable()) help.setText(item.id()+": "+detail);
-                        }))) { status=provision(item); }
+                        }))) { if(installSwift&&item.id().equals("swift")&&item.command().equals(List.of("sourcekit-lsp")))ch.framedev.config.WindowsSwiftSetup.installApproved(); status=provision(item); }
                         results.add(item.id()+": "+status);
                     } catch(Exception error) {
                         failures++;

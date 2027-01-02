@@ -31,6 +31,7 @@ final class RecoveryMessage {
         Kind fallback=Kind.UNKNOWN;
         Throwable current=error;
         for(int depth=0;current!=null&&depth<8;depth++,current=current.getCause()){
+            if(current instanceof ch.framedev.config.WindowsSwiftSetup.SetupFailure safe)return safe.getMessage();
             if(current instanceof TimeoutException||current instanceof SocketTimeoutException||current instanceof HttpTimeoutException)return Kind.TIMEOUT.message;
             if(current instanceof UnknownHostException||current instanceof ConnectException||current instanceof NoRouteToHostException)return Kind.NETWORK.message;
             if(current instanceof AccessDeniedException)return Kind.ACCESS.message;

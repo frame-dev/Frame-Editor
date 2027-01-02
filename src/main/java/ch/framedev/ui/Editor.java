@@ -1001,12 +1001,34 @@ public class Editor extends JFrame {
         return new ProvisionRequest(id,java.util.List.copyOf(config.servers.get(id)),languageServerPackages(id),extensions.languageServerArtifacts(id));
     }
 
+    private boolean swiftSetupRunning;
+    void setupApprovedSwift() {
+        if(swiftSetupRunning||!languageExtensionEnabled("swift")||!config.settings.flag("languageServers")||!java.util.List.of("sourcekit-lsp").equals(config.servers.get("swift")))return;
+        if(!ch.framedev.config.WindowsSwiftSetup.needsInstall())return;
+        swiftSetupRunning=true;Object key=new Object();toolSetupStarted(key,"Swift SDK");
+        Thread.startVirtualThread(()->{
+            Exception failure=null;
+            try(var progress=ch.framedev.config.DownloadProgress.observe(detail->toolSetupProgress(key,detail))){
+                ch.framedev.config.WindowsSwiftSetup.installApproved();
+                ManagedLanguageServers.update("swift",java.util.List.of("sourcekit-lsp"),java.util.List.of(),java.util.List.of());
+                if(!LanguagePacks.installed(ManagedLanguageServers.command("swift",java.util.List.of("sourcekit-lsp"))))throw new IOException("SourceKit-LSP missing after Swift setup");
+            }catch(Exception error){failure=error;}
+            var problem=failure;SwingUtilities.invokeLater(()->{
+                swiftSetupRunning=false;toolSetupFinished(key);
+                if(!isDisplayable())return;
+                refreshLanguageSupport();
+                if(problem==null)notifyUser("Swift language server ready","Swift SDK and SourceKit-LSP installed.",false);
+                else notifyUser("Swift SDK setup failed",RecoveryMessage.describe(problem),true,"Manage servers",()->ServerManager.show(this,"swift"));
+            });
+        });
+    }
     private void queueEnabledLanguageServers() {
         extensions.provisionEnabled();
         for(String id:extensions.registeredLanguageIds())queueLanguageServer(id);
     }
 
     private void queueLanguageServer(String id) {
+        if(id.equals("swift")&&(swiftSetupRunning||ch.framedev.config.WindowsSwiftSetup.needsInstall())) return;
         var request=provisionRequest(id);
         if(request==null||provisioning.contains(request)
                 ||!ManagedLanguageServers.due(id,request.command(),request.packages(),request.artifacts()))return;

@@ -8,6 +8,7 @@
 - Remove unnecessary source and imports, preserving behavior and explicitly justified warning suppressions.
 
 ### Language tools and workbench
+- Provision the official Windows Swift SDK on explicit Swift extension or language-server installation, with WinGet progress and actionable failures; resolve nested C# and Swift projects for semantic language support.
 - Shorten isolated RubyGems installation paths on Windows to avoid legacy path-length failures; add runnable C# and Ruby acceptance projects.
 - Show actual per-download progress and transferred/total size for official extension and language-tool downloads, with explicit verification, extraction and unknown-size package-manager phases.
 - Improve managed language-server lifecycle, retry/recovery, Java semantic completion, Quick Fix and diagnostics; organize imports manually and optionally on save or paste.

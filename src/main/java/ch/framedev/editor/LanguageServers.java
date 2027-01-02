@@ -73,6 +73,7 @@ public final class LanguageServers implements AutoCloseable {
         if (file == null || command == null || command.isEmpty()) return null;
         Path workspace = root != null && file.startsWith(root) ? root : file.getParent();
         if (id.equals("java")) workspace = javaWorkspace(file, workspace);
+        if (id.equals("csharp") || id.equals("swift")) workspace = nativeProjectWorkspace(file, workspace, id);
         if (id.equals("python")) workspace = PythonInterpreters.workspace(workspace, file);
         var key = new Key(workspace, List.copyOf(command), id.equals("python") ? id : "");
         return new Document(this,
@@ -81,6 +82,24 @@ public final class LanguageServers implements AutoCloseable {
                 file.toUri().toString(), id);
     }
 
+    /** Select the nearest native package in a mixed-language workspace, but retain an explicitly opened C# solution. */
+    static Path nativeProjectWorkspace(Path file, Path workspace, String language) {
+        if(language.equals("csharp") && nativeManifest(workspace,language,true))return workspace;
+        Path parent=file.getParent();
+        for(int depth=0;parent!=null&&depth<12;depth++,parent=parent.getParent()) {
+            if(nativeManifest(parent,language,false))return parent;
+            // For a directly opened file its parent may not be the project, so look above it.
+            if(parent.equals(workspace)&&!workspace.equals(file.getParent()))break;
+        }
+        return workspace;
+    }
+    private static boolean nativeManifest(Path root,String language,boolean solutionOnly) {
+        if(root==null||!Files.isDirectory(root))return false;
+        if(language.equals("swift"))return Files.isRegularFile(root.resolve("Package.swift"));
+        try(var files=Files.list(root)){
+            return files.filter(Files::isRegularFile).anyMatch(p->{String name=p.getFileName().toString().toLowerCase(Locale.ROOT);return name.endsWith(".sln")||name.endsWith(".slnx")||(!solutionOnly&&name.endsWith(".csproj"));});
+        }catch(java.io.IOException ignored){return false;}
+    }
     // Opening a source file directly can leave the explorer inside its package or in another
     // project.
     static Path javaWorkspace(Path file, Path workspace) {

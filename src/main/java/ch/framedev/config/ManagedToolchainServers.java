@@ -421,6 +421,7 @@ public final class ManagedToolchainServers {
             Path sibling = swift.toRealPath().getParent().resolve("sourcekit-lsp" + (WINDOWS ? ".exe" : ""));
             if (Files.isExecutable(sibling)) server = sibling;
         }
+        if (server == null && WINDOWS) server = WindowsSwiftSetup.findServer();
         if (server == null && Platform.MAC && external("xcrun") != null && external("xcode-select") != null) {
             try {
                 // xcode-select -p is read-only; do not invoke the xcrun shim if no developer tools are installed.
@@ -430,10 +431,11 @@ public final class ManagedToolchainServers {
                 if (located.isAbsolute() && Files.isExecutable(located)) server = located;
             } catch (Exception ignored) {}
         }
-        if (server == null) throw new IOException("SourceKit-LSP comes with the Swift toolchain. Install Swift from https://www.swift.org/install/ (macOS: Xcode command line tools), then retry. Frame never silently installs system SDKs.");
+        if (server == null) throw new IOException("SourceKit-LSP comes with the Swift toolchain. Install Swift from https://www.swift.org/install/ (macOS: Xcode command line tools), then retry. On Windows use Install in the Language Server Manager to provision the SDK through WinGet.");
         String pin = "sourcekit-" + server + "-" + Files.getLastModifiedTime(server).toMillis();
         if (same(previous, pin)) return null;
         launcher(stage, "sourcekit-lsp", List.of(server.toString()), Map.of(), server.getParent(), List.of(server));
+        if(WINDOWS)run(stage,List.of(script(stage,"sourcekit-lsp").toString(),"--help"),Map.of(),30);
         return pin;
     }
 
