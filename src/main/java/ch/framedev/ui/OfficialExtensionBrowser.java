@@ -13,7 +13,7 @@ import java.util.List;
 /** Official, checksum-verified extension discovery. Nothing is installed or enabled merely by browsing. */
 final class OfficialExtensionBrowser {
     static void show(Editor editor,ExtensionHost host,Path directory,Runnable changed){
-        show(editor,host,directory,changed,()->OfficialExtensionUpdates.catalog(directory));
+        show(editor,host,directory,changed,()->OfficialExtensionUpdates.catalog(directory),OfficialExtensionUpdates::stageReviewedDependency);
     }
     static String rowText(String id,String available,String installed,String state){return id+"  |  "+(installed==null?"Release "+available:"Installed "+installed+" | Release "+available)+"  |  "+state;}
     @FunctionalInterface interface Catalog { List<OfficialExtensionUpdates.Indexed> load()throws Exception; }
@@ -33,7 +33,7 @@ final class OfficialExtensionBrowser {
                 if(!Files.isRegularFile(path,LinkOption.NOFOLLOW_LINKS)&&!linked)continue;
                 ExtensionMetadata metadata=null;String problem=null,digest=null;
                 if(linked)problem="Linked JAR; manage its source manually.";
-                else try{metadata=ExtensionMetadata.read(path);ExtensionHost.checkJar(path);if(official!=null)digest=ExtensionHost.digest(path);}catch(IOException error){problem="Invalid or unreadable Frame JAR/metadata; inspect or replace the file manually.";}
+                else try{metadata=ExtensionMetadata.read(path);ExtensionHost.checkJar(path);if((metadata!=null||official!=null)&&Files.size(path)<=256L*1024*1024)digest=ExtensionHost.digest(path);}catch(IOException error){problem="Invalid or unreadable Frame JAR/metadata; inspect or replace the file manually.";}
                 var local=new Local(name,metadata,problem,official!=null,linked,digest);
                 var identities=new LinkedHashSet<String>();if(official!=null)identities.add(official);if(metadata!=null)identities.add(metadata.id());
                 for(String id:identities)result.computeIfAbsent(id,ignored->new ArrayList<>()).add(local);
@@ -95,6 +95,11 @@ final class OfficialExtensionBrowser {
         }
         return List.copyOf(statuses);
     }
+    private static boolean requiresDependencyPlan(ExtensionMetadata root,String profile,List<OfficialExtensionUpdates.Indexed> catalog,Map<String,List<Local>> installed,java.util.function.Function<String,String> state){
+        if(root==null||root.dependencies().stream().noneMatch(d->!d.optional()))return false;
+        var plan=ExtensionDependencyPlan.build(root,profile,false,catalog,installed,state);
+        return !plan.blockers().isEmpty()||plan.applicable();
+    }
     private static String normalize(String text){return text.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+"," ").strip();}
     private static String issue(Exception error,String next){
         String message=Objects.toString(error.getMessage(),error.getClass().getSimpleName()).replaceAll("[\\p{Cntrl}]+"," ").strip();
@@ -102,6 +107,9 @@ final class OfficialExtensionBrowser {
         return message+"  |  "+next;
     }
     static void show(Editor editor,ExtensionHost host,Path directory,Runnable changed,Catalog catalog){
+        show(editor,host,directory,changed,catalog,OfficialExtensionUpdates::stageReviewedDependency);
+    }
+    static void show(Editor editor,ExtensionHost host,Path directory,Runnable changed,Catalog catalog,ExtensionDependencyExecutor.StageProvider stageProvider){
         var dialog=new JDialog(editor,"Official Extension Browser",true);
         var model=new DefaultListModel<OfficialExtensionUpdates.Indexed>();
         var list=new JList<>(model);list.setName("officialExtensionList");list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
@@ -115,8 +123,8 @@ final class OfficialExtensionBrowser {
         var detail=new JTextArea(9,40);detail.setName("officialExtensionDetail");detail.setEditable(false);detail.setLineWrap(true);detail.setWrapStyleWord(true);detail.setMargin(new Insets(px(8),px(10),px(8),px(10)));
         var values=new ArrayList<OfficialExtensionUpdates.Indexed>();var installed=new HashMap<String,List<Local>>();
         var busy=new boolean[]{false};var catalogFresh=new boolean[]{false};var inventoryReady=new boolean[]{false};
-        JButton install=new JButton("Install & Enable"),enable=new JButton("Enable in profile"),uninstall=new JButton("Uninstall"),reload=new JButton("Refresh");
-        install.setName("officialInstall");enable.setName("officialEnable");uninstall.setName("officialUninstall");reload.setName("officialRefresh");
+        JButton install=new JButton("Install & Enable"),enable=new JButton("Enable in profile"),uninstall=new JButton("Uninstall"),reload=new JButton("Refresh"),planButton=new JButton("Review dependencies");
+        install.setName("officialInstall");enable.setName("officialEnable");uninstall.setName("officialUninstall");reload.setName("officialRefresh");planButton.setName("officialDependencyPlan");
         java.util.function.Function<OfficialExtensionUpdates.Indexed,List<Local>> locals=entry->installed.getOrDefault(entry.metadata().id(),List.of());
         java.util.function.Function<List<Local>,String> profileState=names->names.isEmpty()?"Available":names.size()>1?"Multiple installed":host.extensionStatus(names.getFirst().name());
         java.util.function.Function<OfficialExtensionUpdates.Indexed,String> state=entry->{
@@ -141,11 +149,12 @@ final class OfficialExtensionBrowser {
             var local=names.size()==1?names.getFirst():null;
             boolean compatible=selected!=null&&selected.metadata().compatible(ExtensionMetadata.frameVersion(),ExtensionMetadata.API);
             boolean ready=!busy[0]&&inventoryReady[0];
-            boolean missing=selected!=null&&dependencyStatus(selected.metadata(),installed,host::extensionStatus).stream().anyMatch(DependencyStatus::blocking);
-            boolean localMissing=local!=null&&dependencyStatus(local.metadata(),installed,host::extensionStatus).stream().anyMatch(DependencyStatus::blocking);
+            boolean missing=selected!=null&&compatible&&requiresDependencyPlan(selected.metadata(),host.activeProfile(),values,installed,host::extensionStatus);
+            boolean localMissing=local!=null&&local.compatible()&&requiresDependencyPlan(local.metadata(),host.activeProfile(),values,installed,host::extensionStatus);
             install.setEnabled(ready&&catalogFresh[0]&&compatible&&names.isEmpty()&&!missing);
             enable.setEnabled(ready&&local!=null&&local.manageable()&&local.compatible()&&local.digest()!=null&&!localMissing&&!profileState.apply(names).equals("Enabled"));
             uninstall.setEnabled(ready&&local!=null&&local.manageable());
+            planButton.setEnabled(ready&&catalogFresh[0]&&selected!=null&&(!selected.metadata().dependencies().isEmpty()||local!=null&&local.metadata()!=null&&!local.metadata().dependencies().isEmpty()));
             reload.setEnabled(!busy[0]);
             if(selected==null){detail.setText(values.isEmpty()?"No verified catalog loaded. Select Refresh to retry.":"No matches. Change search or filter.");return;}
             var m=selected.metadata();
@@ -153,7 +162,7 @@ final class OfficialExtensionBrowser {
             if(!m.description().isEmpty())text.append("\n").append(m.description());
             if(inventoryReady[0]){var deps=dependencyStatus(m,installed,host::extensionStatus);
                 if(deps.isEmpty())text.append("\nExtension dependencies: None declared");else for(var dep:deps)text.append("\n").append(dep.display());
-                if(missing)text.append("\nMissing dependency: install and review required extensions separately before this release can be installed or enabled.");
+                if(missing)text.append("\nMissing dependency: Review dependencies to select and approve required actions before installing or enabling this release.");
                 if(localMissing){text.append("\nInstalled release requires dependencies:");for(var dep:dependencyStatus(local.metadata(),installed,host::extensionStatus))text.append("\n").append(dep.display());}
             }
             if(!catalogFresh[0])text.append("\nCatalog is stale. Refresh before installing.");
@@ -233,6 +242,35 @@ final class OfficialExtensionBrowser {
                 });
             });
         });
+        planButton.addActionListener(e->{
+            var selected=list.getSelectedValue();if(selected==null||!planButton.isEnabled())return;
+            var names=locals.apply(selected);var local=names.size()==1?names.getFirst():null;
+            ExtensionMetadata root=selected.metadata();
+            if(local!=null&&local.metadata()!=null&&!local.metadata().equals(root)){
+                Object[] options={"Installed "+local.version(),"Catalog release "+root.version(),"Cancel"};
+                int choice=JOptionPane.showOptionDialog(dialog,"Which extension version should the dependency plan satisfy?","Choose dependency target",JOptionPane.DEFAULT_OPTION,JOptionPane.QUESTION_MESSAGE,null,options,options[0]);
+                if(choice!=0&&choice!=1)return;if(choice==0)root=local.metadata();
+            }
+            var target=root;var catalogSnapshot=List.copyOf(values);var inventorySnapshot=Map.copyOf(installed);String reviewedProfile=host.activeProfile();String profileHash;
+            try{profileHash=ExtensionDependencyExecutor.profileFingerprint(directory);}catch(IOException failure){status.setText("Cannot review dependencies: "+issue(failure,"Refresh and retry."));return;}
+            var plan=ExtensionDependencyReview.show(dialog,optional->ExtensionDependencyPlan.build(target,reviewedProfile,optional,catalogSnapshot,inventorySnapshot,host::extensionStatus));
+            if(plan==null)return;
+            busy[0]=true;status.setText("Staging approved dependency artifacts...");select.run();
+            Thread.startVirtualThread(()->{
+                Map<String,Path> staged=Map.of();Exception error=null;
+                try(var progress=ch.framedev.config.DownloadProgress.observe(progressText->SwingUtilities.invokeLater(()->{if(dialog.isDisplayable())status.setText(progressText);}))){
+                    staged=ExtensionDependencyExecutor.stage(directory,plan,stageProvider);
+                }catch(Exception problem){error=problem;}
+                var files=staged;var failure=error;
+                SwingUtilities.invokeLater(()->{
+                    if(!dialog.isDisplayable()){ExtensionDependencyExecutor.cleanup(files);return;}
+                    String message;
+                    if(failure!=null){ExtensionDependencyExecutor.cleanup(files);message="No dependency changes applied: "+issue(failure,"Refresh and review again.");}
+                    else {var result=ExtensionDependencyExecutor.apply(host,directory,target,catalogSnapshot,plan,profileHash,files);message=result.report();changed.run();}
+                    refreshInstalled.accept(message);
+                });
+            });
+        });
         install.addActionListener(e->{
             var entry=list.getSelectedValue();if(entry==null||!install.isEnabled())return;
             String reviewedProfile=host.activeProfile();
@@ -298,8 +336,8 @@ final class OfficialExtensionBrowser {
         footer.add(new JScrollPane(detail),BorderLayout.NORTH);
         status.setBorder(BorderFactory.createEmptyBorder(px(2),px(2),px(2),px(2)));
         footer.add(status,BorderLayout.CENTER);
-        var actions=new JPanel(new java.awt.GridLayout(1,4,px(7),0));
-        actions.add(install);actions.add(enable);actions.add(uninstall);
+        var actions=new JPanel(new java.awt.GridLayout(0,3,px(7),px(4)));
+        actions.add(install);actions.add(enable);actions.add(uninstall);actions.add(planButton);
         var close=new JButton("Close");close.addActionListener(e->dialog.dispose());actions.add(close);
         footer.add(actions,BorderLayout.SOUTH);
         var page=new JPanel(new BorderLayout(0,px(10)));

@@ -113,6 +113,20 @@ final class OfficialExtensionUpdates {
         }catch(Exception error){Files.deleteIfExists(staged);throw error;}
     }
 
+    /** A dependency update must retain the existing official provenance rule, not trust a filename alone. */
+    static boolean knownOfficialDigest(String identity,String digest,List<Release> history){
+        return identity!=null&&digest!=null&&history.stream().flatMap(r->r.assets().values().stream())
+                .anyMatch(asset->identity.equals(identity(asset.name()))&&digest.equals(asset.hash()));
+    }
+    static Path stageReviewedDependency(Path directory,ExtensionDependencyPlan.Step step)throws Exception{
+        if(step.action()==ExtensionDependencyPlan.Action.UPDATE){
+            var releases=new ArrayList<Release>();
+            for(var item:json(API+"?per_page=100").getAsJsonArray()){var release=parseRelease(item.getAsJsonObject());if(release!=null)releases.add(release);}
+            if(!knownOfficialDigest(step.id(),step.installed().digest(),releases))throw new IOException("Installed dependency is not a known verified official release: "+step.name());
+            if(!ExtensionHost.digest(directory.resolve(step.name())).equals(step.installed().digest()))throw new IOException("Installed dependency changed before staging: "+step.name());
+        }
+        return stageInstall(directory,step.candidate());
+    }
     static List<Update> plan(Map<String,String> installed,Release latest,List<Release> history){
         var result=new ArrayList<Update>();
         installed.forEach((name,hash)->{
@@ -125,6 +139,13 @@ final class OfficialExtensionUpdates {
         return result;
     }
 
+    /** Dependency-sensitive replacements require an explicit reviewed dependency/version workflow. */
+    static boolean automaticDependencySafe(ExtensionMetadata candidate,Collection<ExtensionMetadata> installed){
+        if(candidate.dependencies().stream().anyMatch(d->!d.optional()))return false;
+        for(var other:installed)if(!other.id().equals(candidate.id()))for(var dependency:other.dependencies())
+            if(!dependency.optional()&&dependency.id().equals(candidate.id())&&!dependency.accepts(candidate.version()))return false;
+        return true;
+    }
     static List<Staged> discover(Path directory) throws Exception {
         var installed=new LinkedHashMap<String,String>();
         try(var paths=Files.list(directory)){
@@ -132,6 +153,7 @@ final class OfficialExtensionUpdates {
                 installed.put(path.getFileName().toString(),ExtensionHost.digest(path));
         }
         if(installed.isEmpty())return List.of();
+        var installedMetadata=OfficialExtensionBrowser.installedSnapshot(directory).values().stream().flatMap(List::stream).map(OfficialExtensionBrowser.Local::metadata).filter(Objects::nonNull).distinct().toList();
         List<Release> history=new ArrayList<>();
         for(var item:json(API+"?per_page=100").getAsJsonArray()){
             var release=parseRelease(item.getAsJsonObject());if(release!=null)history.add(release);
@@ -158,7 +180,7 @@ final class OfficialExtensionUpdates {
                 for(var name:List.copyOf(pending.keySet())){
                     var candidate=index.get(identity(name));
                     if(candidate==null)continue;
-                    if(!newerCompatible(candidate,ExtensionMetadata.read(directory.resolve(name)),ExtensionMetadata.frameVersion()))continue;
+                    if(!newerCompatible(candidate,ExtensionMetadata.read(directory.resolve(name)),ExtensionMetadata.frameVersion())||!automaticDependencySafe(candidate.metadata(),installedMetadata))continue;
                     updates.add(new Update(name,pending.remove(name),candidate.asset()));
                     expected.put(name,candidate.metadata());
                 }

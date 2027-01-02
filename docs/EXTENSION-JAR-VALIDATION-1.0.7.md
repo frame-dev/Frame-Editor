@@ -11,7 +11,7 @@ dependencies=example.core:1.0.0:2.0.0;example.tools:2.1.0:3.0.0
 optionalDependencies=example.theme:1.0.0:2.0.0
 ```
 
-Invalid, self-referencing, duplicate and reversed ranges are rejected. Static validation reports declarations, not availability; installation does not silently install or update dependencies. Catalog resolution, cycles, explicit installation/update planning and optional dependency handling remain subsequent roadmap work (3.2).
+Invalid, self-referencing, duplicate and reversed ranges are rejected. Static validation reports declarations, not availability; installation does not silently install or update dependencies. For catalog resolution, cycles, explicit installation/update planning and optional dependency handling, use the [reviewed dependency planner](EXTENSION-DEPENDENCIES-1.0.7.md) (3.2). Static inspection itself does not install or enable dependencies.
 
 ## Native verification
 

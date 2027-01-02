@@ -370,6 +370,19 @@ final class ExtensionHost implements AutoCloseable {
         return profiles == null ? Map.of() : profiles.enabled();
     }
 
+    /** A declared required dependency must be a unique, compatible and actually loaded verified version. */
+    private String requiredDependencyFailure(ExtensionMetadata metadata,Map<String,ExtensionMetadata> verifiedMetadata){
+        if(metadata==null)return null;
+        for(var dependency:metadata.dependencies())if(!dependency.optional()){
+            var names=verifiedMetadata.entrySet().stream().filter(e->e.getValue()!=null&&dependency.id().equals(e.getValue().id())).toList();
+            if(names.isEmpty())return "Required dependency not enabled/trusted: "+dependency.range();
+            if(names.size()!=1)return "Duplicate trusted dependency identity: "+dependency.id();
+            var item=names.getFirst();var other=item.getValue();
+            if(!dependency.accepts(other.version())||!other.compatible(ExtensionMetadata.frameVersion(),ExtensionMetadata.API))return "Required dependency incompatible: "+dependency.range()+"; found "+other.version();
+            if(!loaded.containsKey(item.getKey()))return "Required dependency not active: "+dependency.range();
+        }
+        return null;
+    }
     /** Apply only the trust manifest of the selected profile, keeping unchanged extensions live. */
     private void reconcile() {
         if(developer.enabled()&&!Objects.equals(developer.profile(),profiles.active()))endDeveloperMode();
@@ -394,34 +407,45 @@ final class ExtensionHost implements AutoCloseable {
                 changed = true;
             }
         }
-        for (var entry : verified.entrySet()) {
-            String name = entry.getKey();
-            if (loaded.containsKey(name)) continue;
-            if (Objects.equals(failedHashes.get(name), entry.getValue())) {
-                failures.add(name);
-                continue;
-            }
-            try {
-                var metadata=ExtensionMetadata.read(directory.resolve(name));
+        var verifiedMetadata=new LinkedHashMap<String,ExtensionMetadata>();
+        for(String name:verified.keySet())try{verifiedMetadata.put(name,ExtensionMetadata.read(directory.resolve(name)));}
+        catch(IOException ex){/* Invalid metadata is reported by the authoritative activation check below. */}
+        // A disabled/removed or re-versioned dependency invalidates already loaded dependents.
+        // Iterate so transitive dependents are unloaded without executing any new code.
+        boolean removed;
+        do{removed=false;for(String name:List.copyOf(loaded.keySet())){
+            if(Objects.equals(name,developer.activeName()))continue;
+            String problem=requiredDependencyFailure(verifiedMetadata.get(name),verifiedMetadata);
+            if(problem!=null){unload(name);changed=true;removed=true;}
+        }}while(removed);
+        var pending=new LinkedHashMap<>(verified);boolean progress;
+        do {
+            progress=false;
+            for(var entry:List.copyOf(pending.entrySet())){
+                String name=entry.getKey();
+                if(loaded.containsKey(name)){pending.remove(name);continue;}
+                if(Objects.equals(failedHashes.get(name),entry.getValue())){failures.add(name);pending.remove(name);continue;}
+                var metadata=verifiedMetadata.get(name);
                 if(metadata!=null&&!metadata.compatible(ExtensionMetadata.frameVersion(),ExtensionMetadata.API)){
-                    failedHashes.put(name,entry.getValue());
-                    activationFailures.put(name,metadata.incompatibility());
-                    newlyIncompatible.add(name+": "+metadata.incompatibility());
-                    failures.add(name);continue;
+                    failedHashes.put(name,entry.getValue());activationFailures.put(name,metadata.incompatibility());
+                    newlyIncompatible.add(name+": "+metadata.incompatibility());failures.add(name);pending.remove(name);continue;
                 }
-                activateInternal(directory.resolve(name));
-                trustedLoaded.put(name, entry.getValue());
-                failedHashes.remove(name);
-                activationFailures.remove(name);
-                changed = true;
-            } catch (Exception | LinkageError | ServiceConfigurationError | AssertionError ex) {
-                rethrowFatal(ex);
-                failedHashes.put(name, entry.getValue());
-                activationFailures.put(name, failureMessage(ex));
-                newlyFailed.add(name + ": " + failureMessage(ex));
-                LOG.log(java.util.logging.Level.WARNING, "Extension activation failed: " + name, ex);
-                failures.add(name);
+                // Wait for pending prerequisites. A cycle/missing dependency leaves the entry disabled rather than running uncertain code.
+                if(requiredDependencyFailure(metadata,verifiedMetadata)!=null)continue;
+                try{
+                    activateInternal(directory.resolve(name));trustedLoaded.put(name,entry.getValue());
+                    failedHashes.remove(name);activationFailures.remove(name);changed=true;progress=true;
+                }catch(Exception|LinkageError|ServiceConfigurationError|AssertionError ex){
+                    rethrowFatal(ex);failedHashes.put(name,entry.getValue());activationFailures.put(name,failureMessage(ex));
+                    newlyFailed.add(name+": "+failureMessage(ex));LOG.log(java.util.logging.Level.WARNING,"Extension activation failed: "+name,ex);failures.add(name);
+                }
+                pending.remove(name);
             }
+        }while(progress&&!pending.isEmpty());
+        for(String name:pending.keySet()){
+            String problem=Objects.toString(requiredDependencyFailure(verifiedMetadata.get(name),verifiedMetadata),"Required dependencies unavailable");
+            if(!Objects.equals(activationFailures.put(name,problem),problem))newlyFailed.add(name+": "+problem);
+            failures.add(name); // Dependency readiness may change: do not cache as a failed artifact hash.
         }
         if (changed) {
             applyLanguages();
