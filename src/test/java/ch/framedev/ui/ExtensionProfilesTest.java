@@ -308,8 +308,43 @@ class ExtensionProfilesTest {
         });
         SwingUtilities.invokeAndWait(check);check.get();
     }
+    @Test void rejectsTamperedStageAfterProviderShutdownAndRetainsPreviousActivation(@TempDir Path root)throws Exception{
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        Assumptions.assumeTrue(ToolProvider.getSystemJavaCompiler()!=null);
+        Path dir=Files.createDirectory(root.resolve("extensions"));
+        String name="frame-python-lsp-1.0-SNAPSHOT.jar";
+        Path old=buildUpdateFixture(root,dir.resolve(name),"old",false,
+                "public void close(){String p=System.getProperty(\"frame.test.update.stage\"); if(p!=null)try{java.nio.file.Files.writeString(java.nio.file.Path.of(p),\"changed\",java.nio.file.StandardOpenOption.APPEND);}catch(java.io.IOException ex){throw new RuntimeException(ex);}}");
+        Path next=buildUpdateFixture(root,root.resolve("new.tmp"),"new",false);
+        String oldHash=ExtensionHost.digest(old),nextHash=ExtensionHost.digest(next);
+        var candidate=new OfficialExtensionUpdates.Staged(new OfficialExtensionUpdates.Update(name,oldHash,
+               new OfficialExtensionUpdates.Asset(name,nextHash,java.net.URI.create("https://example.invalid/new"))),next);
+        assertFalse(OfficialExtensionUpdates.compatibleUpdate(old,next,new OfficialExtensionUpdates.Asset("frame-go-lsp-1.0-SNAPSHOT.jar",nextHash,java.net.URI.create("https://example.invalid/wrong"))));
+        FutureTask<Void> check=new FutureTask<>(()->{
+            var editor=new Editor(new String[0]);editor.config.settings.data().put("autoUpdateExtensions",false);
+            try(var host=new ExtensionHost(editor,dir)){
+                host.start();host.enableExtension(name);
+                assertEquals("Enabled",host.extensionStatus(name));
+                System.setProperty("frame.test.update.stage",next.toString());
+                try{assertThrows(java.io.IOException.class,()->host.applyOfficialUpdate(candidate));}
+                finally{System.clearProperty("frame.test.update.stage");}
+                assertNotEquals(nextHash,ExtensionHost.digest(next),"Fixture must actually change staged bytes during shutdown");
+                assertEquals(oldHash,ExtensionHost.digest(old));
+                assertEquals(oldHash,ExtensionProfiles.open(dir).enabled().get(name));
+                assertEquals("Enabled",host.extensionStatus(name));
+                editor.open(null);editor.actions.get("extension.updatefixture.hello").actionPerformed(null);
+                assertEquals("old",editor.current().area.getText());
+                try(var files=Files.list(dir)){assertFalse(files.anyMatch(p->p.getFileName().toString().startsWith(".official-backup-")));}
+            }finally{editor.dispose();}
+            return null;
+        });SwingUtilities.invokeAndWait(check);check.get();
+    }
+
     private static Path buildUpdateFixture(Path root,Path output,String marker,boolean fail)throws Exception{
-        Path source=Files.writeString(root.resolve("UpdateFixture.java"),"package sample; import ch.framedev.extensions.*; public class UpdateFixture implements FrameExtension {public String id(){return \"updatefixture\";} public String name(){return \"Update fixture\";} public void activate(ExtensionContext c){"+(fail?"throw new IllegalStateException(\"bad update\");":"c.registerCommand(\"hello\",\"Hello\",()->c.replaceSelection(\""+marker+"\"));")+"}}");
+        return buildUpdateFixture(root,output,marker,fail,"");
+    }
+    private static Path buildUpdateFixture(Path root,Path output,String marker,boolean fail,String closeMethod)throws Exception{
+        Path source=Files.writeString(root.resolve("UpdateFixture.java"),"package sample; import ch.framedev.extensions.*; public class UpdateFixture implements FrameExtension {public String id(){return \"updatefixture\";} public String name(){return \"Update fixture\";} public void activate(ExtensionContext c){"+(fail?"throw new IllegalStateException(\"bad update\");":"c.registerCommand(\"hello\",\"Hello\",()->c.replaceSelection(\""+marker+"\"));")+"}"+closeMethod+"}");
         Path classes=Files.createDirectory(root.resolve("classes-"+marker));
         assertEquals(0,ToolProvider.getSystemJavaCompiler().run(null,null,null,"--release","25","-cp",System.getProperty("java.class.path"),"-d",classes.toString(),source.toString()));
         try(var jar=new JarOutputStream(Files.newOutputStream(output))){

@@ -212,27 +212,45 @@ final class ExtensionHost implements AutoCloseable {
         var update=staged.update();String name=update.name();
         if(!OfficialExtensionUpdates.officialName(name))throw new IOException("Not an official extension artifact");
         Path current=directory.resolve(name);
-        if(!Files.isRegularFile(current)||!digest(current).equals(update.oldHash()))throw new IOException("Installed extension changed while checking updates");
+        if(!matchesOrdinaryFile(current,update.oldHash()))throw new IOException("Installed extension changed while checking updates");
         OfficialExtensionUpdates.verify(staged.file(),update.asset().hash());
         if(!OfficialExtensionUpdates.compatibleUpdate(current,staged.file(),update.asset()))throw new IOException("Extension update is incompatible or identity/version does not match");
         Path backup=Files.createTempFile(directory,".official-backup-",".tmp");
-        Files.copy(current,backup,StandardCopyOption.REPLACE_EXISTING);
-        Set<String> migrated=Set.of();boolean retainBackup=false;
-        boolean activeTrusted=update.oldHash().equals(enabled().get(name));
+        Set<String> migrated=Set.of();boolean retainBackup=false,replaced=false;
+        boolean activeTrusted=update.oldHash().equals(enabled().get(name)),wasLoaded=loaded.containsKey(name);
         try{
-            unload(name);replaceFile(staged.file(),current);
+            Files.copy(current,backup,StandardCopyOption.REPLACE_EXISTING);
+            if(!matchesOrdinaryFile(backup,update.oldHash()))throw new IOException("Installed extension changed during backup");
+            unload(name);
+            // Extension shutdown may execute provider code; another window may also
+            // replace files. Revalidate both paths after unloading, before replacement.
+            if(!matchesOrdinaryFile(current,update.oldHash()))throw new IOException("Installed extension changed during shutdown");
+            OfficialExtensionUpdates.verify(staged.file(),update.asset().hash());
+            replaceFile(staged.file(),current);replaced=true;
             migrated=profiles.replaceVerifiedDigest(name,update.oldHash(),update.asset().hash(),null);
             failedHashes.remove(name);activationFailures.remove(name);reconcile();
             if(activeTrusted&&!loaded.containsKey(name))throw new IOException("Updated extension failed activation");
         }catch(Exception failure){
             try{
-                unload(name);Files.copy(backup,current,StandardCopyOption.REPLACE_EXISTING);
-                profiles.replaceVerifiedDigest(name,update.asset().hash(),update.oldHash(),migrated);
+                if(replaced){
+                    unload(name);
+                    if(!matchesOrdinaryFile(current,update.asset().hash()))
+                        throw new IOException("Installed path changed during update; refusing to overwrite it");
+                    Files.copy(backup,current,StandardCopyOption.REPLACE_EXISTING);
+                    profiles.replaceVerifiedDigest(name,update.asset().hash(),update.oldHash(),migrated);
+                }else if(!matchesOrdinaryFile(current,update.oldHash())){
+                    throw new IOException("Original extension path changed; refusing to overwrite it");
+                }
                 failedHashes.remove(name);activationFailures.remove(name);reconcile();
+                if(wasLoaded&&!loaded.containsKey(name))throw new IOException("Previous extension could not be reactivated");
             }catch(Exception rollback){retainBackup=true;failure.addSuppressed(rollback);throw new IOException("Extension update rollback needs attention: "+backup,failure);}
             throw failure;
         }finally{if(!retainBackup)discardStage(backup);}
     }
+    private static boolean matchesOrdinaryFile(Path path,String hash)throws IOException{
+        return Files.isRegularFile(path,LinkOption.NOFOLLOW_LINKS)&&digest(path).equals(hash);
+    }
+
     private static void replaceFile(Path source,Path destination)throws IOException{
         try{Files.move(source,destination,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);}
         catch(AtomicMoveNotSupportedException ex){Files.move(source,destination,StandardCopyOption.REPLACE_EXISTING);}
@@ -1030,7 +1048,7 @@ final class ExtensionHost implements AutoCloseable {
             Files.move(current,backup,StandardCopyOption.REPLACE_EXISTING);replaced=true;
             profiles.removeEverywhere(name);
         }catch(IOException failure){
-            if(replaced)try{Files.move(backup,current,StandardCopyOption.REPLACE_EXISTING);replaced=false;}catch(IOException rollback){failure.addSuppressed(rollback);throw new IOException("Extension uninstall rollback needs attention: "+backup,failure);}
+            if(replaced)try{Files.move(backup,current);replaced=false;}catch(IOException rollback){failure.addSuppressed(rollback);throw new IOException("Extension uninstall rollback needs attention: "+backup,failure);}
             reconcile();throw failure;
         }finally{if(!replaced)Files.deleteIfExists(backup);}
         failedHashes.remove(name);activationFailures.remove(name);

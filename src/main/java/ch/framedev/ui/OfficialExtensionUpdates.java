@@ -219,6 +219,10 @@ final class OfficialExtensionUpdates {
         throw new IOException("No compatible indexed official release is published yet");
     }
     static boolean compatibleUpdate(Path old,Path next,Asset asset)throws IOException{
+        String identity=identity(old.getFileName().toString());
+        if(identity==null || !identity.equals(identity(asset.name()))
+                || !Files.isRegularFile(old,LinkOption.NOFOLLOW_LINKS)
+                || !Files.isRegularFile(next,LinkOption.NOFOLLOW_LINKS))return false;
         var previous=ExtensionMetadata.read(old);
         var metadata=ExtensionMetadata.read(next);
         if(metadata==null)return previous==null&&asset.name().endsWith("-1.0-SNAPSHOT.jar");
@@ -227,6 +231,7 @@ final class OfficialExtensionUpdates {
         return previous==null||previous.id().equals(metadata.id())&&ExtensionMetadata.compare(metadata.version(),previous.version())>0;
     }
     static void verify(Path file,String hash)throws IOException{
+        if(!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS))throw new IOException("Official extension stage is not an ordinary file");
         if(!ExtensionHost.digest(file).equals(hash))throw new IOException("Official extension checksum mismatch");
         ExtensionHost.checkJar(file);
     }

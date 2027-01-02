@@ -145,6 +145,23 @@ class OfficialExtensionBrowserTest {
      return null;
    });SwingUtilities.invokeAndWait(task);task.get();
  }
+ @Test void installationWithoutPriorTrustStillRejectsConcurrentManifestChange(@TempDir Path dir)throws Exception{
+   Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+   String name="frame-python-lsp.jar";
+   Path staged=fixtureJar(dir.resolve("staged.tmp"),"frame-python-lsp","1.1.0","1.0.2");
+   String hash=ExtensionHost.digest(staged);
+   var candidate=new OfficialExtensionUpdates.Indexed(ExtensionMetadata.read(staged),new OfficialExtensionUpdates.Asset(name,hash,URI.create("https://example.invalid/staged")));
+   var task=new FutureTask<Void>(()->{
+     var editor=new Editor(new String[0]);try(var host=new ExtensionHost(editor,dir)){
+       host.start();assertTrue(ExtensionProfiles.open(dir).enabled().isEmpty());
+       var other=ExtensionProfiles.open(dir);other.enable(name,hash);
+       assertThrows(java.io.IOException.class,()->host.installOfficial(candidate,staged));
+       assertFalse(Files.exists(dir.resolve(name)),"Stale no-op trust removal cannot leave a newly trusted JAR installed");
+       assertEquals(hash,ExtensionProfiles.open(dir).enabled().get(name),"Concurrent approval record must not be overwritten");
+     }finally{editor.dispose();}
+     return null;
+   });SwingUtilities.invokeAndWait(task);task.get();
+ }
  @Test void installationRollsBackWhenAnotherWindowChangesTrust(@TempDir Path dir)throws Exception{
    Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
    String name="frame-python-lsp.jar";

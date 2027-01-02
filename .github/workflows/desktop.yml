@@ -144,6 +144,10 @@ jobs:
           gh api 'repos/frame-dev/Frame-Editor/releases?per_page=100' > "$metadata"
           python3 -c 'import json,sys; data=json.load(open(sys.argv[1])); assert isinstance(data,list) and data' "$metadata"
           printf 'FRAME_TEST_OFFICIAL_RELEASES_JSON=%s\n' "$metadata" >> "$GITHUB_ENV"
+      - name: Stage pinned published legacy extension upgrade fixtures
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -B scripts/stage_legacy_extension_update.py
       - if: runner.os == 'Linux'
         env:
           FRAME_REQUIRE_NATIVE_KEYS: 'true'
@@ -152,9 +156,9 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y xvfb xauth zip g++ gdb cmake openbox x11-utils
           fi
-          xvfb-run -a -s '-screen 0 1440x1000x24' bash scripts/with-test-window-manager mvn -B -Pdesktop "-Dframe.build.number=${{ env.FRAME_PACKAGE_BUILD }}" -Dframe.live.extension.activation=true -Dframe.live.managed.tools=true -Dframe.live.catalog=true -Dframe.live.xml=true install
+          xvfb-run -a -s '-screen 0 1440x1000x24' bash scripts/with-test-window-manager mvn -B -Pdesktop "-Dframe.build.number=${{ env.FRAME_PACKAGE_BUILD }}" -Dframe.live.extension.activation=true -Dframe.live.managed.tools=true -Dframe.live.catalog=true -Dframe.live.xml=true "-Dframe.live.update.dir=${{ env.FRAME_LEGACY_UPDATE_OLD }}" "-Dframe.live.update.next.dir=${{ env.FRAME_LEGACY_UPDATE_NEXT }}" -Dframe.test.local=true install
       - if: runner.os != 'Linux'
-        run: mvn -B -Pdesktop "-Dframe.build.number=${{ env.FRAME_PACKAGE_BUILD }}" "-Dframe.live.extension.activation=true" "-Dframe.live.managed.tools=true" "-Dframe.live.xml=true" install
+        run: mvn -B -Pdesktop "-Dframe.build.number=${{ env.FRAME_PACKAGE_BUILD }}" "-Dframe.live.extension.activation=true" "-Dframe.live.managed.tools=true" "-Dframe.live.xml=true" "-Dframe.live.update.dir=${{ env.FRAME_LEGACY_UPDATE_OLD }}" "-Dframe.live.update.next.dir=${{ env.FRAME_LEGACY_UPDATE_NEXT }}" "-Dframe.test.local=true" install
       - name: Verify force-refresh against isolated dependency caches
         if: runner.os == 'Linux'
         run: python -B scripts/test_dependency_repair.py

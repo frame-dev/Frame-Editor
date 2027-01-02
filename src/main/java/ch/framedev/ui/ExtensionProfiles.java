@@ -195,14 +195,14 @@ final class ExtensionProfiles {
                 enabled.put(jar,newHash);changed.add(profile);
             }
         });
-        if(!changed.isEmpty())commit(active,next);
+        if(!changed.isEmpty())commit(active,next);else checkCurrent();
         return Set.copyOf(changed);
     }
 
     void removeEverywhere(String jar)throws IOException{
         var next=copy();boolean changed=false;
         for(var enabled:next.values())changed|=enabled.remove(jar)!=null;
-        if(changed)commit(active,next);
+        if(changed)commit(active,next);else checkCurrent();
     }
 
     private void commit(String newActive, Map<String, Map<String, String>> next) throws IOException {
