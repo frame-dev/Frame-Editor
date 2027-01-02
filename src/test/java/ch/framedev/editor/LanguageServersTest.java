@@ -304,6 +304,13 @@ class LanguageServersTest {
                     if (!found) Thread.sleep(1000);
                 }
                 assertTrue(found, "Real JDT LS did not suggest " + scenario[2]);
+                assertTrue(doc.supports(LanguageServers.SemanticOperation.COMPLETION),"Real JDT LS must advertise completion");
+                var guarded=new LinkedBlockingQueue<List<org.eclipse.lsp4j.CompletionItem>>();
+                doc.request(scenario[0],new Position(0,caret),guarded::add);
+                var guardedItems=guarded.poll(20,TimeUnit.SECONDS);
+                assertNotNull(guardedItems,"The real capability-guarded completion request must return");
+                assertTrue(guardedItems.stream().anyMatch(item->item.getLabel().contains(scenario[2])),
+                        "Capability guard must retain real JDT suggestion "+scenario[2]);
             }
         }
     }
