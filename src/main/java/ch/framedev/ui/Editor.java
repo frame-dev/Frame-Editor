@@ -1458,6 +1458,15 @@ public class Editor extends JFrame {
         }));
     }
 
+    void refreshCsharpProject(Path project){
+        if(!languageExtensionEnabled("csharp"))return;
+        Path parent=project.getParent();
+        var affected=documents.values().stream().filter(d->"csharp".equals(LanguagePacks.id(d.language))&&d.path!=null&&
+                (d.server!=null&&project.startsWith(d.server.workspaceRoot())||d.path.startsWith(parent))).toList();
+        for(var doc:affected){code.detach(doc);doc.completion.hideChildWindows();if(doc.server!=null)doc.server.close();doc.server=null;}
+        for(var doc:affected)configure(doc);
+        servers.fileSaved(project);projectStatus("NuGet restore succeeded; C# dependencies reindexing...",true);
+    }
     void refreshJavaProject(Path root) {
         servers.refreshProject(root);
         projectStatus("Dependencies resolved; reindexing...", true);

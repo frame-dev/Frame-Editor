@@ -1096,6 +1096,11 @@ final class ExtensionHost implements AutoCloseable {
                         artifacts.put(language,List.copyOf(values));
                     }
                     public void openLanguageExtensions(String language) { lifetime.check(); ServerManager.show(editor,language); }
+                    public void openProjectPackages(String language){
+                        requireUi();if(lifetime.initializing||!"csharp".equals(language)||!editor.languageExtensionEnabled(language))throw new IllegalStateException("Enable C# language support and invoke a project package command");
+                        long generation=workGeneration;String profile=activeProfileOrDefault();Path root=editor.selectedProjectDirectory();
+                        NugetManager.show(editor,()->lifetime.live&&workGeneration==generation&&Objects.equals(profile,activeProfileOrDefault())&&Objects.equals(root,editor.selectedProjectDirectory()));
+                    }
                     public void registerTheme(String yaml) throws IOException {
                         lifetime.check();
                         if(developerId!=null)throw new IOException("Persistent theme installation is unavailable during developer testing");

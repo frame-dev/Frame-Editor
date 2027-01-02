@@ -1014,4 +1014,10 @@ public interface ExtensionContext {
      * @param language language identifier recognized by the host
      */
     void openLanguageExtensions(String language);
+    /**
+     * Open the host-owned project package manager from an explicit user command.
+     * Currently supported for C# / NuGet; the user reviews all edits and selects a source.
+     * @param language language identifier recognized by the host
+     */
+    default void openProjectPackages(String language){throw new UnsupportedOperationException("Project package manager unavailable");}
 }

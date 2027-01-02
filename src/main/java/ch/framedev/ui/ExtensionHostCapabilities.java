@@ -21,7 +21,7 @@ final class ExtensionHostCapabilities {
             entry("views.tree", 1), entry("status.items", 1), entry("editor.markers", 1), entry("diagnostics.extension", 1),
             entry("notifications.actions", 1), entry("notifications.rich", 1),
             entry("themes.import", 1), entry("editor.syntax", 1),
-            entry("languages.features", 1), entry("languages.dispatch", 1), entry("runners.tests", 1), entry("languages.stdio", 1), entry("languages.npm", 1), entry("languages.managed", 1),
+            entry("languages.project-packages", 1), entry("languages.features", 1), entry("languages.dispatch", 1), entry("runners.tests", 1), entry("languages.stdio", 1), entry("languages.npm", 1), entry("languages.managed", 1),
             entry("tools.provisioner", 1), entry("tools.managed", 1),
             entry("runners.project", 1), entry("runners.diagnostics", 1), entry("formatters.text", 1),
             entry("inline.preview", 1), entry("inline.cancel-reason", 1),
