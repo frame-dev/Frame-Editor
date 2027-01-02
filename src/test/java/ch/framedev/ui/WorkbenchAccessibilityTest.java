@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class WorkbenchAccessibilityTest {
     @Test void keyboardCommandsAndAccessibleWorkbenchControls(@TempDir Path root)throws Exception{
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
-        Path file=Files.writeString(root.resolve("Example.java"),"class Example { void hello(){} }");
+        Path file=Files.writeString(root.resolve("Example.java"),"class Example { void hello(){} }").toRealPath();
         var editor=ExtensionSettingsTest.edt(()->{var e=new Editor(new String[0]);e.config.settings.data().put("languageServers",false);e.setVisible(true);e.folder(root);return e;});
         try {
             ExtensionSettingsTest.edt(()->{
