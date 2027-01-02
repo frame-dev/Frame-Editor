@@ -254,7 +254,7 @@ Three alternating native Mac package pairs, five repetitions per JVM, 100 source
 
 These are generated-fixture measurements, not universal project timings. Additional [responsiveness matrix 53214751881](https://github.com/frame-dev/Frame-Editor/actions/runs/53214751881) succeeded, 48/48 focused tests and 24 probe JVMs, and [quick-check 53214751798](https://github.com/frame-dev/Frame-Editor/actions/runs/53214751798) passed 15/15 Java tests. No release. Item 2.6 is complete; full native validation remains mandatory.
 
-## 2.7 Source cleanup and warnings (in progress)
+## 2.7 Source cleanup and warnings (verified)
 
 Read-only inventory of 345 tracked Java sources (editor, tests, extensions, examples, scripts); explicit import names occurring only in their own import statement, retaining comments/Javadocs/strings conservatively. Removed 16 imports, including two in the Codex module, and one private obsolete TestExplorer section-layout helper with no calls or reflective references in the repository. JDK compiler parse-only audit of 1,360 private unannotated methods before changes identified that one single-file candidate; 1,358 methods considered after changes (the private installation lock method is now annotated and not in the unannotated candidate set), zero remaining single-file candidates. Reproducible read-only audit: `python -B scripts/audit_source_cleanup.py --check-imports`. Never treats public/protected methods, ServiceLoader, reflection, wildcard imports, dynamic resources or dependency bytecode omissions as proof of dead code.
 
@@ -275,3 +275,16 @@ JDK25 direct `javac -Xlint:all -Xmaxwarns 1000 --release 25` with the Maven depe
 [Machine-readable summary](source-cleanup-1.0.6.json). Serial warnings are specifically suppressed on runtime-only Swing widgets/action registry, not claimed as serialization defects fixed; private exception serial UIDs added. Legacy LSP rootUri/flat symbol responses and JediTerm style compatibility are retained with narrow deprecation annotations; WorkspaceEditCapabilities uses its supported setter. Checked actual reflection fixture model contents before generic casts, preserve inherited completion-renderer contract through one documented raw-API boundary; no unchecked compiler diagnostics remain. Lock lifetime suppressions are precise, and intentional Windows sharing-lock tests retain their internal API diagnostics (the actual Windows regression requires the deny-delete option). Remaining this-escape warnings are not hidden: constructor/lifecycle changes need a dedicated compatibility review rather than blanket suppression. Remaining try and upstream manifest-path warnings are visible, not global-disabled. Existing packaging/shading/native access notices remain distinct from javac lint.
 
 Clean compile and test-compile succeeded before; direct production and test compilations passed afterward. Local targeted Mac 33 cases, 31 passed, two pre-existing Windows-only sharing-lock skips, no failures/errors, including real completion, workspace navigation, LSP recovery, search, session recovery, workbench and settings. Full validation-only native workflow still required, including official extensions and examples, before marking 2.7.
+
+### Full native validation, 2027-01-02
+
+[Validation-only run 53217784284](https://github.com/frame-dev/Frame-Editor/actions/runs/53217784284), source `b6c671d73d3e493aed653be00a94057ddb2c5443`, passed all three native package jobs. Compared the Maven per-class execution counts, errors, failures and skips with run 53204655126: nine additional cases per OS (27 passing cases), with no missing classes, reduced counts or changed skip totals.
+
+| Platform | Cases | Passed | Conditional skips | Failures/errors |
+|---|---:|---:|---:|---:|
+| Windows | 460 | 449 | 11 | 0 |
+| macOS | 460 | 446 | 14 | 0 |
+| Ubuntu | 468 | 455 | 13 | 0 |
+| Total | 1,388 | 1,350 | 38 | 0 |
+
+New coverage: CompletionPresentationTest (+1), LspEditsTest (+1), MemoryIndicatorLifecycleTest (+2), SessionResourceLifecycleTest (+1), WorkspaceLexicalCacheTest (+2), WorkspaceNavigationGuiTest (+1), WorkspaceSearchTest (+1) on each OS. Official extensions, managed server installation/completion/version-switch, native archives, assistant panels, Windows lock regression, and Ubuntu standalone examples and packaged project runners passed. [Smoke](https://github.com/frame-dev/Frame-Editor/actions/runs/53217773354), [idle](https://github.com/frame-dev/Frame-Editor/actions/runs/53217773318), [index](https://github.com/frame-dev/Frame-Editor/actions/runs/53217773490) and [responsiveness](https://github.com/frame-dev/Frame-Editor/actions/runs/53217773353) workflows all succeeded. Release preparation, uploads and publication skipped. Item 2.7 and section 2 complete; final release acceptance remains separate.

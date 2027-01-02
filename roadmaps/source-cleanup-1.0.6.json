@@ -51,5 +51,35 @@
     "skips": 2,
     "failures": 0,
     "errors": 0
+  },
+  "native_validation": {
+    "run": 53217784284,
+    "source": "b6c671d73d3e493aed653be00a94057ddb2c5443",
+    "comparison_run": 53204655126,
+    "cases": 1388,
+    "passed": 1350,
+    "skips": 38,
+    "failures": 0,
+    "errors": 0,
+    "added_passing_cases": 27,
+    "removed_class_executions": 0,
+    "platforms": {
+      "windows": {
+        "cases": 460,
+        "passed": 449,
+        "skips": 11
+      },
+      "macos": {
+        "cases": 460,
+        "passed": 446,
+        "skips": 14
+      },
+      "ubuntu": {
+        "cases": 468,
+        "passed": 455,
+        "skips": 13
+      }
+    },
+    "release_created": false
   }
 }
