@@ -144,10 +144,21 @@ class NugetPackagesTest {
             manager=edt(()->{var m=new NugetManager(editor,root,()->true,env);m.dialog().setAutoRequestFocus(false);m.dialog().setFocusableWindowState(false);m.dialog().addNotify();m.dialog().validate();return m;});
             var dialog=manager.dialog();waitFor(()->edt(()->label(dialog).getText().startsWith("Project selected")));
             edt(()->{
-                OfficialExtensionBrowserTest.find(dialog,JTextField.class,"nugetPackageId").setText("Newtonsoft.Json");
-                OfficialExtensionBrowserTest.find(dialog,JTextField.class,"nugetPackageVersion").setText("13.0.3");
-                approve(dialog,"Add + restore");return null;
+                OfficialExtensionBrowserTest.find(dialog,JTextField.class,"nugetQuery").setText("Newtonsoft.Json");
+                button(dialog,"Search").doClick(0);return null;
             });
+            waitFor(()->edt(()->label(dialog).getText().contains("package/version results")));
+            edt(()->{
+                // Exact version selection uses the real package search list; manual older versions remain allowed.
+                var results=OfficialExtensionBrowserTest.find(dialog,JList.class,"nugetResults");
+                assertTrue(results.getModel().getSize()>0);
+                int index=-1;for(int i=0;i<results.getModel().getSize();i++)if(results.getModel().getElementAt(i) instanceof NugetPackages.Package p&&p.id().equalsIgnoreCase("Newtonsoft.Json")){index=i;break;}
+                assertTrue(index>=0);results.setSelectedIndex(index);
+                OfficialExtensionBrowserTest.find(dialog,JTextField.class,"nugetPackageVersion").setText("13.0.3");
+                approve(dialog,"Add + restore",JOptionPane.CANCEL_OPTION);return null;
+            });
+            assertTrue(NugetPackages.inspect(root,project).references().isEmpty(),"Cancelled review must not modify the project");
+            edt(()->{approve(dialog,"Add + restore");return null;});
             waitFor(()->edt(()->label(dialog).getText().startsWith("Restore succeeded")));
             assertTrue(NugetPackages.inspect(root,project).references().contains(new NugetPackages.Package("Newtonsoft.Json","13.0.3")));
             var fresh=edt(()->doc.server);assertNotNull(fresh);assertNotSame(old,fresh);assertEquals(dirty,edt(()->doc.area.getText()));assertTrue(doc.dirty);
@@ -168,11 +179,17 @@ class NugetPackagesTest {
             System.out.println("REAL FRAME CSHARP current-version diagnostic receipt after removal and reindex");
         }finally{var closing=manager;edt(()->{if(closing!=null)closing.dialog().dispose();editor.dispose();return null;});LanguageServers.awaitShutdowns();}
     }
-    private static void approve(JDialog owner,String action){
+    private static void approve(JDialog owner,String action){approve(owner,action,JOptionPane.OK_OPTION);}
+    private static void approve(JDialog owner,String action,int decision){
         var timer=new javax.swing.Timer(150,null);
         timer.addActionListener(event->{for(Window window:owner.getOwnedWindows())if(window instanceof JDialog d&&d.isVisible()&&d.getTitle().equals("Review NuGet operation")){
-            JButton ok=button(d,"OK");if(ok==null)ok=button(d,"Ok");if(ok==null){var pane=findOption(d);if(pane!=null)pane.setValue(JOptionPane.OK_OPTION);}else ok.doClick(0);timer.stop();return;}});
+            var pane=findOption(d);if(pane!=null)pane.setValue(decision);timer.stop();return;}});
         timer.start();button(owner,action).doClick(0);timer.stop();
     }
     private static JOptionPane findOption(Container root){for(Component c:root.getComponents()){if(c instanceof JOptionPane pane)return pane;if(c instanceof Container nested){var found=findOption(nested);if(found!=null)return found;}}return null;}
+    @Test void stdoutJsonRemainsSeparateFromSdkWarning(@TempDir Path fixture)throws Exception{
+        Path javaFile=Files.writeString(fixture.resolve("Streams.java"),"class Streams {public static void main(String[] x){System.err.println(\"SDK workload warning\");System.out.println(\"{\\\"version\\\":2,\\\"problems\\\":[],\\\"searchResult\\\":[]}\");}}");
+        String stdout=NugetPackages.run(fixture,List.of(JdkHomes.javaExecutable(Path.of(System.getProperty("java.home"))).toString(),javaFile.toString()),Map.of(),NO_CANCEL);
+        assertTrue(NugetPackages.parseSearch(stdout).isEmpty());assertFalse(stdout.contains("warning"));
+    }
 }

@@ -121,27 +121,39 @@ final class NugetPackages {
         }
         return List.copyOf(result);
     }
-    static Path sdk()throws IOException{try{return Runners.executable("dotnet");}catch(IOException ex){throw new IOException("Install a compatible .NET SDK, then configure dotnet under executable settings",ex);}}
-    static String run(Path directory,List<String> command,Map<String,String> environment,BooleanSupplier cancel)throws Exception{
-        if(cancel.getAsBoolean())throw new InterruptedException("Cancelled");
-        var builder=Platform.process(command).directory(directory.toFile()).redirectErrorStream(true);
-        builder.environment().put("DOTNET_CLI_TELEMETRY_OPTOUT","1");builder.environment().put("DOTNET_NOLOGO","1");builder.environment().put("DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE","true");builder.environment().putAll(environment);
-        Process process=builder.start();var tree=new OwnedProcessTree(process);var reader=new CompletableFuture<String>();
-        Thread.startVirtualThread(()->{
-            try(var input=process.getInputStream();var output=new ByteArrayOutputStream()){
+    static Path sdk()throws IOException{
+        try{return Runners.executable("dotnet");}catch(IOException ex){
+            if(!ch.framedev.config.Yaml.read(ch.framedev.config.Yaml.HOME.resolve("executables.yml")).data().containsKey("dotnet")){
+                Path managed=ch.framedev.config.ManagedToolchainServers.existingDotnetSdk();if(managed!=null)return managed;
+            }
+            throw new IOException("Install a compatible .NET SDK, then configure dotnet under executable settings",ex);
+        }
+    }
+    private static CompletableFuture<String> readBounded(InputStream stream){
+        var reader=new CompletableFuture<String>();Thread.startVirtualThread(()->{
+            try(var input=stream;var output=new ByteArrayOutputStream()){
                 byte[] buffer=new byte[8192];for(int n;(n=input.read(buffer))!=-1;){if(output.size()+n>LIMIT)throw new IOException("NuGet output exceeded its safety limit");output.write(buffer,0,n);}
                 reader.complete(output.toString(StandardCharsets.UTF_8));
             }catch(Exception ex){reader.completeExceptionally(ex);}
-        });
+        });return reader;
+    }
+    static String run(Path directory,List<String> command,Map<String,String> environment,BooleanSupplier cancel)throws Exception{
+        if(cancel.getAsBoolean())throw new InterruptedException("Cancelled");
+        var builder=Platform.process(command).directory(directory.toFile()).redirectErrorStream(false);
+        builder.environment().put("DOTNET_CLI_TELEMETRY_OPTOUT","1");builder.environment().put("DOTNET_NOLOGO","1");builder.environment().put("DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE","true");builder.environment().putAll(environment);
+        Process process=builder.start();var tree=new OwnedProcessTree(process);
+        // SDK workload warnings can be printed to stderr even when stdout is valid JSON.
+        // Drain both streams separately and boundedly; never expose raw credential-bearing stderr.
+        var reader=readBounded(process.getInputStream());var errors=readBounded(process.getErrorStream());
         long deadline=System.nanoTime()+TimeUnit.MINUTES.toNanos(5);
         try{
             while(!process.waitFor(100,TimeUnit.MILLISECONDS)){
                 if(cancel.getAsBoolean())throw new InterruptedException("Cancelled");
-                if(reader.isCompletedExceptionally())reader.get();
+                if(reader.isCompletedExceptionally())reader.get();if(errors.isCompletedExceptionally())errors.get();
                 if(System.nanoTime()>deadline)throw new IOException("NuGet operation timed out");
             }
             if(cancel.getAsBoolean())throw new InterruptedException("Cancelled");
-            String output=reader.get(5,TimeUnit.SECONDS);
+            String output=reader.get(5,TimeUnit.SECONDS);errors.get(5,TimeUnit.SECONDS);
             if(process.exitValue()!=0)throw new IOException("dotnet exited with code "+process.exitValue()+". Check SDK, feed authentication, connectivity and target framework. External changes may remain; inspect the project before retrying.");
             return output;
         }finally{if(tree.hasLiveProcesses())tree.stop();tree.close();}

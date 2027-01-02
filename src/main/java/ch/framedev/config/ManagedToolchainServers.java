@@ -58,6 +58,19 @@ public final class ManagedToolchainServers {
         return stage == null ? null : script(stage, declared);
     }
 
+    /** Resolve only the already published managed .NET SDK target; no provisioning or global change. */
+    public static Path existingDotnetSdk(){
+        Path stage=active("csharp");if(stage==null)return null;
+        try{
+            Path root=sdkBase("dotnet").toRealPath();
+            for(String target:Files.readAllLines(stage.resolve("targets"))){
+                Path path=Path.of(target).toRealPath();
+                if(path.startsWith(root)&&path.getFileName().toString().equalsIgnoreCase(WINDOWS?"dotnet.exe":"dotnet")
+                        &&Files.isExecutable(path)&&Files.isDirectory(path.getParent().resolve("sdk")))return path;
+            }
+        }catch(IOException|RuntimeException unavailable){}
+        return null;
+    }
     /** Package pins and launcher validation happen before atomically publishing the new version. */
     public static boolean ensure(String id, String declared) throws Exception {
         if (!matches(id, declared)) return false;
