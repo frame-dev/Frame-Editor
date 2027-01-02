@@ -930,11 +930,28 @@ public final class LanguageServers implements AutoCloseable {
                             child.waitFor(1, TimeUnit.SECONDS);
                         } catch (Exception ignored) {}
                     }
-                    // The process may be a cmd/node wrapper. Kill only descendants of this child.
+                    // The process may be a cmd/node wrapper. Capture late descendants before
+                    // stopping it; keep the handles of children whose wrapper already exited.
+                    child.descendants().forEach(descendants::add);
+                    for (var handle : List.copyOf(descendants))
+                        if (handle.isAlive()) handle.descendants().forEach(descendants::add);
                     descendants.forEach(handle -> { if (handle.isAlive()) handle.destroyForcibly(); });
                     if (child.isAlive()) child.destroyForcibly();
+                    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
                     if (!child.waitFor(3, TimeUnit.SECONDS))
                         throw new IllegalStateException("Language server process did not terminate: " + child.pid());
+                    // ProcessHandle.destroyForcibly is asynchronous (notably on Windows).
+                    // A successful retirement must mean every owned descendant is gone too.
+                    for (var handle : descendants) {
+                        if (!handle.isAlive()) continue;
+                        long remaining = deadline - System.nanoTime();
+                        if (remaining > 0) {
+                            try { handle.onExit().get(remaining, TimeUnit.NANOSECONDS); }
+                            catch (TimeoutException ignored) { /* Verify the actual process state below. */ }
+                        }
+                        if (handle.isAlive())
+                            throw new IllegalStateException("Language server descendant did not terminate: " + handle.pid());
+                    }
                     if (old.listening != null) old.listening.cancel(true);
                     old.rpc.shutdownNow();
                     try { child.getInputStream().close(); } catch (java.io.IOException ignored) {}
@@ -987,7 +1004,7 @@ public final class LanguageServers implements AutoCloseable {
                 try {
                     if (!queue.awaitTermination(10, TimeUnit.SECONDS))
                         throw new TimeoutException("Language server worker did not stop");
-                    retired.get(5, TimeUnit.SECONDS);
+                    retired.get(8, TimeUnit.SECONDS);
                     completion.complete(null);
                 } catch (Exception error) { completion.completeExceptionally(error); }
                 finally { SHUTDOWNS.remove(completion); }

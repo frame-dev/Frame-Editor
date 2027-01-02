@@ -25,7 +25,20 @@ public final class CrashLspFixture implements LanguageServer, TextDocumentServic
     }
 
     public static void main(String[] args) throws Exception {
+        if (args.length == 1 && args[0].equals("--owned-child")) {
+            Thread.sleep(30_000); // Bounded safety fallback if the test itself is interrupted.
+            return;
+        }
         Path log=Path.of(args[0]);
+        if (args[1].equals("descendant")) {
+            String java=Path.of(System.getProperty("java.home"),"bin",
+                    System.getProperty("os.name").startsWith("Windows")?"java.exe":"java").toString();
+            Process owned=new ProcessBuilder(java,"-cp",System.getProperty("java.class.path"),
+                    CrashLspFixture.class.getName(),"--owned-child")
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                    .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+            Files.writeString(log.resolveSibling(log.getFileName()+".child"),Long.toString(owned.pid()));
+        }
         Files.writeString(log, ProcessHandle.current().pid()+"\n",StandardOpenOption.CREATE,StandardOpenOption.APPEND);
         int launch=Files.readAllLines(log).size();
         var fixture=new CrashLspFixture(args[1],launch,log);

@@ -157,8 +157,12 @@ public class ManagedLspSmoke {
         }
         LanguageServers.awaitShutdowns();
         if (!completed) throw new IllegalStateException("Real offline completion missing after failed update");
-        if (ProcessHandle.current().descendants().anyMatch(ProcessHandle::isAlive))
-            throw new IllegalStateException("Offline validation retained an owned child process");
+        var retained = ProcessHandle.current().descendants().filter(ProcessHandle::isAlive)
+                .map(handle -> handle.pid() + ":" + handle.info().command()
+                        .map(commandPath -> Path.of(commandPath).getFileName().toString()).orElse("unknown"))
+                .toList();
+        if (!retained.isEmpty())
+            throw new IllegalStateException("Offline validation retained an owned child process: " + retained);
         // A user-selected executable must take precedence over the cached managed server.
         // Use a distinct existing executable only to verify resolution; do not launch it as an LSP.
         Path explicit = Path.of(System.getProperty("java.home"), "bin",
