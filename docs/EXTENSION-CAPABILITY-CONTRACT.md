@@ -34,6 +34,7 @@ The following keys correspond to the current host implementation, not planned ro
 | Capability | Revision 1 operation(s) |
 | --- | --- |
 | `commands.palette` | `registerCommand` with extension-local IDs |
+| `commands.metadata` | `registerCommand(CommandContribution, Runnable)`, searchable aliases, category, description and explicit shortcut collision handling |
 | `commands.context` | `registerContextAction`, declarative project/language/document/selection availability |
 | `editor.snippets` | `registerSnippet`, language completion and explicit insertion with tab stops |
 | `editor.templates` | `registerTemplate`, unsaved new-file templates |
@@ -74,7 +75,7 @@ The following keys correspond to the current host implementation, not planned ro
 | `lifecycle.explicit-enable` | `onExplicitEnable`, only explicit user enable |
 | `lifecycle.ui-dispatch` | `runOnUiThread`, stale disabled-extension callbacks ignored |
 
-The six preexisting public top-level types are `FrameExtension`, `ExtensionContext`, `ExtensionConsole`, `ExtensionSetting`, `NotificationContent`, and `ProjectRunner`, including their public nested interfaces, records and enums. `ExtensionCapabilities` and `ExtensionContext.capabilities()` are the additive negotiation surface. Their host inventory is not a manifest trust token. It deliberately does **not** advertise future arbitrary tree/decorations, additional command metadata, debugger protocols, test providers, or external provider-specific features: those need their own later implementation and contract revision.
+The six preexisting public top-level types are `FrameExtension`, `ExtensionContext`, `ExtensionConsole`, `ExtensionSetting`, `NotificationContent`, and `ProjectRunner`, including their public nested interfaces, records and enums. `ExtensionCapabilities` and `ExtensionContext.capabilities()` are the additive negotiation surface. Their host inventory is not a manifest trust token. It deliberately does **not** advertise future arbitrary tree/decorations, debugger protocols, test providers, or external provider-specific features: those need their own later implementation and contract revision.
 
 ## Scoped work and reviewed edits (1.0.7)
 
@@ -95,6 +96,28 @@ The new API is additive: existing API-1 document access and workspace event meth
 - Project task registrations expose separate Run and Cancel commands. They require an explicitly selected project, use the immutable scope and cooperative cancellation from the scoped task API, and return a local status string. The host does not interpret that string as a shell command or start a process automatically. Task completion and cancellation follow the same disable, unload and project/profile scope rules; an extension must obtain explicit review for any resulting workspace edits through the relevant review API.
 - Shortcuts use existing Swing binding syntax (for example, ctrl alt shift J); existing bindings take precedence. The feature does not change the general command-palette inventory or introduce the next roadmap item's full command metadata.
 - Focused Windows JDK 25 verification: 21 tests passed, no failures/errors/skips (LocalSnippets, CommandPalette, API contract and frozen ABI, metadata, actual example JAR lifecycle, extension syntax). A dynamically compiled real third-party JAR contributed a language completion accepted through the editor and undone, explicit snippet insertion with selected placeholder, an eligible selection action and unavailable out-of-project action, a shortcut and menu/palette registration, a new unsaved Java template and a genuinely interrupted project worker. Profile switching removed and restored contributions without changing dirty buffer text; uninstall removed commands. The built-in user snippet retained precedence. Full native release qualification still belongs to section 7.
+
+## Discoverable extension commands (1.0.7)
+
+Metadata-aware providers register CommandContribution during activation through the additive registerCommand overload, gated by commands.metadata revision 1. The existing API-1 registerCommand(String, String, Runnable) and workbench actions remain linkable and discoverable. Local IDs use the existing extension namespace (extension.EXTENSION_ID.LOCAL_ID); duplicate full IDs reject activation rather than replacing another action. Aliases (up to 16, bounded strings) and optional category/description are validated and copied. Categories are displayed under Extension / category, preserving the extension identity in the visible title. Optional context uses the existing declarative eligibility rules; omitted context is unrestricted. Placements and shortcut are optional, with palette-only discovery by default.
+
+The actual effective shortcut is shown, not an unavailable requested key. Existing configured and already-owned bindings take precedence; a conflict leaves the command usable from the palette, with an explanatory collision status in the selected description. Explicit configuration may override or disable an extension default. Registration owns the same action and bindings until unload or profile disable; stale Action objects recheck lifetime, registry identity and eligibility. Palette invocation additionally rechecks the current document/project/profile before dispatch. Provider exceptions surface as actionable local notifications and do not make other commands fail. No command is executed just because a JAR is installed, discovered or activated; trusted Java code remains subject to the existing review and permission boundary. Metadata is not authority for process execution, source transfer or workspace edits.
+
+The official Python adapter opts into the metadata capability for its existing Install or configure Python server command, with Pyright/Python LSP aliases. It remains optional on older API-1 hosts through a guarded legacy fallback, and its independent extension artifact version is bumped from 1.2.0 to 1.2.1. The original minimum host floor is preserved because metadata is optional. No release artifact is published by this development checkpoint.
+
+### Native evidence
+
+Identical implementation checkpoint 4c4aef9c9076761eca9626c68a3a0d1069f63419 was verified with focused Maven tests (release 25 compilation) on the user's actual devices:
+
+| Platform | Runtime and GUI | Passed | Errors / failures / skips |
+|---|---|---:|---|
+| Windows | Darryl-PC JDK 25, real Swing GUI | 18/18 | 0 / 0 / 0 |
+| macOS | MacBook Air arm64 JDK 27, real Swing GUI | 18/18 | 0 / 0 / 0 |
+| Arch Hyprland | x86_64 JDK 25, actual XWayland DISPLAY=:0 | 18/18 | 0 / 0 / 0 |
+
+Each run comprised ExtensionExampleJarLifecycleTest (6), CommandPaletteTest (4), frozen API binary contract (2), ExtensionApiContractTest (2), ExtensionMetadataTest (4). Actual generated third-party ServiceLoader JARs exercised alias/category/description search and Enter through the native palette, contextual selection, a rejected duplicate command ID without overriding the owner, an unavailable Save shortcut and a free assigned shortcut, isolated command failure, legacy invocation, profile disable/re-enable, stale action identity rejection, and uninstall. The real compiled official Python adapter's metadata and pre-existing actual JAR examples also passed. All test editor profiles were isolated.
+
+The initial Mac run at fa5b9bb exposed path aliases (/var/folders versus /private/var/folders) in the earlier project-scoped eligibility and test comparison. It was fixed by real-path containment for project-document actions, canonical review labels, and canonical fixture file comparisons. The corrected matching checkpoint passed all 54 focused test cases. The complete release matrix and native product acceptance remain separate; no full GitHub run or publication was started here.
 
 ## Compatibility policy
 
