@@ -316,7 +316,7 @@ public class Editor extends JFrame {
         actions.get("stopRun").setEnabled(false);
         actions.register("save", "Save", () -> {
             var d=current();if(d==null)return;
-            if(save(d,false)&&config.settings.flag("javaOrganizeImportsOnSave"))
+            if(save(d,false)&&Boolean.TRUE.equals(config.settings.data().get("javaOrganizeImportsOnSave")))
                 code.automaticOrganizeImports(d,()->save(d,false));
         });
         actions.register("saveAs", "Save as…", () -> save(current(), true));
