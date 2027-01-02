@@ -340,6 +340,8 @@ public final class LanguageServers implements AutoCloseable {
             var connection=session.connection;
             return available()&&connection!=null&&connection.ready?connection.semanticOperations:Set.of();
         }
+        /** Additional initialize capabilities reported separately from the public extension command contract. */
+        public Set<String> additionalAdvertisedCapabilities(){var c=session.connection;return available()&&c!=null&&c.ready?c.additionalCapabilities:Set.of();}
         /** A push diagnostic notification (possibly empty) was accepted for this exact current version. */
         public boolean diagnosticsObserved(String text){
             return observedDiagnosticGeneration==connectionGeneration()&&observedDiagnosticVersion==documentVersion()&&diagnosticsMatch(text);
@@ -638,6 +640,7 @@ public final class LanguageServers implements AutoCloseable {
         boolean incremental, prepareRename, workspaceSymbols, resolveCodeActions;
         Set<String> completionTriggers=Set.of();
         Set<SemanticOperation> semanticOperations=Set.of();
+        Set<String> additionalCapabilities=Set.of();
 
         Connection(long generation, Process process) {
             this.generation = generation;
@@ -1065,6 +1068,7 @@ public final class LanguageServers implements AutoCloseable {
                 if (!isCurrent(child)) return null;
                 var capabilities = initialize.get().getCapabilities();
                 child.semanticOperations=advertisedOperations(capabilities);
+                var additional=new TreeSet<String>();if(advertised(capabilities.getHoverProvider()))additional.add("hover");if(capabilities.getSignatureHelpProvider()!=null)additional.add("signature help");if(capabilities.getDiagnosticProvider()!=null)additional.add("pull diagnostics");child.additionalCapabilities=Set.copyOf(additional);
                 var completionOptions=capabilities.getCompletionProvider();
                 if(jdt && completionOptions!=null && completionOptions.getTriggerCharacters()!=null)
                     child.completionTriggers=Set.copyOf(completionOptions.getTriggerCharacters());

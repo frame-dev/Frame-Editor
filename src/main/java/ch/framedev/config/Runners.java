@@ -46,12 +46,12 @@ public final class Runners {
                 var yaml=Yaml.read(config);
                 if(yaml.data().containsKey(program)){
                     Path explicit=Path.of(Platform.expandEnvironment(yaml.str(program)));
-                    if(explicit.isAbsolute()&&available(explicit))return explicit.normalize();
+                    if(explicit.isAbsolute()&&available(explicit)&&RustAnalyzerExecutable.usable(explicit))return explicit.normalize();
                     throw new IOException("Invalid configured executable for "+program+": "+explicit);
                 }
             }
         }
-        if (path.isAbsolute() && available(path)) return path;
+        if (path.isAbsolute() && available(path)&&RustAnalyzerExecutable.usable(path)) return path;
         if (path.getParent() == null) {
             if (program.equals("java")) {
                 Path java = Path.of(System.getProperty("java.home"), "bin", windows ? "java.exe" : "java");
@@ -94,7 +94,7 @@ public final class Runners {
                 for (String name : names)
                     for (String candidate : executableNames(name, windows)) {
                         Path file = dir.resolve(candidate);
-                        if (available(file)) return file.toAbsolutePath().normalize();
+                        if (available(file)&&RustAnalyzerExecutable.usable(file)) return file.toAbsolutePath().normalize();
                     }
         }
         String hint = program.equals("npm") || program.equals("node")
@@ -129,7 +129,7 @@ public final class Runners {
                 if(!directory.isAbsolute())continue;
                 for(String name:names)for(String candidate:executableNames(name,windows)){
                     Path file=directory.resolve(candidate);
-                    if(available(file))return file.toAbsolutePath().normalize();
+                    if(available(file)&&RustAnalyzerExecutable.usable(file))return file.toAbsolutePath().normalize();
                 }
             }catch(InvalidPathException ignored){}
         }

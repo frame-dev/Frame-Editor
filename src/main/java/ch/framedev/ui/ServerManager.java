@@ -53,13 +53,13 @@ final class ServerManager {
         for(var pack:ch.framedev.config.LanguagePacks.ALL) catalog.putIfAbsent(pack.id(),pack.command());
         var list = new JList<>(catalog.keySet().toArray(String[]::new));
         list.setName("languageServerList");list.getAccessibleContext().setAccessibleName("Language server status");list.setFixedCellHeight(px(27));
-        var detected = new java.util.HashMap<String,Boolean>();
+        var detected = new java.util.HashMap<String,LanguageSupportAudit.Detection>();
 
         list.setCellRenderer(new DefaultListCellRenderer() {
             @Override public java.awt.Component getListCellRendererComponent(JList<?> owner,Object value,int index,boolean selected,boolean focus){
                 String id=value.toString();
                 String label=ch.framedev.config.LanguagePacks.forLanguage(id).map(p->p.title()+(p.core()?" (Core)":"")).orElse(id);
-                return super.getListCellRendererComponent(owner,(!editor.languageExtensionEnabled(id)?"Extension required | ":detected.containsKey(id)?(detected.get(id)?"Installed | ":"Missing | "):"Checking | ")+label,index,selected,focus);
+                return super.getListCellRendererComponent(owner,(!editor.languageExtensionEnabled(id)?"Extension required | ":detected.containsKey(id)?(detected.get(id).executableFound()?"Executable found | ":"Missing executable | "):"Checking | ")+label,index,selected,focus);
             }
         });
         var args = new JTextArea(8, 42);
@@ -83,7 +83,9 @@ final class ServerManager {
 
         var form = new JPanel(new BorderLayout(6, 6));
         form.add(new JLabel("Executable and arguments — one item per line"), BorderLayout.NORTH);
-        form.add(new JScrollPane(args));
+        var capabilityReport=new JTextArea(6,42);capabilityReport.setName("languageCapabilityReport");capabilityReport.setEditable(false);capabilityReport.setLineWrap(true);capabilityReport.setWrapStyleWord(true);capabilityReport.getAccessibleContext().setAccessibleName("Language capabilities and runtime availability");
+        var capabilityScroll=new JScrollPane(capabilityReport);capabilityScroll.setBorder(BorderFactory.createTitledBorder("Capability and runtime audit"));
+        var languageSplit=new JSplitPane(JSplitPane.VERTICAL_SPLIT,new JScrollPane(args),capabilityScroll);languageSplit.setResizeWeight(.42);form.add(languageSplit);
         panel.add(new JScrollPane(list), BorderLayout.WEST);
         var center = new JPanel(new BorderLayout(6, 6));
         center.add(language, BorderLayout.NORTH);
@@ -105,16 +107,16 @@ final class ServerManager {
         Runnable updateHelp = () -> {
             String selected=list.getSelectedValue();
             if(selected==null) return;
-            var cmd=catalog.get(selected);
+            String report=LanguageSupportAudit.report(editor,selected,detected.get(selected));if(!report.equals(capabilityReport.getText())){capabilityReport.setText(report);capabilityReport.setCaretPosition(0);}
             if(!editor.languageExtensionEnabled(selected)) {
                 help.setText("Install and enable the language extension JAR in Extensions.");
                 help.setToolTipText(null);
             } else if(!detected.containsKey(selected)) {
                 help.setText("Checking executable availability...");
                 help.setToolTipText(null);
-            } else if(detected.get(selected)) {
-                help.setText("Available - " + ManagedLanguageServers.command(selected,cmd).getFirst());
-                help.setToolTipText(ManagedLanguageServers.command(selected,cmd).getFirst());
+            } else if(detected.get(selected).executableFound()) {
+                help.setText("Available executable - "+detected.get(selected).executableLabel()+" (protocol status above)");
+                help.setToolTipText("Executable found; opening a matching document establishes actual server capabilities.");
             } else {
                 help.setText("Executable unavailable. Install the server or configure its path.");
                 help.setToolTipText(null);
@@ -125,8 +127,8 @@ final class ServerManager {
             detected.clear(); list.repaint(); updateHelp.run();
             var snapshot=new LinkedHashMap<>(catalog);
             Thread.startVirtualThread(() -> {
-                var result=new java.util.HashMap<String,Boolean>();
-                snapshot.forEach((id,cmd)->result.put(id, installed(id,cmd)));
+                var result=new java.util.HashMap<String,LanguageSupportAudit.Detection>();
+                snapshot.forEach((id,cmd)->result.put(id,LanguageSupportAudit.detect(id,cmd)));
                 SwingUtilities.invokeLater(() -> {
                     if(ticket!=generation[0] || !dialog.isDisplayable()) return;
                     detected.putAll(result); list.repaint(); updateHelp.run();
@@ -237,6 +239,11 @@ final class ServerManager {
         dialog.pack();
         dialog.setLocationRelativeTo(editor);
         refreshDetected.run();
+        var capabilityTimer=new javax.swing.Timer(700,event->{String selected=list.getSelectedValue();if(selected!=null){String report=LanguageSupportAudit.report(editor,selected,detected.get(selected));if(!report.equals(capabilityReport.getText())){capabilityReport.setText(report);capabilityReport.setCaretPosition(0);}}});
+        dialog.addWindowListener(new java.awt.event.WindowAdapter(){
+            @Override public void windowOpened(java.awt.event.WindowEvent e){capabilityTimer.start();}
+            @Override public void windowClosed(java.awt.event.WindowEvent e){capabilityTimer.stop();}
+        });
         return dialog;
     }
 
@@ -391,7 +398,7 @@ final class ServerManager {
         }
         if(!installed(request.id(),declared))
             throw new IOException("No compatible managed server could be installed. Configure an existing executable for your platform.");
-        return "ready";
+        return "executable available; open source to initialize";
     }
 
     static boolean installed(String language, List<String> declared) {

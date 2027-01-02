@@ -1039,7 +1039,7 @@ public class Editor extends JFrame {
                 swiftSetupRunning=false;toolSetupFinished(key);
                 if(!isDisplayable())return;
                 refreshLanguageSupport();
-                if(problem==null)notifyUser("Swift language server ready","Swift SDK and SourceKit-LSP installed.",false);
+                if(problem==null)notifyUser("Swift language server executable available","Swift SDK and SourceKit-LSP located. Open Swift source to initialize the server.",false);
                 else notifyUser("Swift SDK setup failed",RecoveryMessage.describe(problem),true,"Manage servers",()->ServerManager.show(this,"swift"));
             });
         });
@@ -1075,8 +1075,8 @@ public class Editor extends JFrame {
                     detectedLanguages.clear();checkingLanguages.clear();languagePrompts.clear();
                     documents.values().stream().filter(doc->LanguagePacks.id(doc.language).equals(id) && (updated || doc.server==null)).forEach(this::configure);
                     status();
-                    status.setText("Language server ready: "+id);
-                    if(updated)notifyUser("Language server ready: "+id,"The enabled extension's server is installed.",false);
+                    status.setText("Language server executable available: "+id);
+                    if(updated)notifyUser("Language server executable available: "+id,"Open a matching source file to initialize the server and inspect its actual capabilities.",false);
                 }
             });
         });
