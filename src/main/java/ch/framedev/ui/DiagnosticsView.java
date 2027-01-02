@@ -64,7 +64,10 @@ final class DiagnosticsView {
         list.setCellRenderer((component,row,index,selected,focus)->{
             var label=(JLabel)renderer.getListCellRendererComponent(component,row.area()+"  |  "+row.state(),index,selected,focus);
             label.setForeground(ch.framedev.theme.ThemePalette.readable(label.getForeground(),label.getBackground()));
-            label.setBorder(BorderFactory.createCompoundBorder(label.getBorder(),BorderFactory.createEmptyBorder(px(5),px(7),px(5),px(7))));
+            Color marker=selected?ch.framedev.theme.ThemePalette.contrasting(UIManager.getColor("Component.focusColor"),label.getBackground(),3.0):label.getBackground();
+            var stripe=BorderFactory.createMatteBorder(0,px(3),0,0,marker);
+            var inner=BorderFactory.createCompoundBorder(stripe,BorderFactory.createEmptyBorder(px(5),px(4),px(5),px(7)));
+            label.setBorder(BorderFactory.createCompoundBorder(label.getBorder(),inner));
             return label;
         });
         var detail=new JTextArea();detail.setName("diagnosticDetails");detail.setEditable(false);detail.setLineWrap(true);detail.setWrapStyleWord(true);detail.setRows(4);
