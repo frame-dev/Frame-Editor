@@ -15,6 +15,21 @@ class JdkHomesTest {
         return Files.writeString(exe, "This fixture is not executable.");
     }
 
+    @Test void javaProjectRuntimesUseActualVersionAndIgnoreInvalidHomes(@TempDir Path root)throws Exception{
+        var paths=new java.util.ArrayList<Path>();
+        for(String version:java.util.List.of("1.8.0_482","17.0.18","21.0.13","25.0.5","27","28")){
+            Path home=Files.createDirectory(root.resolve("jdk-"+version)),bin=Files.createDirectories(home.resolve("bin"));
+            Files.writeString(home.resolve("release"),"JAVA_VERSION=\""+version+"\"\n");
+            Files.createFile(bin.resolve(java.io.File.separatorChar=='\\'?"java.exe":"java"));
+            Files.createFile(bin.resolve(java.io.File.separatorChar=='\\'?"javac.exe":"javac"));
+            paths.add(home);
+        }
+        paths.add(root.resolve("missing"));
+        var runtimes=JdkHomes.projectRuntimes(paths);
+        assertEquals(java.util.List.of("JavaSE-1.8","JavaSE-17","JavaSE-21","JavaSE-25","JavaSE-27"),runtimes.stream().map(m->m.get("name")).toList());
+        assertFalse(runtimes.stream().anyMatch(m->m.containsKey("default")));
+    }
+
     @Test void detectsExternalDistributionAndChoosesVersionCap(@TempDir Path root) throws Exception {
         Path project = Files.createDirectory(root.resolve("project"));
         Path executable = fakeDistribution(root.resolve("renamed-distribution"), "9.2.1");

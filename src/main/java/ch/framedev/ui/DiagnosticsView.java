@@ -25,6 +25,8 @@ final class DiagnosticsView {
         var d=e.current();var server=d==null?null:d.server;
         boolean enabled=e.config!=null&&e.config.settings.flag("languageServers");
         String lsp=lspState(enabled,d!=null,server!=null,server!=null&&server.connectionGeneration()>=0,server==null?null:server.progress());
+        if(server!=null&&"java".equalsIgnoreCase(d.language)&&!server.knownJavaProjectLevel().isBlank())
+            lsp+="; last checked Java "+server.knownJavaProjectLevel();
         return List.of(
             new Row("Language servers",lsp,"Review configured language support and restart or retry from the manager.","Language server manager",()->ServerManager.show(e)),
             new Row("Extensions",e.extensionDiagnosticState(),"Review activation errors and compatibility in the extension manager.","Extensions",e::openExtensions),
@@ -56,11 +58,15 @@ final class DiagnosticsView {
         list.addListSelectionListener(event->describe.run());
         open.addActionListener(event->{var row=list.getSelectedValue();if(row!=null&&row.open()!=null){dialog.dispose();row.open().run();}});
         copy.addActionListener(event->{try{Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(report(snapshot(e))),null);}catch(IllegalStateException|SecurityException unavailable){Toolkit.getDefaultToolkit().beep();}});
-        refresh.addActionListener(event->populate.run());
+        Runnable checkJava=()->{
+            var doc=e.current();if(doc!=null&&"java".equalsIgnoreCase(doc.language)&&doc.server!=null&&doc.server.connectionGeneration()>=0)
+                doc.server.javaProjectLevel(doc.area.getText()).whenCompleteAsync((result,error)->{if(dialog.isDisplayable())populate.run();},SwingUtilities::invokeLater);
+        };
+        refresh.addActionListener(event->{populate.run();checkJava.run();});
         var buttons=new JPanel(new FlowLayout(FlowLayout.RIGHT));buttons.add(refresh);buttons.add(copy);buttons.add(open);
         var body=new JPanel(new BorderLayout(8,8));body.setBorder(BorderFactory.createEmptyBorder(12,12,12,12));body.add(new JScrollPane(list),BorderLayout.CENTER);
         var bottom=new JPanel(new BorderLayout(0,8));bottom.add(new JScrollPane(detail),BorderLayout.CENTER);bottom.add(buttons,BorderLayout.SOUTH);body.add(bottom,BorderLayout.SOUTH);
         dialog.add(body);dialog.setSize(690,440);dialog.setLocationRelativeTo(e);populate.run();
-        var timer=new Timer(750,event->populate.run());dialog.addWindowListener(new java.awt.event.WindowAdapter(){@Override public void windowClosed(java.awt.event.WindowEvent event){timer.stop();}});timer.start();dialog.setVisible(true);
+        var timer=new Timer(750,event->populate.run());dialog.addWindowListener(new java.awt.event.WindowAdapter(){@Override public void windowClosed(java.awt.event.WindowEvent event){timer.stop();}});timer.start();dialog.setVisible(true);checkJava.run();
     }
 }

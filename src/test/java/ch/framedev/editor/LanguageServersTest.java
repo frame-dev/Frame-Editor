@@ -51,6 +51,115 @@ class LanguageServersTest {
             System.out.println("JDT LIBRARY METHOD SOURCE VERIFIED");
         }
     }
+    private static Path localAnnotationProcessor(Path root)throws Exception{
+        // Compile a tiny local, trusted, deterministic processor; never download an executable processor for this test.
+        Path processorSrc=Files.createDirectories(root.resolve("processor-src/fixture")),classes=Files.createDirectory(root.resolve("classes"));
+        Path processor=Files.writeString(processorSrc.resolve("Generate.java"),"""
+                package fixture;
+                import java.util.Set;
+                import javax.annotation.processing.*;
+                import javax.lang.model.*;
+                import javax.lang.model.element.*;
+                @SupportedAnnotationTypes("*")
+                @SupportedSourceVersion(SourceVersion.RELEASE_8)
+                public class Generate extends AbstractProcessor {
+                    private boolean done;
+                    public boolean process(Set<? extends TypeElement> annotations, RoundEnvironment round) {
+                        if (!done && !round.processingOver()) {
+                            done=true;
+                            try (java.io.Writer w=processingEnv.getFiler().createSourceFile("demo.Generated").openWriter()) {
+                                w.write("package demo; public class Generated { public static String value() { return \\\"ok\\\"; } }");
+                            } catch(java.io.IOException err){throw new RuntimeException(err);}
+                        }
+                        return false;
+                    }
+                }
+                """);
+        assertEquals(0,javax.tools.ToolProvider.getSystemJavaCompiler().run(null,null,null,"--release","8","-d",classes.toString(),processor.toString()));
+        Path repo=Files.createDirectories(root.resolve("repo/fixture/apt-demo/1.0"));
+        Path jar=repo.resolve("apt-demo-1.0.jar");
+        try(var out=new java.util.jar.JarOutputStream(Files.newOutputStream(jar))){
+            out.putNextEntry(new java.util.jar.JarEntry("fixture/Generate.class"));Files.copy(classes.resolve("fixture/Generate.class"),out);out.closeEntry();
+            out.putNextEntry(new java.util.jar.JarEntry("META-INF/services/javax.annotation.processing.Processor"));out.write("fixture.Generate".getBytes(java.nio.charset.StandardCharsets.UTF_8));out.closeEntry();
+        }
+        Files.writeString(repo.resolve("apt-demo-1.0.pom"),"<project><modelVersion>4.0.0</modelVersion><groupId>fixture</groupId><artifactId>apt-demo</artifactId><version>1.0</version></project>");
+        return jar;
+    }
+    @Test
+    void realJdtMavenAnnotationProcessing(@TempDir Path root)throws Exception{
+        requireServer(BundledJdt.available()||LanguageServers.findJdtHome().isPresent(),"JDT LS required");
+        localAnnotationProcessor(root);
+        Path project=Files.createDirectory(root.resolve("project")),src=Files.createDirectories(project.resolve("src/main/java/demo"));
+        String pom="""
+            <project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>
+            <groupId>fixture</groupId><artifactId>consumer</artifactId><version>1.0</version>
+            <properties><maven.compiler.source>17</maven.compiler.source><maven.compiler.target>17</maven.compiler.target></properties>
+            <repositories><repository><id>frame-local-test</id><url>%s</url></repository></repositories>
+            <build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId><version>3.14.1</version>
+            <configuration><annotationProcessorPaths><path><groupId>fixture</groupId><artifactId>apt-demo</artifactId><version>1.0</version></path></annotationProcessorPaths>
+            <annotationProcessors><annotationProcessor>fixture.Generate</annotationProcessor></annotationProcessors></configuration>
+            </plugin></plugins></build></project>
+            """.formatted(root.resolve("repo").toUri());
+        Files.writeString(project.resolve("pom.xml"),pom);
+        String source="package demo; class Main { String text=Generated.value(); }";
+        Path file=Files.writeString(src.resolve("Main.java"),source);
+        verifyAutomaticAnnotationProcessing(file,project,source);
+    }
+
+    @Test
+    void realJdtGradleAnnotationProcessing(@TempDir Path root)throws Exception{
+        requireServer(BundledJdt.available()||LanguageServers.findJdtHome().isPresent(),"JDT LS required");
+        requireExecutable("gradle");
+        localAnnotationProcessor(root);
+        Path project=Files.createDirectory(root.resolve("project")),src=Files.createDirectories(project.resolve("src/main/java/demo"));
+        Files.writeString(project.resolve("settings.gradle"),"rootProject.name = 'frame-apt-fixture'\n");
+        Files.writeString(project.resolve("build.gradle"),"plugins { id 'java' }\ndependencies { annotationProcessor files('../repo/fixture/apt-demo/1.0/apt-demo-1.0.jar') }\njava { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }");
+        String source="package demo; class Main { String text=Generated.value(); }";
+        Path file=Files.writeString(src.resolve("Main.java"),source);
+        assertTrue(GradleAnnotationPolicy.enabled(project.toUri().toString()));
+        verifyAutomaticAnnotationProcessing(file,project,source);
+    }
+    private static void verifyAutomaticAnnotationProcessing(Path file,Path project,String source)throws Exception{
+        try(var servers=new LanguageServers();var doc=servers.connect(file,project,"java",Map.of("java",List.of("jdtls")))){
+            // Start the real server and wait for automatic project import/processing.
+            doc.query(source,(svc,id)->svc.hover(new org.eclipse.lsp4j.HoverParams(id,new Position(0,source.indexOf("Generated"))))).get(60,TimeUnit.SECONDS);
+            long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
+            boolean generated=false;
+            while(!generated&&System.nanoTime()<deadline){
+                try(var paths=Files.walk(project)){generated=paths.anyMatch(path->path.getFileName().toString().equals("Generated.java"));}
+                if(!generated)Thread.sleep(200);
+            }
+            assertTrue(generated,"JDT annotation processing must generate code without explicit build");
+            assertEquals(LanguageServers.JavaInspection.SUCCEED,doc.inspectJavaWorkspace(source).get(100,TimeUnit.SECONDS),"Actual generated class must compile");
+        }
+        LanguageServers.awaitShutdowns();
+    }
+
+    @Test
+    void realJdtHonorsJava8And27ProjectTargets(@TempDir Path root)throws Exception{
+        var runtimes=ch.framedev.config.JdkHomes.projectRuntimes();
+        assumeTrue(runtimes.stream().anyMatch(m->"JavaSE-1.8".equals(m.get("name")))&&runtimes.stream().anyMatch(m->"JavaSE-27".equals(m.get("name"))),
+                "Real JDK 8 and 27 are needed for this optional cross-version fixture");
+        requireServer(BundledJdt.available()||LanguageServers.findJdtHome().isPresent(),"JDT LS required");
+        for(int version:new int[]{8,27}){
+            Path project=Files.createDirectory(root.resolve("java"+version)), src=Files.createDirectories(project.resolve("src/main/java/demo"));
+            Files.writeString(project.resolve("pom.xml"),"<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion><groupId>fixture</groupId><artifactId>java"+version+"</artifactId><version>1</version><properties><maven.compiler.release>"+version+"</maven.compiler.release><maven.compiler.source>"+version+"</maven.compiler.source><maven.compiler.target>"+version+"</maven.compiler.target></properties></project>");
+            String source="package demo; record Main(java.util.List<String> names) { static Main sample(){ return new Main(java.util.List.of(\"hello\")); } }";
+            Path file=Files.writeString(src.resolve("Main.java"),source);
+            try(var servers=new LanguageServers();var doc=servers.connect(file,project,"java",Map.of("java",List.of("jdtls")))){
+                String expected=version==8?"1.8":"27";String actual="";
+                for(int attempt=0;attempt<10&&!expected.equals(actual);attempt++){
+                    actual=doc.javaProjectLevel(source).get(30,TimeUnit.SECONDS);
+                    if(!expected.equals(actual))Thread.sleep(600);
+                }
+                assertEquals(expected,actual,"Actual JDT project compiler compliance");
+                var state=doc.inspectJavaWorkspace(source).get(100,TimeUnit.SECONDS);
+                assertEquals(version==8?LanguageServers.JavaInspection.WITH_ERROR:LanguageServers.JavaInspection.SUCCEED,state,"Actual Java target "+version);
+            }
+            LanguageServers.awaitShutdowns();
+        }
+    }
+
     @Test
     void realJdtRefreshesMavenDependency(@TempDir Path root) throws Exception { refreshDependency(root, false); }
 
@@ -73,7 +182,7 @@ class LanguageServersTest {
         Path source = Files.writeString(src.resolve("Main.java"), text);
         Path compiled = Files.createDirectory(root.resolve("target"));
         Path lib = Files.writeString(compiled.resolve("Indexed.java"),
-                "package lib; public class Indexed { public String refreshedMethod(){return \"ok\";} }");
+                "package lib; public class Indexed { public String refreshedMethod(){return \\\"ok\\\";} }");
         assertEquals(0, javax.tools.ToolProvider.getSystemJavaCompiler().run(null, null, null,
                 "--release", "17", "-d", compiled.toString(), lib.toString()));
         Path jar = root.resolve("test-dependency.jar");
@@ -170,7 +279,7 @@ class LanguageServersTest {
         requireServer(BundledJdt.available() || LanguageServers.findJdtHome().isPresent(), "No installed JDT LS");
         var src = Files.createDirectories(root.resolve("src/demo"));
         Files.writeString(src.resolve("Helper.java"),
-                "package demo; public class Helper { public String customProjectMethod() { return \"ok\"; } }");
+                "package demo; public class Helper { public String customProjectMethod() { return \\\"ok\\\"; } }");
         String text = "package demo; class Main { void ownMethod() {} void run() { new Helper().customPro } }";
         Path file = Files.writeString(src.resolve("Main.java"), text);
         try (var servers = new LanguageServers(); var doc = servers.connect(file, root, "Java", Map.of("java", List.of("jdtls")))) {

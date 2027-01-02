@@ -108,16 +108,18 @@ public final class LanguageServers implements AutoCloseable {
         // JDT LS uses the first file's package declaration to infer unmanaged source roots.
         var project = Map.of("referencedLibraries", List.of("libs/**/*.jar", "libs/*.jar"));
         var gradle = new LinkedHashMap<String,Object>(); gradle.put("enabled",true);
+        boolean gradleApt=GradleAnnotationPolicy.enabled(root);
+        if(gradleApt)gradle.put("annotationProcessing",Map.of("enabled",true));
         String gradleHome = Platform.environment("GRADLE_HOME");
         if (gradleHome != null && !gradleHome.isBlank() && Files.isDirectory(Path.of(gradleHome))) gradle.put("home",gradleHome);
         var java =
                 Map.of(
                         "import", Map.of("gradle", gradle, "maven", Map.of("enabled", true)),
                         "project", project,
-                        "configuration", Map.of("updateBuildConfiguration", "automatic"),
+                        "configuration", Map.of("updateBuildConfiguration", "automatic","runtimes",ch.framedev.config.JdkHomes.projectRuntimes()),
                         "completion", Map.of("maxResults", 150),
                         "signatureHelp", Map.of("enabled", true),
-                        "autobuild", Map.of("enabled", false));
+                        "autobuild", Map.of("enabled", MavenAnnotationPolicy.enabled(root)||gradleApt));
         return Map.of(
                 "workspaceFolders",
                 List.of(root),
@@ -427,6 +429,23 @@ public final class LanguageServers implements AutoCloseable {
                 if(connection==null||!connection.workspaceSymbols)return CompletableFuture.completedFuture(null);
                 return connection.server.getWorkspaceService().symbol(new WorkspaceSymbolParams(name));
             },12);
+        }
+        private record LevelSnapshot(long generation,String level){}
+        private volatile LevelSnapshot lastJavaLevel;
+        public String knownJavaProjectLevel(){
+            var previous=lastJavaLevel;long generation=connectionGeneration();return generation>=0&&previous!=null&&previous.generation()==generation?previous.level():"";
+        }
+        /** Read the actual project compliance from the fixed JDT settings command. */
+        public CompletableFuture<String> javaProjectLevel(String text){
+            if(!session.jdt())return CompletableFuture.completedFuture("");
+            String option="org.eclipse.jdt.core.compiler.compliance";
+            return query(text,(service,id)->session.connection.server.getWorkspaceService().executeCommand(
+                    new ExecuteCommandParams("java.project.getSettings",List.of(id.getUri(),List.of(option)))),15).thenApply(value->{
+                try{var result=new com.google.gson.Gson().toJsonTree(value).getAsJsonObject().get(option);
+                    String level=result==null?"":result.getAsString();if(!level.matches("[0-9]+(\\.[0-9]+)?"))return "";
+                    long generation=connectionGeneration();if(generation>=0)lastJavaLevel=new LevelSnapshot(generation,level);return level;
+                }catch(RuntimeException invalid){return "";}
+            });
         }
         /** Request an incremental Java workspace build explicitly, not on every keystroke. */
         public CompletableFuture<JavaInspection> inspectJavaWorkspace(String text) {
