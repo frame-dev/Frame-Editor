@@ -182,7 +182,7 @@ class LanguageServersTest {
         Path source = Files.writeString(src.resolve("Main.java"), text);
         Path compiled = Files.createDirectory(root.resolve("target"));
         Path lib = Files.writeString(compiled.resolve("Indexed.java"),
-                "package lib; public class Indexed { public String refreshedMethod(){return \\\"ok\\\";} }");
+                "package lib; public class Indexed { public String refreshedMethod(){return \"ok\";} }");
         assertEquals(0, javax.tools.ToolProvider.getSystemJavaCompiler().run(null, null, null,
                 "--release", "17", "-d", compiled.toString(), lib.toString()));
         Path jar = root.resolve("test-dependency.jar");
@@ -279,7 +279,7 @@ class LanguageServersTest {
         requireServer(BundledJdt.available() || LanguageServers.findJdtHome().isPresent(), "No installed JDT LS");
         var src = Files.createDirectories(root.resolve("src/demo"));
         Files.writeString(src.resolve("Helper.java"),
-                "package demo; public class Helper { public String customProjectMethod() { return \\\"ok\\\"; } }");
+                "package demo; public class Helper { public String customProjectMethod() { return \"ok\"; } }");
         String text = "package demo; class Main { void ownMethod() {} void run() { new Helper().customPro } }";
         Path file = Files.writeString(src.resolve("Main.java"), text);
         try (var servers = new LanguageServers(); var doc = servers.connect(file, root, "Java", Map.of("java", List.of("jdtls")))) {
