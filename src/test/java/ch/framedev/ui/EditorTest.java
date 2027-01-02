@@ -1460,6 +1460,7 @@ class EditorTest {
 
     private static void diagnosticFix(Path project, String source, String symbol, String wanted, String alternative, String result,String diagnosticMessage) throws Exception {
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        assertTrue(LanguagePacks.installed(java.util.List.of("jdtls")), "Real JDT LS is required; configure FRAME_JDTLS_HOME or install the bundled server");
         Path file = Files.writeString(project.resolve("Main.java"), source);
         Editor editor = onEdt(() -> {
             var e = new Editor(new String[0]);
@@ -1471,9 +1472,17 @@ class EditorTest {
         });
         try {
             var tab = onEdt(editor::current);
+            // Separate cold extraction/import and transport startup from the actual
+            // diagnostic check. A green result still requires a real diagnostic,
+            // the matching Quick Fix, and its reviewed edit below.
+            long startup=System.nanoTime()+TimeUnit.SECONDS.toNanos(120);
+            while(!onEdt(()->tab.server!=null&&tab.server.connectionGeneration()>=0)){
+                if(System.nanoTime()>=startup)fail("JDT did not become ready: "+onEdt(()->tab.server==null?"not connected":tab.server.progress()));
+                Thread.sleep(150);
+            }
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(90);
             while (!onEdt(() -> tab.area.getParserNotices().stream().anyMatch(n -> n.getMessage().contains(diagnosticMessage)))) {
-                if (System.nanoTime() >= deadline) fail("JDT did not report the misspelled method");
+                if (System.nanoTime() >= deadline) fail("Ready JDT did not publish expected diagnostic: "+diagnosticMessage+"; "+onEdt(()->tab.server==null?"disconnected":tab.server.progress())+"; observed: "+onEdt(()->tab.area.getParserNotices().stream().map(n->n.getMessage()).toList()));
                 Thread.sleep(200);
             }
             onEdt(() -> {

@@ -682,18 +682,28 @@ final class TestExplorer {
                 + counts.getOrDefault(State.STALE, 0L) + " stale";
     }
 
+    /** Maven may return 1 even when its Surefire JVM died with a native signal.
+     * This is only an actionable hint: reports/exit status remain authoritative. */
+    static boolean possibleMavenJvmAbort(String line){
+        if(line==null)return false;
+        return line.contains("A fatal error has been detected by the Java Runtime Environment")
+                ||line.matches("(?is).*Process exit code:\\s*(134|139)\\b.*")
+                ||line.matches("(?is).*#\\s+SIGSEGV\\s+\\(0x[0-9a-f]+\\).*");
+    }
     private Map<Case, Result> execute(Invocation invocation, RunJob job) throws Exception {
         long id=job.generation;
         var before = TestReports.snapshot(invocation);
         append(id, "\n" + invocation.group().module() + "\n> " + String.join(" ", invocation.arguments()) + "\n");
         var args = new ArrayList<>(invocation.arguments());
         Path java = invocation.group().kind() == Kind.GRADLE
-                ? JdkHomes.choose(8, JdkHomes.gradleMaxJava(invocation.buildRoot()), "FRAME_GRADLE_JAVA_HOME") : null;
+                ? JdkHomes.choose(8, JdkHomes.gradleMaxJava(invocation.buildRoot()), "FRAME_GRADLE_JAVA_HOME")
+                : invocation.group().kind()==Kind.MAVEN?JdkHomes.mavenJavaHome():null;
         if (java != null && args.getFirst().equals("java")) args.set(0, JdkHomes.javaExecutable(java).toString());
         var builder = Platform.process(args).directory(invocation.group().module().toFile()).redirectErrorStream(true);
-        if (java != null) builder.environment().put("JAVA_HOME", java.toString());
-        else if (invocation.group().kind() == Kind.MAVEN && Platform.environment("JAVA_HOME") == null)
-            builder.environment().put("JAVA_HOME", System.getProperty("java.home"));
+        if (java != null) {
+            builder.environment().put("JAVA_HOME", java.toString());
+            if(invocation.group().kind()==Kind.MAVEN)append(id,"Maven Java runtime: "+JdkHomes.runtimeDescription(java)+"\n");
+        }
         Process process = builder.start();
         var tree=new OwnedProcessTree(process);
         job.tree=tree;
@@ -703,7 +713,9 @@ final class TestExplorer {
             String line;
             var batch = new StringBuilder();
             long last = System.nanoTime();
+            boolean jvmAbort=false;
             while ((line = reader.readLine()) != null) {
+                if(invocation.group().kind()==Kind.MAVEN&&possibleMavenJvmAbort(line))jvmAbort=true;
                 batch.append(line).append('\n');
                 if (batch.length() > 4096 || System.nanoTime() - last > 100_000_000L) {
                     append(id, batch.toString()); batch.setLength(0); last = System.nanoTime();
@@ -714,6 +726,8 @@ final class TestExplorer {
             if (job.cancelled) return invocation.tests().stream().collect(Collectors.toMap(c -> c,
                     c -> new Result(State.CANCELLED, "Cancelled")));
             append(id, "Process exited " + exit + "\n");
+            if(invocation.group().kind()==Kind.MAVEN&&(exit==134||exit==139||jvmAbort))
+                append(id,"Maven JVM may have aborted (Maven exit "+exit+"). Inspect the JVM crash report (hs_err_pid*.log) in the project and, if appropriate, explicitly select a compatible installed JDK with FRAME_MAVEN_JAVA_HOME. No automatic retry.\n");
             var after = TestReports.snapshot(invocation);
             var changed = after.entrySet().stream().filter(entry -> !Objects.equals(before.get(entry.getKey()), entry.getValue()))
                     .map(Map.Entry::getKey).toList();

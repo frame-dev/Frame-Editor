@@ -29,6 +29,13 @@ class TestExplorerGuiTest {
         } finally { System.setProperty("user.home", original); }
     }
 
+    @Test void mavenForkAbortIsOnlyRecognizedFromActualCrashIndicators(){
+        assertTrue(TestExplorer.possibleMavenJvmAbort("[ERROR] Process Exit Code: 134"));
+        assertTrue(TestExplorer.possibleMavenJvmAbort("#  SIGSEGV (0xb) at pc=0x1234"));
+        assertTrue(TestExplorer.possibleMavenJvmAbort("# A fatal error has been detected by the Java Runtime Environment:"));
+        assertFalse(TestExplorer.possibleMavenJvmAbort("Process Exit Code: 1"));
+        assertFalse(TestExplorer.possibleMavenJvmAbort("expected 1 but was 134"));
+    }
     @Test void testExplorerRunsRealJUnitAndShowsFailure() throws Exception {
         verifyRealJUnitAndSourceInvalidation(project);
     }
@@ -68,7 +75,13 @@ class TestExplorerGuiTest {
                 import org.junit.jupiter.api.Test;
                 import static org.junit.jupiter.api.Assertions.*;
                 class ExplorerFixtureTest {
-                    @Test void passes() { assertTrue(true); }
+                    @Test void passes() throws Exception {
+                        String selected = System.getenv("JAVA_HOME");
+                        assertNotNull(selected,"Maven process must identify its chosen runtime");
+                        assertEquals(java.nio.file.Path.of(selected).toRealPath(),java.nio.file.Path.of(System.getProperty("java.home")).toRealPath());
+                        System.out.println("FRAME_FIXTURE_JVM "+System.getProperty("java.vendor")+" "+System.getProperty("java.version"));
+                        assertTrue(true);
+                    }
                     @Test void fails() { assertEquals(1, 2, "intentional failure"); }
                 }
                 """);
@@ -104,6 +117,8 @@ class TestExplorerGuiTest {
                 assertTrue(status.get().getText().contains("1 passed | 1 failed"), status.get().getText()
                         + "\n" + output.get().getText());
                 assertTrue(output.get().getText().contains("intentional failure"), output.get().getText());
+                assertTrue(output.get().getText().contains("Maven Java runtime:"), output.get().getText());
+                assertTrue(output.get().getText().contains("FRAME_FIXTURE_JVM"), output.get().getText());
             });
             var testPanel=new AtomicReference<JPanel>();
             var testsTree=new AtomicReference<JTree>();

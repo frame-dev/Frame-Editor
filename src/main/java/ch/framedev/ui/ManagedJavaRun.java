@@ -118,9 +118,7 @@ public final class ManagedJavaRun {
                         "-PframeEditorRunSourceSet=" + (test ? "test" : "main"),
                         "-PframeEditorRunOutput=" + temp));
             } else {
-                String inherited = Platform.environment("JAVA_HOME");
-                javaHome = inherited == null || inherited.isBlank()
-                        ? Path.of(System.getProperty("java.home")) : Path.of(inherited);
+                javaHome = JdkHomes.mavenJavaHome();
                 args.addAll(List.of("-B", "-f", module.resolve("pom.xml").toString(),
                         test ? "test-compile" : "compile",
                         "org.apache.maven.plugins:maven-dependency-plugin:3.8.1:build-classpath",

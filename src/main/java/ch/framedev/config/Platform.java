@@ -40,7 +40,7 @@ public final class Platform {
     private static final Set<String> TOOL_ENV = Set.of("JAVA_HOME","MAVEN_HOME","M2_HOME","GRADLE_HOME","GIT_HOME",
         "NODE_HOME","NODEJS_HOME","NVM_SYMLINK","VOLTA_HOME","PYTHON_HOME","PYTHONHOME","PHP_HOME",
         "GOPATH","GOROOT","CARGO_HOME","RUSTUP_HOME","ANDROID_HOME","ANDROID_SDK_ROOT",
-        "FRAME_JDTLS_HOME","FRAME_GRADLE_JAVA_HOME","FRAME_FORMAT_JAVA_HOME");
+        "FRAME_JDTLS_HOME","FRAME_LSP_JAVA_HOME","FRAME_GRADLE_JAVA_HOME","FRAME_MAVEN_JAVA_HOME","FRAME_FORMAT_JAVA_HOME");
     private static final Map<String,Optional<String>> envCache=new java.util.concurrent.ConcurrentHashMap<>();
     private static volatile long pathChecked;
     private static volatile String currentPath;

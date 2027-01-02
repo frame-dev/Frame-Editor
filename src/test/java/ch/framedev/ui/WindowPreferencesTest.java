@@ -156,6 +156,7 @@ class WindowPreferencesTest {
         Assumptions.assumeTrue(work.width >= 650 && work.height >= 470);
         Rectangle wanted = WindowPreferences.clamp(new Rectangle(work.x + 45, work.y + 40,
                 850, 620), work, MINIMUM);
+        String floatingTitle="Frame geometry fixture "+ProcessHandle.current().pid();
         Path file = Yaml.HOME.resolve(WindowPreferences.FILE);
         Path configuration = Yaml.HOME.resolve("settings.yml");
         var first = new AtomicReference<Editor>();
@@ -173,9 +174,16 @@ class WindowPreferencesTest {
                     editor.setAutoRequestFocus(false);
                     editor.setBounds(wanted);
                     editor.open(null);
+                    if(hyprland())editor.setTitle(floatingTitle);
                     editor.setVisible(true);
                 } catch (Exception ex) { throw new AssertionError(ex); }
             });
+            if(hyprland()) {
+                setFixtureFloating(floatingTitle,true);
+                // Hyprland owns tiled bounds. Request the exact rectangle again only
+                // after this test-owned window enters floating mode.
+                SwingUtilities.invokeAndWait(()->first.get().setBounds(wanted));
+            }
             // Native mapping can report transient client dimensions before the
             // compositor honors setBounds. Wait for the requested size; native initial placement may cascade.
             long mappedDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
@@ -259,11 +267,16 @@ class WindowPreferencesTest {
                     editor.open(null);
                     assertEquals(expectedEditorFont.get(), editor.current().area.getFont().getSize());
                     assertEquals(expectedExplorerFont.get(), ((JTree) editor.explorer.getViewport().getView()).getFont().getSize());
+                    if(hyprland())editor.setTitle(floatingTitle);
                     editor.setVisible(true);
-                    if (maximizeSupported) editor.setExtendedState(Frame.NORMAL);
+                    if (maximizeSupported && !hyprland()) editor.setExtendedState(Frame.NORMAL);
                     editor.validate();
                 } catch (Exception ex) { throw new AssertionError(ex); }
             });
+            if(hyprland()){
+                setFixtureFloating(floatingTitle,true);
+                if(maximizeSupported)SwingUtilities.invokeAndWait(()->reopened.get().setExtendedState(Frame.NORMAL));
+            }
             // On some native window managers the restored normal bounds arrive
             // asynchronously after leaving maximized state.
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
@@ -311,6 +324,103 @@ class WindowPreferencesTest {
                 if (reopened.get() != null) reopened.get().dispose();
                 if (first.get() != null && first.get().isDisplayable()) first.get().dispose();
             });
+        }
+    }
+
+
+    /** Hyprland's tiler owns its client dimensions. The exact-geometry fixture
+     * changes only its own native test window, never global compositor rules. */
+    private static boolean hyprland(){
+        return "wayland".equalsIgnoreCase(System.getenv("XDG_SESSION_TYPE"))
+                && System.getenv("HYPRLAND_INSTANCE_SIGNATURE")!=null
+                && java.util.Arrays.stream(java.util.Objects.toString(System.getenv("XDG_CURRENT_DESKTOP"),"").split(":"))
+                .anyMatch("Hyprland"::equalsIgnoreCase);
+    }
+    private record HyprlandClient(String address,boolean floating,Rectangle bounds){}
+    private static String hyprctl(String... args)throws Exception{
+        var command=new java.util.ArrayList<String>();command.add("hyprctl");command.addAll(List.of(args));
+        Process process=new ProcessBuilder(command).redirectErrorStream(true).start();
+        try{
+            assertTrue(process.waitFor(5,TimeUnit.SECONDS),"Hyprland IPC did not respond");
+            String output=new String(process.getInputStream().readNBytes(256*1024),java.nio.charset.StandardCharsets.UTF_8);
+            assertEquals(0,process.exitValue(),"Hyprland IPC command failed: "+String.join(" ",args)+" | "+output.strip());return output;
+        }finally{if(process.isAlive())process.destroyForcibly();}
+    }
+    private static HyprlandClient fixtureClient(String title)throws Exception{
+        var rows=com.google.gson.JsonParser.parseString(hyprctl("-j","clients")).getAsJsonArray();
+        for(var value:rows){
+            var client=value.getAsJsonObject();
+            if(client.get("pid").getAsLong()!=ProcessHandle.current().pid()||!(title.equals(client.get("title").getAsString())||title.equals(client.get("address").getAsString())))continue;
+            assertTrue(client.get("xwayland").getAsBoolean(),"Expected actual XWayland AWT fixture");
+            String address=client.get("address").getAsString();assertTrue(address.matches("0x[0-9a-fA-F]+"));
+            var at=client.getAsJsonArray("at");var size=client.getAsJsonArray("size");
+            return new HyprlandClient(address,client.get("floating").getAsBoolean(),
+                    new Rectangle(at.get(0).getAsInt(),at.get(1).getAsInt(),size.get(0).getAsInt(),size.get(1).getAsInt()));
+        }
+        return null;
+    }
+    private static HyprlandClient awaitFixture(String title,Boolean floating)throws Exception{
+        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+        do{
+            var client=fixtureClient(title);
+            if(client!=null&&(floating==null||client.floating()==floating))return client;
+            Thread.sleep(50);
+        }while(System.nanoTime()<deadline);
+        throw new AssertionError("Test-owned Hyprland XWayland client did not reach requested native state: "+title);
+    }
+    private static void setFixtureFloating(String title,boolean desired)throws Exception{
+        var client=awaitFixture(title,null);
+        if(client.floating()!=desired){
+            // Address is obtained from the exact current test JVM PID and unique title.
+            var version=java.util.regex.Pattern.compile("Hyprland 0\\.(\\d+)").matcher(hyprctl("version"));
+            assertTrue(version.find(),"Unknown installed Hyprland dispatcher version");
+            String reply=Integer.parseInt(version.group(1))>=55
+                    ?hyprctl("dispatch","hl.dsp.window.float({action = \""+(desired?"enable":"disable")+"\", window = \"address:"+client.address()+"\"})")
+                    :hyprctl("dispatch","togglefloating","address:"+client.address());
+            assertTrue(reply.strip().equalsIgnoreCase("ok"),reply);
+        }
+        var confirmed=awaitFixture(title,desired);
+        System.out.println("HYPRLAND TEST-OWNED CLIENT floating="+confirmed.floating()+" compositor="+confirmed.bounds());
+    }
+    @Test void tiledHyprlandPersistsActualCompositorGeometryAndZoom()throws Exception{
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        Assumptions.assumeTrue(hyprland(),"Native tiled Hyprland-specific verification");
+        String title="Frame tiled fixture "+ProcessHandle.current().pid();
+        var editor=new AtomicReference<Editor>();
+        Path saved=Yaml.HOME.resolve(WindowPreferences.FILE);
+        try{
+            SwingUtilities.invokeAndWait(()->{
+                try{
+                    var frame=new Editor(new String[0]);editor.set(frame);frame.open(null);
+                    frame.setTitle(title);frame.setBounds(45,40,850,620);frame.setVisible(true);
+                }catch(Exception failure){throw new AssertionError(failure);}
+            });
+            setFixtureFloating(title,false);
+            var tiled=awaitFixture(title,false);
+            var actual=new AtomicReference<Rectangle>();
+            SwingUtilities.invokeAndWait(()->actual.set(editor.get().getBounds()));
+            assertEquals(tiled.bounds().getSize(),actual.get().getSize(),"AWT must reflect compositor tile size");
+            SwingUtilities.invokeAndWait(()->{
+                var frame=editor.get();wheel(frame.current().area,-4);
+                wheel((JTree)frame.explorer.getViewport().getView(),-3);frame.showTerminal(true);frame.validate();
+                frame.workspace.setDividerLocation(Math.max(100,frame.workspace.getHeight()-200));frame.validate();frame.showTerminal(false);
+            });
+            var terminal=new AtomicReference<Integer>();
+            SwingUtilities.invokeAndWait(()->terminal.set(editor.get().terminalHeightPreference()));
+            SwingUtilities.invokeAndWait(()->{
+                var frame=editor.get();frame.setSize(720,450);frame.apply(frame.config.themes.get("Light"));frame.reload();
+            });
+            Thread.sleep(650);
+            var after=awaitFixture(tiled.address(),false);
+            SwingUtilities.invokeAndWait(()->actual.set(editor.get().getBounds()));
+            assertEquals(after.bounds().getSize(),actual.get().getSize(),"Tiler remains authoritative after requested resize/theme reload");
+            SwingUtilities.invokeAndWait(()->editor.get().dispose());
+            var state=WindowPreferences.read(saved);assertNotNull(state);
+            assertEquals(actual.get(),state.bounds());assertEquals(4,state.editorZoom());assertEquals(3,state.explorerZoom());
+            assertEquals(terminal.get().intValue(),state.terminalHeight());
+            System.out.println("HYPRLAND TILED ACTUAL BOUNDS / ZOOM / DOCK STATE VERIFIED "+actual.get());
+        }finally{
+            SwingUtilities.invokeAndWait(()->{if(editor.get()!=null&&editor.get().isDisplayable())editor.get().dispose();});
         }
     }
 

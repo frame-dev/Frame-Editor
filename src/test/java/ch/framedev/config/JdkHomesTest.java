@@ -15,6 +15,20 @@ class JdkHomesTest {
         return Files.writeString(exe, "This fixture is not executable.");
     }
 
+    @Test void explicitMavenJdkIsValidatedAndNeverSilentlyFallsBack(@TempDir Path root)throws Exception{
+        Path selected=Files.createDirectory(root.resolve("selected")),bin=Files.createDirectory(selected.resolve("bin"));
+        Files.writeString(selected.resolve("release"),"JAVA_VERSION=\"25.0.5.1\"\nIMPLEMENTOR=\"Fixture Vendor\"\n");
+        Files.createFile(bin.resolve(java.io.File.separatorChar=='\\'?"java.exe":"java"));
+        Files.createFile(bin.resolve(java.io.File.separatorChar=='\\'?"javac.exe":"javac"));
+        Path inherited=root.resolve("inherited"),current=root.resolve("current");
+        assertEquals(selected,JdkHomes.mavenJavaHome(selected.toString(),inherited.toString(),current));
+        assertEquals("Fixture Vendor 25.0.5.1",JdkHomes.runtimeDescription(selected));
+        assertEquals(inherited,JdkHomes.mavenJavaHome(null,inherited.toString(),current));
+        assertEquals(current,JdkHomes.mavenJavaHome(null,null,current));
+        assertThrows(java.io.IOException.class,()->JdkHomes.mavenJavaHome(root.resolve("missing").toString(),inherited.toString(),current));
+        Files.delete(bin.resolve(java.io.File.separatorChar=='\\'?"javac.exe":"javac"));
+        assertThrows(java.io.IOException.class,()->JdkHomes.mavenJavaHome(selected.toString(),inherited.toString(),current));
+    }
     @Test void javaProjectRuntimesUseActualVersionAndIgnoreInvalidHomes(@TempDir Path root)throws Exception{
         var paths=new java.util.ArrayList<Path>();
         for(String version:java.util.List.of("1.8.0_482","17.0.18","21.0.13","25.0.5","27","28")){

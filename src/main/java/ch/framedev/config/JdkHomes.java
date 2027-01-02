@@ -37,6 +37,38 @@ public final class JdkHomes {
                 .max(Comparator.comparingInt(JdkHomes::version))
                 .orElseThrow(() -> new IOException("No compatible JDK " + min + "–" + max + " found. Install one or set " + override + "."));
     }
+    /** Explicit Maven JDK override is opt-in. Never silently retry a failed build
+     * on a different JVM, and preserve the existing JAVA_HOME/default precedence. */
+    public static Path mavenJavaHome() throws IOException {
+        return mavenJavaHome(Platform.environment("FRAME_MAVEN_JAVA_HOME"),
+                Platform.environment("JAVA_HOME"),Path.of(System.getProperty("java.home")));
+    }
+    static Path mavenJavaHome(String override,String inherited,Path current)throws IOException{
+        if(override!=null&&!override.isBlank()){
+            Path chosen;
+            try{chosen=Path.of(override).toAbsolutePath().normalize();}
+            catch(InvalidPathException invalid){throw new IOException("FRAME_MAVEN_JAVA_HOME must point to an installed JDK",invalid);}
+            if(!valid(chosen,8,Integer.MAX_VALUE))
+                throw new IOException("FRAME_MAVEN_JAVA_HOME must point to an installed JDK containing java, javac and release metadata");
+            return chosen;
+        }
+        if(inherited!=null&&!inherited.isBlank())try{return Path.of(inherited).toAbsolutePath().normalize();}
+        catch(InvalidPathException invalid){throw new IOException("JAVA_HOME must point to a Java runtime",invalid);}
+        return current.toAbsolutePath().normalize();
+    }
+    /** Local, source-free diagnostic string from the selected installation, without executing it. */
+    public static String runtimeDescription(Path home){
+        try{
+            Path release=home.resolve("release");
+            if(Files.size(release)>64*1024)return "Unknown version/vendor";
+            String metadata=Files.readString(release);
+            return releaseField(metadata,"IMPLEMENTOR")+" "+releaseField(metadata,"JAVA_VERSION");
+        }catch(IOException|RuntimeException unavailable){return "Unknown version/vendor";}
+    }
+    private static String releaseField(String metadata,String key){
+        var match=Pattern.compile("(?m)^"+key+"=\"([^\\r\\n\"]{1,100})\"").matcher(metadata);
+        return match.find()?match.group(1).replaceAll("\\p{Cntrl}","?"):"unknown";
+    }
     private static Set<Path> candidates(){
         var paths = new LinkedHashSet<Path>();
         String inherited = Platform.environment("JAVA_HOME");

@@ -334,7 +334,7 @@ Extensions can register validated themes through ExtensionContext.registerTheme(
 
 ## Workbench controls
 
-File > Close Project returns to the welcome screen after checking dirty buffers and active executions. Open File/Folder use native pickers on Windows and macOS, and Zenity/KDialog on Linux when installed; the themed Swing picker remains available as fallback. Stop selected Run reports confirmed exit or incomplete termination. Frame selects compatible installed JDKs for Gradle and the bundled formatter; optionally set FRAME_GRADLE_JAVA_HOME or FRAME_FORMAT_JAVA_HOME. Optional language extensions must be explicitly installed and enabled; then Frame prepares their supported dependencies automatically.
+File > Close Project returns to the welcome screen after checking dirty buffers and active executions. Open File/Folder use native pickers on Windows and macOS, and Zenity/KDialog on Linux when installed; the themed Swing picker remains available as fallback. Stop selected Run reports confirmed exit or incomplete termination. Frame selects compatible installed JDKs for Gradle and the bundled formatter; optionally set FRAME_GRADLE_JAVA_HOME or FRAME_FORMAT_JAVA_HOME. For 1.0.7 managed Maven tasks, Java project preparation and Test Explorer, set FRAME_MAVEN_JAVA_HOME to an installed compatible JDK to override JAVA_HOME explicitly; without it the existing JAVA_HOME/editor-JDK choice remains. Test Explorer reports the selected vendor/version and gives an actionable hint for a native JVM abort, without retrying or reporting failed tests as passing. Optional language extensions must be explicitly installed and enabled; then Frame prepares their supported dependencies automatically.
 
 ## Project-aware completions
 

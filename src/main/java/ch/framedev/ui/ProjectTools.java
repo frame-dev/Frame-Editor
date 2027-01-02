@@ -374,8 +374,7 @@ final class ProjectTools {
                 env.put("JAVA_HOME", java.toString());
                 if (command.getFirst().equals("java"))
                     command.set(0, ch.framedev.config.JdkHomes.javaExecutable(java).toString());
-            } else if (Platform.environment("JAVA_HOME") == null)
-                env.put("JAVA_HOME", System.getProperty("java.home"));
+            } else env.put("JAVA_HOME",ch.framedev.config.JdkHomes.mavenJavaHome().toString());
             e.terminals.execute(managed.module(), (gradle ? "Gradle" : "Maven") + (test ? " · Test " + main : " · configured run"), command, env);
         } catch (IOException ex) { e.error(ex); }
         return true;
@@ -638,8 +637,7 @@ final class ProjectTools {
                 env.put("JAVA_HOME", java.toString());
                 if (command.getFirst().equals("java"))
                     command.set(0, ch.framedev.config.JdkHomes.javaExecutable(java).toString());
-            } else if (Platform.environment("JAVA_HOME") == null)
-                env.put("JAVA_HOME", System.getProperty("java.home"));
+            } else env.put("JAVA_HOME",ch.framedev.config.JdkHomes.mavenJavaHome().toString());
         } catch (IOException ex) {
             if (onSuccess != null) e.projectStatus("Dependency refresh could not start; see error.", true);
             e.error(ex);
