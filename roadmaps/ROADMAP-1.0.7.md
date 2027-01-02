@@ -1,6 +1,6 @@
 # Frame Editor 1.0.7 - extensions and public API expansion
 
-Status: development (2027-01-02). Parallel start authorized in a separate worktree/branch while the final 1.0.6 validation runs. Started from candidate `6ec6dab`; merged the later tested 1.0.6 fix candidates `b260b3b` and `2383678`. Continue inheriting all 1.0.6 fixes and integrate the final verified release baseline when available. Keep both release gates independent; no publication without separate acceptance and approval.
+Status: development (2027-01-02). Parallel start authorized in a separate worktree/branch while the final 1.0.6 validation runs. Started from candidate `6ec6dab`; merged the later tested 1.0.6 fix candidates `b260b3b`, `2383678` and `e7abea3` (includes the native Extensions dialog fix; combined 1.0.7 focused Windows check 17/17). Continue inheriting all 1.0.6 fixes and integrate the final verified release baseline when available. Keep both release gates independent; no publication without separate acceptance and approval.
 
 ## 1. Public extension API: new capabilities
 
