@@ -1,6 +1,6 @@
 # Frame Editor 1.0.7 - extensions and public API expansion
 
-Status: development (2027-01-02). Parallel start authorized in a separate worktree/branch while the final 1.0.6 validation runs. Start from candidate `6ec6dab`; integrate the final verified release baseline when available. Keep both release gates independent; no publication without separate acceptance and approval.
+Status: development (2027-01-02). Parallel start authorized in a separate worktree/branch while the final 1.0.6 validation runs. Started from candidate `6ec6dab`; merged the later tested 1.0.6 fix candidate `b260b3b`. Continue inheriting all 1.0.6 fixes and integrate the final verified release baseline when available. Keep both release gates independent; no publication without separate acceptance and approval.
 
 ## 1. Public extension API: new capabilities
 
@@ -32,6 +32,7 @@ Status: development (2027-01-02). Parallel start authorized in a separate worktr
 
 - [ ] Audit all official modules against actual language-server/toolchain capabilities and runtime availability. Add useful missing features and document language/platform support instead of claiming full parity.
 - [ ] Improve Java/Kotlin, C/C++, C# and other compiled-language integrations with project-aware dependency/navigation/build/test/debug tooling where the real provider supports it; expose genuine data and actionable limitations.
+- [ ] Extend the official C# extension with project-aware NuGet package management using supported .NET/NuGet tooling: searchable packages and versions from explicitly configured sources, explicit package/project selection, review and add/update/remove PackageReference entries, and restore with cancellable progress and actionable failures. Refresh C# language-server project dependencies, namespace/import completion and diagnostics after successful restore without disrupting dirty buffers; never change dependencies silently or in the background. Preserve project/profile isolation and credentials, support offline operation for installed/cached packages where available, and verify real add/restore/import/build/remove workflows on supported Windows, macOS and Linux runtimes.
 - [ ] Improve Python, JavaScript/TypeScript, HTML/CSS and PHP workflows: environment selection, formatting/code actions, project-aware completion, diagnostics and preview/dev-server integration using supported external tools and explicit actions.
 - [ ] Improve Go, Rust, Dart, Swift, Ruby, Lua, Shell, TOML, Markdown and Zig modules with verified language/runtime-specific features, formatting or project tasks where supported; preserve offline use of installed tools.
 - [ ] Extend official extension settings and language-specific commands with safe managed tool versions, prerequisites, retries and user overrides; test real projects, not just registered descriptors.
