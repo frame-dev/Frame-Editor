@@ -67,6 +67,7 @@ class CompiledProjectIntegrationTest {
             assertEquals(cs,plan.commands().getFirst().directory());
         }finally{OfficialLanguageProvisioningTest.edt(()->{csharp.dispose();return null;});}
     }
+    private static boolean sameFile(String uri,Path expected){try{return Files.isSameFile(Path.of(java.net.URI.create(uri)),expected);}catch(Exception ex){return false;}}
     @Test @EnabledIfEnvironmentVariable(named="FRAME_AUDIT_CLANGD",matches=".+")
     void realClangdUsesNestedCompilationDatabaseForNavigation(@TempDir Path fixture)throws Exception{
         Path root=Files.createDirectory(fixture.resolve("native project"));
@@ -76,6 +77,11 @@ class CompiledProjectIntegrationTest {
         Path source=Files.writeString(Files.createDirectory(root.resolve("src")).resolve("main.cpp"),text);
         Path db=Files.createDirectories(root.resolve("build/frame-editor"));
         String executable=System.getenv("FRAME_AUDIT_CLANGD");
+        if(executable.equals("managed")){
+            assertTrue(ManagedLanguageServers.update("cpp",List.of("clangd"),List.of(),List.of()));
+            executable=ManagedLanguageServers.command("cpp",List.of("clangd")).getFirst();
+            assertTrue(Path.of(executable).toRealPath().startsWith(ManagedToolDownloads.toolsRoot().toRealPath()));
+        }
         var args=List.of("clang++","-I",headers.toString(),"-std=c++17","-c",source.toString());
         Files.writeString(db.resolve("compile_commands.json"),new com.google.gson.Gson().toJson(List.of(Map.of("directory",root.toString(),"file",source.toString(),"arguments",args))));
         try(var host=new LanguageServers();var document=host.connect(source,fixture,"cpp",Map.of("cpp",List.of(executable)))){
@@ -85,8 +91,8 @@ class CompiledProjectIntegrationTest {
             do{
                 var response=document.query(text,(service,id)->service.definition(new DefinitionParams(id,new Position(1,text.split("\n")[1].indexOf("actual_member")+2)))).get(20,TimeUnit.SECONDS);
                 if(response!=null){
-                    if(response.isLeft())found=response.getLeft().stream().anyMatch(location->Path.of(java.net.URI.create(location.getUri())).equals(header));
-                    else found=response.getRight().stream().anyMatch(location->Path.of(java.net.URI.create(location.getTargetUri())).equals(header));
+                    if(response.isLeft())found=response.getLeft().stream().anyMatch(location->sameFile(location.getUri(),header));
+                    else found=response.getRight().stream().anyMatch(location->sameFile(location.getTargetUri(),header));
                 }
                 if(!found)Thread.sleep(150);
             }while(!found&&System.nanoTime()<deadline);
@@ -105,9 +111,33 @@ class CompiledProjectIntegrationTest {
             var plan=runner.prepare(request(fixture,source,"cpp"),tools());
             assertEquals(0,RunnerProcess.execute(plan));
             assertTrue(Files.isRegularFile(root.resolve("build/frame-editor/compile_commands.json")));
+            // Make generators using integer-second mtimes observe an unambiguous subsequent edit.
+            Thread.sleep(1200);
             Files.writeString(source,"int main() { return 7; }\n");
             assertNotEquals(0,RunnerProcess.execute(plan),"CTest must propagate failure");
             System.out.println("REAL CMAKE CTEST pass and failure verified");
+        }finally{OfficialLanguageProvisioningTest.edt(()->{editor.dispose();return null;});}
+    }
+    @Test @EnabledIfEnvironmentVariable(named="FRAME_AUDIT_DOTNET",matches="true")
+    void realDotnetTestRunnerProducesActualPassAndFailure(@TempDir Path fixture)throws Exception{
+        // SDK's own template supplies matching test framework dependencies; no normal package cache/profile.
+        Path root=Files.createDirectory(fixture.resolve("dotnet-test"));
+        Path exe=tools().executable("dotnet");
+        Map<String,String> environment=Map.of("DOTNET_CLI_HOME",fixture.resolve("dotnet-home").toString(),"NUGET_PACKAGES",fixture.resolve("nuget").toString(),"DOTNET_CLI_TELEMETRY_OPTOUT","1","DOTNET_SKIP_FIRST_TIME_EXPERIENCE","1","DOTNET_NOLOGO","1");
+        var template=new ProjectRunner.Plan(List.of(new ProjectRunner.Command(root,List.of(exe.toString(),"new","xunit","--no-restore","--name","Probe","--output",root.toString()),environment)));
+        assertEquals(0,RunnerProcess.execute(template));
+        Path source;try(var files=Files.list(root)){source=files.filter(p->p.getFileName().toString().endsWith(".cs")).findFirst().orElseThrow(()->new java.io.IOException("SDK template has no C# source"));}
+        assertTrue(Files.isRegularFile(source),"SDK template changed; inspect actual fixture");
+        Files.writeString(source,"using Xunit; public class UnitTest1 { [Fact] public void Pass() { Assert.Equal(2, 1+1); } }");
+        Editor editor=editor(fixture,"csharp");
+        try{
+            var runner=OfficialLanguageProvisioningTest.edt(()->editor.extensionTestRunners("csharp").getFirst().runner());
+            var req=new ProjectRunner.Request(ProjectRunner.Mode.RUN,fixture,source,"csharp","",List.of(),environment,null);
+            var plan=runner.prepare(req,tools());
+            assertEquals(0,RunnerProcess.execute(plan));
+            Files.writeString(source,"using Xunit; public class UnitTest1 { [Fact] public void Fail() { Assert.Equal(3, 1+1); } }");
+            assertNotEquals(0,RunnerProcess.execute(plan),"Real failing .NET test must propagate failure");
+            System.out.println("REAL DOTNET TEST pass and failure verified");
         }finally{OfficialLanguageProvisioningTest.edt(()->{editor.dispose();return null;});}
     }
 }
