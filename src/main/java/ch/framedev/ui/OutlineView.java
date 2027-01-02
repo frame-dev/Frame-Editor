@@ -73,7 +73,10 @@ final class OutlineView extends JPanel {
         this.lexicalParser=Objects.requireNonNull(lexicalParser);
         setName("structurePanel");
         tree.setName("structureTree");
+        tree.getAccessibleContext().setAccessibleName("File structure symbols");
+        tree.getAccessibleContext().setAccessibleDescription("Use arrow keys to select symbols and Enter to navigate.");
         filter.setName("structureFilter");
+        filter.getAccessibleContext().setAccessibleName("Filter file structure");
         fileName.setName("structureFile");
         summary.setName("structureSummary");
         header.setName("structureHeader");
@@ -140,9 +143,17 @@ final class OutlineView extends JPanel {
                     selected, false, symbol.kind() + " " + symbol.name() + " | Line " + (symbol.line() + 1));
         });
         ToolTipManager.sharedInstance().registerComponent(tree);
-        tree.addTreeSelectionListener(e -> {
-            if (!rebuilding && displayedGeneration==generation && tree.getLastSelectedPathComponent() instanceof DefaultMutableTreeNode n
-                    && n.getUserObject() instanceof Symbol s && document != null) activate.accept(document, s);
+        Runnable navigateSelected=()->{
+            if(!rebuilding && displayedGeneration==generation && tree.getLastSelectedPathComponent() instanceof DefaultMutableTreeNode node
+                    && node.getUserObject() instanceof Symbol symbol && document!=null)activate.accept(document,symbol);
+        };
+        tree.addTreeSelectionListener(e->{
+            // Arrow keys browse without immediately stealing focus into the editor.
+            if(!(tree.isFocusOwner()&&java.awt.EventQueue.getCurrentEvent() instanceof java.awt.event.KeyEvent))navigateSelected.run();
+        });
+        tree.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke("ENTER"),"navigateStructureSymbol");
+        tree.getActionMap().put("navigateStructureSymbol",new AbstractAction(){
+            @Override public void actionPerformed(java.awt.event.ActionEvent event){navigateSelected.run();}
         });
         filter.getDocument().addDocumentListener(new DocumentListener() {
             public void insertUpdate(DocumentEvent e) { rebuild(); }

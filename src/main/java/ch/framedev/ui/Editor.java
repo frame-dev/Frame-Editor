@@ -269,6 +269,12 @@ public class Editor extends JFrame {
         tests.register();
         notifications.register();
         actions.register("diagnostics", "Diagnostics and status", () -> DiagnosticsView.show(this));
+        actions.register("focusEditor","Focus editor",()->{var doc=current();if(doc!=null)doc.area.requestFocusInWindow();});
+        actions.register("focusExplorer","Focus project Explorer",()->{
+            if(explorer.directory()==null){status.setText("Open a project folder first.");return;}
+            if(!visible){visible=true;layoutPanels();}
+            explorer.focusTree();
+        });
         actions.register("extensions", "Extensions", extensions::show);
         actions.register("recent", "Recent projects…", sessions::choose);
         actions.register("new", "New", () -> open(null));
@@ -491,7 +497,7 @@ public class Editor extends JFrame {
             location.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, px(12)));
             status.setFont(location.getFont());
             strip.add(location);
-            var right=Box.createHorizontalBox(); languageSupport.setFocusable(false);right.add(languageSupport);lspStatus.setFont(location.getFont());projectUpdateStatus.setFont(location.getFont());right.add(projectUpdateStatus);toolSetupStatus.setFont(location.getFont());right.add(toolSetupStatus);right.add(lspStatus);right.add(memory);right.add(status);right.add(indentation);
+            var right=Box.createHorizontalBox(); languageSupport.setFocusable(true);languageSupport.setName("languageSupportAction");languageSupport.getAccessibleContext().setAccessibleName("Configure language support");right.add(languageSupport);lspStatus.setFont(location.getFont());projectUpdateStatus.setFont(location.getFont());right.add(projectUpdateStatus);toolSetupStatus.setFont(location.getFont());right.add(toolSetupStatus);right.add(lspStatus);right.add(memory);right.add(status);right.add(indentation);
             var diagnosticButton=new JButton("Diagnostics");diagnosticButton.setName("diagnosticsButton");diagnosticButton.setToolTipText("Open diagnostics and status");diagnosticButton.putClientProperty("JButton.buttonType","toolBarButton");diagnosticButton.addActionListener(event->DiagnosticsView.show(this));right.add(diagnosticButton);right.add(notifications.button());strip.add(right,BorderLayout.EAST);
             root.add(strip, BorderLayout.SOUTH);
         }

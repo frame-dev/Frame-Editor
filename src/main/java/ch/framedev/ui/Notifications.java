@@ -35,7 +35,12 @@ final class Notifications {
 
     Notifications(Editor editor) {
         this.editor = editor;
-        bell.setFocusable(false);
+        bell.setFocusable(true);
+        bell.setName("notificationsButton");
+        bell.getAccessibleContext().setAccessibleName("Open notifications");
+        cards.setFocusable(true);
+        cards.setName("notificationHistory");
+        cards.getAccessibleContext().setAccessibleName("Notification history");
         bell.setMargin(new Insets(px(1),px(6),px(1),px(6)));
         bell.setToolTipText("Open notification center");
         bell.addActionListener(e -> show());
@@ -262,7 +267,7 @@ final class Notifications {
     private void show() {
         dismiss(); unread = 0; updateBell(); refreshHistory();
         if(!editor.terminals.docks.hasPreference("Notifications"))editor.terminals.docks.pin("Notifications",DockManager.Position.RIGHT);
-        SwingUtilities.updateComponentTreeUI(center);editor.terminals.panel("Notifications", center);applyCenterPalette();
+        SwingUtilities.updateComponentTreeUI(center);editor.terminals.panel("Notifications", center);applyCenterPalette();cards.requestFocusInWindow();
     }
     void close() {
         closed = true; dismiss();editor.removeComponentListener(windowVisibility);

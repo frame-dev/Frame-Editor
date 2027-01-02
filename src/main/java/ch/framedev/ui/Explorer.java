@@ -35,6 +35,12 @@ class Explorer extends JScrollPane {
         menu = new ExplorerMenu(editor, getToolkit().getSystemClipboard());
     }
 
+    void focusTree(){
+        if(tree==null)return;
+        if(tree.getSelectionCount()==0&&tree.getRowCount()>0)tree.setSelectionRow(0);
+        tree.requestFocusInWindow();
+    }
+
     Path directory() {
         return directory;
     }
@@ -97,6 +103,9 @@ class Explorer extends JScrollPane {
                         return getPathForRow(row).getLastPathComponent().toString();
                     }
                 };
+        tree.setName("projectExplorerTree");
+        tree.getAccessibleContext().setAccessibleName("Project Explorer files");
+        tree.getAccessibleContext().setAccessibleDescription("Use arrow keys to select files, Enter to open, and Shift+F10 for commands.");
         ToolTipManager.sharedInstance().registerComponent(tree);
         baseFont = tree.getFont();
         baseRowHeight = tree.getRowHeight();

@@ -45,10 +45,14 @@ final class WorkspaceSearchDialog {
         content.setName("workspaceSearch");
         content.getAccessibleContext().setAccessibleName("Find and replace in project");
         query.setName("workspaceSearchQuery");replacement.setName("workspaceSearchReplacement");
+        query.getAccessibleContext().setAccessibleName("Find in project");
+        replacement.getAccessibleContext().setAccessibleName("Replace in project");
         includes.setName("workspaceSearchIncludes");excludes.setName("workspaceSearchExcludes");
         matchCase.setName("workspaceSearchCase");wholeWord.setName("workspaceSearchWord");regex.setName("workspaceSearchRegex");
         maxMatches.setName("workspaceSearchMatchLimit");maxFileKiB.setName("workspaceSearchFileLimit");maxFiles.setName("workspaceSearchScanLimit");
         table.setName("workspaceSearchResults");review.setName("workspaceSearchReview");information.setName("workspaceSearchStatus");
+        table.getAccessibleContext().setAccessibleName("Project search results");
+        review.getAccessibleContext().setAccessibleName("Review selected replacements");
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);table.setRowHeight(px(26));
         table.getColumnModel().getColumn(0).setMaxWidth(px(55));table.getColumnModel().getColumn(1).setPreferredWidth(px(220));
         table.getColumnModel().getColumn(2).setPreferredWidth(px(72));table.getColumnModel().getColumn(2).setMaxWidth(px(105));
@@ -143,7 +147,12 @@ final class WorkspaceSearchDialog {
     }
     private static void row(JPanel panel,int row,String label,JComponent field){
         var left=new GridBagConstraints();left.gridx=0;left.gridy=row*2;left.anchor=GridBagConstraints.LINE_START;
-        left.insets=new Insets(px(1),0,px(2),0);panel.add(new JLabel(label),left);
+                left.insets=new Insets(px(1),0,px(2),0);
+        var title=new JLabel(label);
+        var target=field instanceof JScrollPane scroll&&scroll.getViewport().getView() instanceof JComponent view?view:field;
+        title.setLabelFor(target);
+        if(target.getAccessibleContext()!=null&&target.getAccessibleContext().getAccessibleName()==null)target.getAccessibleContext().setAccessibleName(label);
+        panel.add(title,left);
         var right=new GridBagConstraints();right.gridx=0;right.gridy=row*2+1;right.weightx=1;right.fill=GridBagConstraints.HORIZONTAL;
         right.insets=new Insets(0,0,px(3),0);panel.add(field,right);
     }
