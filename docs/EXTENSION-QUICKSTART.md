@@ -1,5 +1,7 @@
 # Erweiterungen für Frame Editor erstellen – Schritt für Schritt
 
+**Für den 1.0.7-Entwicklungsstand:** [aktuelles deutsches Handbuch](EXTENSION-HANDBOOK-1.0.7-DE.md) / [English](EXTENSION-HANDBOOK-1.0.7-EN.md). Nutze dessen eigenständiges SDK und Starter-Projekt; die ältere Anleitung unten bleibt zur historischen Einordnung erhalten.
+
 Diese Anleitung ist für Personen gedacht, die noch nie eine Erweiterung gebaut haben.
 Du musst weder das LSP-Protokoll noch Swing kennen, um deine erste Extension zu schreiben.
 

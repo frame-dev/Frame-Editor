@@ -1,5 +1,7 @@
 # Frame Editor 1.0.3 — Handbuch für eigene Extensions
 
+**Aktuelles 1.0.7-Entwicklungshandbuch:** [Deutsch](EXTENSION-HANDBOOK-1.0.7-DE.md) / [English](EXTENSION-HANDBOOK-1.0.7-EN.md). Dort stehen aktuelle SDK-Koordinaten, Capability-Anforderungen und ausführbare Beispiele; der ältere Text unten dokumentiert historische Einführung.
+
 Dieses Handbuch beschreibt die öffentliche Java-API im kommenden 1.0.5-Quellstand. Als 1.0.5 bezeichnete Methoden sind nicht im veröffentlichten 1.0.4 Build 27 enthalten. Die API-Nummer bleibt 1; die lokalen Maven-Koordinaten des Entwicklungsstands lauten jetzt 1.0.5, noch nicht veröffentlicht. Es unterscheidet die unterstützten Erweiterungspunkte von eingebauten Editorfunktionen und nicht unterstützten internen Schnittstellen. Quellcode, vollständige Beispiele und die API befinden sich im Repository [frame-dev/Frame-Editor](https://github.com/frame-dev/Frame-Editor).
 
 Zum 1.0.7-Entwicklungsstand siehe den [versionierten Capability-Vertrag inkl. Kompatibilitätsregeln (DE/EN)](EXTENSION-CAPABILITY-CONTRACT.md). Die historischen Versionsangaben dieses Handbuchs beschreiben die Einführung früherer Schnittstellen.

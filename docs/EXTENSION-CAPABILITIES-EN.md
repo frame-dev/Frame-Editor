@@ -1,5 +1,7 @@
 # Frame Editor 1.0.3 — Custom Extension Developer Handbook
 
+**Current 1.0.7 development handbook:** [English](EXTENSION-HANDBOOK-1.0.7-EN.md) / [Deutsch](EXTENSION-HANDBOOK-1.0.7-DE.md). Use the new handbook for current SDK coordinates, capability requirements and runnable examples; the older text below records historical introduction.
+
 This handbook describes the public Java extension contract implemented in the upcoming 1.0.5 source tree, independently of native packaging. Methods marked 1.0.5 are not in the published 1.0.4 Build 27. API 1 is preserved; the local development Maven coordinate is now 1.0.5, not a published release. It distinguishes supported extension contributions from editor features and from unsupported internal APIs. The reference implementation, working examples and current API are in [frame-dev/Frame-Editor](https://github.com/frame-dev/Frame-Editor).
 
 For 1.0.7 development, see the [versioned host capability contract and compatibility policy](EXTENSION-CAPABILITY-CONTRACT.md). The historical version references in this handbook describe the earlier API introduction.

@@ -780,6 +780,42 @@ class ExtensionExampleJarLifecycleTest {
         });timer.start();
     }
 
+    @Test void actualApiTourSampleContributionsAndMigration(@TempDir Path work)throws Exception{
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        String id="example.frame.tour",prefix="extension."+id+".";
+        Path directory=Files.createDirectories(Yaml.HOME.resolve("extensions")),jar=directory.resolve("api-tour-example.jar");
+        String artifact=System.getenv("FRAME_TOUR_JAR");
+        Path candidate=artifact==null?compileExample(work,"api-tour-extension",work.resolve("tour.jar")):Path.of(artifact);
+        ExtensionJarValidator.install(candidate,jar);
+        var old=ch.framedev.extensions.ExtensionSetting.string("oldLabel","Old label","Default");
+        var current=ch.framedev.extensions.ExtensionSetting.string("label","Tour label","Local API tour");
+        ExtensionSettings.save(new ExtensionSettings.Owner(id,"Legacy",List.of(old)),Map.of("oldLabel","Preserved label"));
+        Path project=Files.createDirectory(work.resolve("synthetic-project")),source=Files.writeString(project.resolve("Tour.java"),"class Tour {}\n");
+        var editorRef=new java.util.concurrent.atomic.AtomicReference<Editor>();
+        try{
+            edt(()->{
+                var editor=new Editor(new String[0]);editorRef.set(editor);editor.setVisible(true);editor.folder(project);editor.open(source);
+                var field=Editor.class.getDeclaredField("extensions");field.setAccessible(true);var host=(ExtensionHost)field.get(editor);
+                host.enableReviewedExtension(jar.getFileName().toString(),ExtensionHost.digest(jar),host.activeProfile());
+                assertEquals("Enabled",host.extensionStatus(jar.getFileName().toString()));
+                assertEquals("Preserved label",ExtensionSettings.read(id,current,1));
+                assertTrue(editor.actions.get(prefix+"inspect").isEnabled());editor.actions.get(prefix+"inspect").actionPerformed(null);
+                assertEquals("Tour inspected active document",editor.status.getText());
+                assertTrue(editor.current().area.getHighlighter().getHighlights().length>=1);
+                editor.actions.get(prefix+"tree.outline").actionPerformed(null);
+                assertNotNull(findPresentation(editor,javax.swing.JTree.class,"extensionTree."+id+".outline"));
+                editor.current().area.setCaretPosition(editor.current().area.getText().length());
+                editor.actions.get(prefix+"snippet.note").actionPerformed(null);
+                assertTrue(editor.current().area.getText().contains("// API tour note"));assertTrue(editor.current().dirty);
+                assertEquals("class Tour {}\n",Files.readString(source));
+                editor.actions.get(prefix+"template.note").actionPerformed(null);
+                assertNull(editor.current().path);assertEquals("Tour note\n",editor.current().area.getText());assertTrue(editor.current().dirty);
+                host.disableExtension(jar.getFileName().toString());assertFalse(editor.actions.containsKey(prefix+"inspect"));
+                assertEquals("Tour note\n",editor.current().area.getText());assertTrue(editor.current().dirty);
+                host.uninstallExtension(jar.getFileName().toString());assertFalse(Files.exists(jar));return null;
+            });
+        }finally{if(editorRef.get()!=null)edt(()->{editorRef.get().dispose();return null;});}
+    }
     private static Path compileExample(Path work,String module,Path jar)throws Exception{
         return compileModule(work,module,Path.of("examples",module,"src/main"),jar);
     }

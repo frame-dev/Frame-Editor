@@ -22,3 +22,7 @@ The artifact test verifies that only public ABI classes are present in SDK and n
 ## Native development/test harness
 
 Run the [focused extension development harness](../docs/EXTENSION-TEST-HARNESS-1.0.7.md) against synthetic projects and explicitly fingerprinted local examples, using isolated temporary editor settings. This does not run the release matrix or grant normal-profile trust.
+
+## Current bilingual authoring handbook
+
+[English](../docs/EXTENSION-HANDBOOK-1.0.7-EN.md) · [Deutsch](../docs/EXTENSION-HANDBOOK-1.0.7-DE.md) · [Additional API tour](../examples/api-tour-extension). Generate strict API HTML via `javadoc -Werror -Xdoclint:all -d target/extension-api-docs -sourcepath src/main/java ch.framedev.extensions`.

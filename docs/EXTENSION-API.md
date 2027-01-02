@@ -1,5 +1,7 @@
 # Frame Editor Extension API v1
 
+**Current 1.0.7 development reference:** [English authoring handbook](EXTENSION-HANDBOOK-1.0.7-EN.md) / [Deutsch](EXTENSION-HANDBOOK-1.0.7-DE.md) and the strict generated JavaDoc from the actual public source. The historical sections below retain earlier API introduction labels and build coordinates; for new extensions follow the independent 1.0.7 SDK instructions.
+
 **Public Java package:** `ch.framedev.extensions`  
 **API version:** 1  
 **Required build runtime:** JDK 25 or compatible later JDK; compile with release 25.  
