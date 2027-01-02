@@ -1,6 +1,6 @@
 # Frame Editor 1.0.6 - faster, precise validation
 
-Status: in progress (2027-01-02). 1.0.5 Build 31 is published. Current focus: reliability, item 3.3 (live preview); sections 1 and 2 and items 3.1-3.2 are complete (16/28). See [the measured release baseline](VALIDATION-BASELINE-1.0.5.md) and [coverage inventory](VALIDATION-COVERAGE-1.0.6.md). Keep the previously published 1.0.5 release and its gates unchanged. No release without separate approval.
+Status: in progress (2027-01-02). 1.0.5 Build 31 is published. Current focus: reliability, item 3.3 (live preview); sections 1 and 2 and items 3.1-3.2 are complete (16/28). See [the measured release baseline](VALIDATION-BASELINE-1.0.5.md) and [coverage inventory](VALIDATION-COVERAGE-1.0.6.md). Keep the previously published 1.0.5 release and its gates unchanged. No release without separate approval. Development acceptance order: finish each numbered item with focused local/native or smoke/changed-area checks and record its actual evidence; do not dispatch the complete GitHub matrix after each individual item. Finish all implementation and targeted checks, launch the isolated local acceptance preview with example workspace, obtain the user's acceptance of the preview, then run the complete three-platform GitHub validation-only matrix on the exact accepted candidate. Fix and reverify any failures before release; a release still requires explicit authorization. The already-running 3.3 matrix may finish.
 
 ## 1. Test performance and coverage
 
