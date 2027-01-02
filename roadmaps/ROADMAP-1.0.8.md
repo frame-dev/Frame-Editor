@@ -25,6 +25,8 @@ Status: planned (2027-01-01). Start after 1.0.7 is complete and approved. Keep p
 - [ ] Modernize Settings, Profile Preferences, Theme Editor, Extension Browser, Command Palette, notifications, confirmations, dialogs, About and What's New using accessible controls and predictable keyboard focus.
 - [ ] Refine welcome/startup and empty/error states with helpful actions, consistent logos and restrained animation. Preserve startup measurements; do not add unnecessary initialization or delay first useful editor view.
 
+- [ ] Improve Open Recent Project: make the last and recently opened projects clearly accessible from the welcome screen, File menu and Command Palette. Show project name and path, retain bounded deduplicated project history across restarts, handle missing or renamed folders and allow removal or clearing; reopening must respect existing unsaved-document safeguards. Verify actual selection, reopening, history persistence and keyboard access on Windows, macOS and Linux.
+
 ## 4. Editor and specialized views
 
 - [ ] Improve text editor visual hierarchy, gutter/line numbers, indentation guides, selection/current-line highlighting, fold markers, inline completion/parameter hints and diagnostic underline/readability. Preserve caret position, undo/redo, completion behavior and actual source encoding.
