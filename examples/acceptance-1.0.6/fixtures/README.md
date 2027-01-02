@@ -3,3 +3,6 @@ Open each folder **as a separate project**: java8, java27, maven-apt or gradle-a
 
 ## C# and Ruby
 Open **csharp** as its own workspace (not the top-level Java project). Demo.csproj targets the installed .NET 11 SDK. Open Program.cs, put the caret after names. and press Ctrl+Space. For Ruby open **ruby** and demo.rb. The initial RubyGems install may compile native dependencies; afterwards the verified local server is reused. Swift requires an installed Swift toolchain containing SourceKit-LSP.
+
+## Swift
+Open swift as its own workspace. Package.swift describes a library and XCTest target; open Sources/Demo/Demo.swift, try completion after names., and run swift test with a compatible Swift toolchain. SourceKit-LSP ships with the Swift SDK; Windows needs that toolchain and its prerequisites installed separately.
