@@ -1155,6 +1155,12 @@ final class ExtensionHost implements AutoCloseable {
             catch (IOException ex) { editor.error(ex); return; }
         }
         var dialog = new JDialog(editor, "Extensions", true);
+        dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+        dialog.getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
+                .put(KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ESCAPE,0),"closeExtensions");
+        dialog.getRootPane().getActionMap().put("closeExtensions",new AbstractAction(){
+            @Override public void actionPerformed(java.awt.event.ActionEvent event){dialog.dispose();}
+        });
         var model = new DefaultListModel<String>();
         var list = new JList<>(model);
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
@@ -1194,7 +1200,7 @@ final class ExtensionHost implements AutoCloseable {
         });
         var header = new JPanel(new BorderLayout(0, 7));
         header.setBorder(BorderFactory.createEmptyBorder(px(12), px(12), px(8), px(12)));
-        var controls = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        var controls = new JPanel(new java.awt.GridLayout(0,3,px(6),px(4)));
         controls.add(new JLabel("Profile"));
         controls.add(profile);
         controls.add(ProjectTools.button("New", () -> {
@@ -1219,7 +1225,7 @@ final class ExtensionHost implements AutoCloseable {
                     "Delete profile", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) == JOptionPane.YES_OPTION)
                 change.accept(this::deleteProfile);
         }));
-        var portability=new JPanel(new FlowLayout(FlowLayout.LEFT,6,0));
+        var portability=new JPanel(new java.awt.GridLayout(1,3,px(6),px(4)));
         portability.add(ProjectTools.button("Export profile",()->change.accept(()->PortableProfileDialog.exportProfile(dialog,editor,profiles.active(),settingOwners.values().stream().flatMap(List::stream).toList()))));
         portability.add(ProjectTools.button("Import profile",()->change.accept(()->PortableProfileDialog.importProfile(dialog,editor,profiles))));
         portability.add(ProjectTools.button("Apply extension preferences",()->change.accept(()->PortableProfileDialog.applyExtensionPreferences(dialog,editor,()->settingOwners.values().stream().flatMap(List::stream).toList()))));
@@ -1246,7 +1252,12 @@ final class ExtensionHost implements AutoCloseable {
                 return cell;
             }
         });
-        var buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
+        // FlowLayout reports one preferred row even when its buttons wrap. BorderLayout
+        // then clips the wrapped rows on narrow native dialogs (notably Hyprland).
+        // Keep the essential actions in their own pinned row and give secondary
+        // controls explicit rows so all buttons remain actually reachable.
+        var buttons = new JPanel(new java.awt.GridLayout(0,3,px(6),px(5)));
+        var essential = new JPanel(new java.awt.GridLayout(1,3,px(6),px(5)));
         buttons.add(ProjectTools.button("Language Extensions", () -> { dialog.dispose(); ServerManager.show(editor); }));
         controls.add(ProjectTools.button("Browse official extensions", () -> OfficialExtensionBrowser.show(editor,this,directory,refresh)));
         buttons.add(ProjectTools.button("Check updates", () -> checkOfficialUpdates(true)));
@@ -1268,7 +1279,7 @@ final class ExtensionHost implements AutoCloseable {
                 list.setSelectedValue(name,true);
             } catch (Exception ex) { editor.error(ex); }
         }));
-        buttons.add(ProjectTools.button("Enable", () -> {
+        essential.add(ProjectTools.button("Enable", () -> {
             String name = list.getSelectedValue();
             if (name == null || loaded.containsKey(name)) return;
             boolean setupSwift=name.equals("frame-swift-lsp.jar")&&ch.framedev.config.WindowsSwiftSetup.needsInstall();
@@ -1281,19 +1292,22 @@ final class ExtensionHost implements AutoCloseable {
             } catch (Exception ex) { editor.error(ex); }
         }));
         buttons.add(ProjectTools.button("Extension settings", () -> showExtensionSettings(dialog,list.getSelectedValue())));
-        buttons.add(ProjectTools.button("Disable", () -> {
+        essential.add(ProjectTools.button("Disable", () -> {
             String name = list.getSelectedValue();
             if (name != null) change.accept(() -> disableExtension(name));
         }));
         buttons.add(ProjectTools.button("Uninstall", () -> {
             String name=list.getSelectedValue();if(name!=null&&JOptionPane.showConfirmDialog(dialog,"Uninstall "+name+" from all profiles? Extension settings and other extensions will be retained.","Uninstall extension",JOptionPane.YES_NO_OPTION,JOptionPane.WARNING_MESSAGE)==JOptionPane.YES_OPTION)change.accept(()->uninstallExtension(name));
         }));
-        buttons.add(ProjectTools.button("Close", dialog::dispose));
+        essential.add(ProjectTools.button("Close", dialog::dispose));
+        var footer=new JPanel(new BorderLayout(0,px(6)));
+        footer.setBorder(BorderFactory.createEmptyBorder(px(6),px(12),px(10),px(12)));
+        footer.add(buttons,BorderLayout.CENTER);footer.add(essential,BorderLayout.SOUTH);
         dialog.add(header, BorderLayout.NORTH);
         dialog.add(new JScrollPane(list), BorderLayout.CENTER);
-        dialog.add(buttons, BorderLayout.SOUTH);
+        dialog.add(footer, BorderLayout.SOUTH);
         refresh.run();
-        dialog.setSize(760,420);
+        dialog.setSize(760,500);
         dialog.setLocationRelativeTo(editor);
         dialog.setVisible(true);
     }
