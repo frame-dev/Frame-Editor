@@ -64,6 +64,7 @@ The following keys correspond to the current host implementation, not planned ro
 | `notifications.rich` | `notifyRich`, safe native rendering of `NotificationContent` |
 | `themes.import` | `registerTheme`, validated persistent theme import |
 | `editor.syntax` | `registerSyntax`, activation-owned syntax definitions; user's YAML wins |
+| `languages.project-packages` | `openProjectPackages`, explicit C# NuGet host dialog; user review, scoped SDK/process and project checks |
 | `languages.features` | `languageSupport`, separate advertised server, local and contributed features, observed current diagnostics |
 | `languages.dispatch` | `invokeLanguageFeature`, guarded explicit existing editor command dispatch and LSP formatting |
 | `runners.tests` | `registerProjectTestRunner`, explicit project-scoped host-owned test tasks |
