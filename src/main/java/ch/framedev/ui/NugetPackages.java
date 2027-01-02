@@ -93,13 +93,14 @@ final class NugetPackages {
     }
     static List<Package> parseSearch(String output)throws IOException{
         try{
-            var result=new ArrayList<Package>();var json=JsonParser.parseString(output.strip()).getAsJsonObject();
+            var result=new ArrayList<Package>();boolean exact=true;var json=JsonParser.parseString(output.strip()).getAsJsonObject();
             if(json.has("problems")&&!json.getAsJsonArray("problems").isEmpty())throw new IOException("NuGet source returned problems; check source availability and authentication");
             for(var group:json.getAsJsonArray("searchResult"))for(var item:group.getAsJsonObject().getAsJsonArray("packages")){
-                var obj=item.getAsJsonObject();var pkg=new Package(packageId(obj.get("id").getAsString()),version(obj.get("version").getAsString()));
-                if(!result.contains(pkg))result.add(pkg);if(result.size()>=500)return List.copyOf(result.reversed());
+                var obj=item.getAsJsonObject();var itemVersion=obj.get("version");if(itemVersion==null){exact=false;itemVersion=obj.get("latestVersion");}
+                var pkg=new Package(packageId(obj.get("id").getAsString()),version(itemVersion.getAsString()));
+                if(!result.contains(pkg))result.add(pkg);if(result.size()>=500)return List.copyOf(exact?result.reversed():result);
             }
-            return List.copyOf(result.reversed());
+            return List.copyOf(exact?result.reversed():result);
         }catch(JsonParseException|IllegalStateException|NullPointerException ex){throw new IOException("NuGet search did not supply supported JSON; use a compatible .NET SDK",ex);}
     }
     static List<String> editCommand(Path dotnet,Project project,Operation operation,String id,String requestedVersion)throws IOException{

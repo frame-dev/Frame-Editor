@@ -46,6 +46,8 @@ class NugetPackagesTest {
         assertEquals(List.of(new NugetPackages.Package("Demo","2.0.1"),new NugetPackages.Package("Demo","1.0.0")),
                 NugetPackages.parseSearch("{\"version\":2,\"problems\":[],\"searchResult\":[{\"sourceName\":\"fixture\",\"packages\":[{\"id\":\"Demo\",\"version\":\"1.0.0\"},{\"id\":\"Demo\",\"version\":\"2.0.1\"}]}]}"));
         assertThrows(java.io.IOException.class,()->NugetPackages.parseSearch("{\"problems\":[{}],\"searchResult\":[]}"));
+        assertEquals(List.of(new NugetPackages.Package("Best","2.1.0"),new NugetPackages.Package("Other","3.0.0")),
+                NugetPackages.parseSearch("{\"version\":2,\"problems\":[],\"searchResult\":[{\"packages\":[{\"id\":\"Best\",\"latestVersion\":\"2.1.0\"},{\"id\":\"Other\",\"latestVersion\":\"3.0.0\"}]}]}"));
         assertThrows(java.io.IOException.class,()->NugetPackages.parseSearch("not JSON"));
     }
     private static <T>T edt(Callable<T> action)throws Exception{return OfficialLanguageProvisioningTest.edt(action);}
@@ -147,7 +149,8 @@ class NugetPackagesTest {
                 OfficialExtensionBrowserTest.find(dialog,JTextField.class,"nugetQuery").setText("Newtonsoft.Json");
                 button(dialog,"Search").doClick(0);return null;
             });
-            waitFor(()->edt(()->label(dialog).getText().contains("package/version results")));
+            waitFor(()->edt(()->!label(dialog).getText().startsWith("Searching explicit NuGet source")));
+            assertTrue(edt(()->label(dialog).getText().contains("package/version results")),edt(()->label(dialog).getText()));
             edt(()->{
                 // Exact version selection uses the real package search list; manual older versions remain allowed.
                 var results=OfficialExtensionBrowserTest.find(dialog,JList.class,"nugetResults");
