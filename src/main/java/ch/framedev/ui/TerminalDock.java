@@ -408,14 +408,9 @@ final class TerminalDock extends JTabbedPane {
                         if(wasCancelled)return;
                         Throwable cause = ex instanceof ExecutionException ? ex.getCause() : ex;
                         if(onSuccess!=null)editor.projectStatus("Dependency refresh could not start; see error.", true);
-                        editor.status.setText((run ? "Cannot run: " : "Cannot start terminal: ") + cause.getMessage());
-                        editor.error(
-                                new IOException(
-                                        (run ? "Cannot run in " : "Cannot start terminal in ")
-                                                + path
-                                                + "\n"
-                                                + cause.getMessage(),
-                                        cause));
+                        String detail=RecoveryMessage.describe(cause);
+                        editor.status.setText((run ? "Cannot run: " : "Cannot start terminal: ") + detail);
+                        editor.notifyUser(run ? "Cannot run command" : "Cannot start terminal",detail,true);
                     }
                 }
             }

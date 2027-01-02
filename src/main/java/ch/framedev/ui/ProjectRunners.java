@@ -254,7 +254,7 @@ final class ProjectRunners {
                 if(job.cancelled().get()||!editor.isDisplayable()||!entries(d).contains(selected)||!sameProject(root)||d.dirty||!Objects.equals(file,d.path)){
                     events.cancel();RunnerProcess.discardAsync(prepared);editor.status.setText("Runner preparation cancelled");return;
                 }
-                if(error!=null){events.fail(Objects.toString(error.getMessage(),error.toString()));editor.notifyUser(selected.title()+" failed",Objects.toString(error.getMessage(),error.toString()),true);return;}
+                if(error!=null){events.fail(Objects.toString(error.getMessage(),error.toString()));editor.notifyUser(selected.title()+" failed",RecoveryMessage.describe(error),true,"Run configurations",()->{var action=editor.actions.get("runConfig");if(action!=null&&action.isEnabled())action.actionPerformed(null);});return;}
                 if(prepared==null){events.cancel();return;}
                 if(editor.terminals.automaticRunBusy()){events.fail("Another command is running");RunnerProcess.discardAsync(prepared);editor.notifyUser("Runner not started","Another command is running.",false);return;}
                 String title=mode==ProjectRunner.Mode.DEBUG?DEBUG_TITLE+selected.title():mode+" - "+selected.title();

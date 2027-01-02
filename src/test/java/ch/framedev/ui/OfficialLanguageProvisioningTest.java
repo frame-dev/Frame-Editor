@@ -168,7 +168,7 @@ class OfficialLanguageProvisioningTest {
             assertFalse(ready("css"));assertEquals(1,installs("css"));
             assertEquals(1,installs("html"));assertEquals(1,installs("javascript"));assertEquals(1,installs("typescript"));
             assertTrue(edt(()->editor.notifications.history().stream().filter(n->n.title().equals("Language server update failed: css"))
-                    .anyMatch(n->"Manage servers".equals(n.actionLabel())&&n.message().contains("offline fixture"))));
+                    .anyMatch(n->"Manage servers".equals(n.actionLabel())&&n.message().contains("Network unavailable")&&!n.message().contains("offline fixture"))));
             // Manual Manager retry uses the same managed update API; a later check must reuse cached install.
             Files.delete(managed("css").resolve("fixture-fail"));
             var cssCommand=List.of("vscode-css-language-server","--stdio");

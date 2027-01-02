@@ -117,8 +117,8 @@ public class Editor extends JFrame {
         indentation.setFocusable(true);
         indentation.setToolTipText("Change indentation for this language");
         indentation.addActionListener(event -> indentationMenu());
-        servers.listenFailures(f -> notifyUser("Language server: " + f.server(), f.detail() +
-                (f.retrying() ? " – reconnecting automatically" : " – automatic recovery stopped"), !f.retrying()));
+        servers.listenFailures(f -> notifyUser("Language server: " + f.server(), RecoveryMessage.describe(f.detail()) +
+                (f.retrying() ? " – reconnecting automatically" : " – automatic recovery stopped"), !f.retrying(), "Manage servers", () -> ServerManager.show(this)));
         terminals = new TerminalDock(this);
         explorer = new Explorer(this);
         workspace.setResizeWeight(1);
@@ -680,9 +680,9 @@ public class Editor extends JFrame {
                 d.server);
         code.attach(d);
         if (d.server != null) d.server.listenProgress(progress -> {
-            if (current() == d) showLspStatus(d.server == null ? "" : d.server.serverName() + ": " + progress);
+            if (current() == d) showLspStatus(d.server == null ? "" : d.server.serverName() + ": " + RecoveryMessage.progress(progress));
             if (progress.startsWith("Interpreter needs attention:") && pythonInterpreterWarnings.add(progress))
-                notifyUser("Python interpreter", progress, true, "Select interpreter", () -> ServerManager.show(this,"python"));
+                notifyUser("Python interpreter", RecoveryMessage.describe(progress), true, "Select interpreter", () -> ServerManager.show(this,"python"));
         });
         views.style(d);
         d.area.setLineWrap(wrap);
@@ -893,7 +893,7 @@ public class Editor extends JFrame {
         actions.get("inspectJavaProject").setEnabled(javaServer && selectedProjectDirectory()!=null);
         actions.get("organizeJavaImports").setEnabled(javaServer && !d.readOnly());
         suggestLanguage(d);
-        showLspStatus(d == null || d.server == null ? "" : d.server.serverName() + ": " + d.server.progress());
+        showLspStatus(d == null || d.server == null ? "" : d.server.serverName() + ": " + RecoveryMessage.progress(d.server.progress()));
         updateIndentationStatus(d);
         if (d == null) return;
         String name = d.readOnly() ? d.title() : d.path == null ? "Untitled" : d.path.getFileName().toString();
@@ -1008,7 +1008,7 @@ public class Editor extends JFrame {
                 toolSetupFinished(request);
                 if(!isDisplayable()||!request.equals(provisionRequest(id)))return;
                 if(problem!=null) {
-                    notifyUser("Language server update failed: "+id,Objects.toString(problem.getMessage(),problem.toString()),true,"Manage servers",()->ServerManager.show(this,id));
+                    notifyUser("Language server update failed: "+id,RecoveryMessage.describe(problem),true,"Manage servers",()->ServerManager.show(this,id));
                 } else {
                     detectedLanguages.clear();checkingLanguages.clear();languagePrompts.clear();
                     documents.values().stream().filter(doc->LanguagePacks.id(doc.language).equals(id) && (updated || doc.server==null)).forEach(this::configure);

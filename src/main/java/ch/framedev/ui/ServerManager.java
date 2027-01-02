@@ -165,7 +165,7 @@ final class ServerManager {
                         results.add(item.id()+": "+status);
                     } catch(Exception error) {
                         failures++;
-                        results.add(item.id()+": "+java.util.Objects.toString(error.getMessage(),error.toString()));
+                        results.add(item.id()+": "+RecoveryMessage.describe(error));
                     }
                 }
                 int failed=failures;

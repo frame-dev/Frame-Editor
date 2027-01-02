@@ -29,8 +29,12 @@ final class DiagnosticsView {
         String lsp=lspState(enabled,d!=null,server!=null,server!=null&&server.connectionGeneration()>=0,server==null?null:server.progress());
         if(server!=null&&"java".equalsIgnoreCase(d.language)&&!server.knownJavaProjectLevel().isBlank())
             lsp+="; last checked Java "+server.knownJavaProjectLevel();
+        String progress=server==null?"":server.progress();
+        String help=progress.startsWith("Error:")||progress.startsWith("Language server stopped:")||progress.startsWith("Interpreter needs attention:")
+                ? RecoveryMessage.describe(progress)+" Open the language server manager to review or retry."
+                : "Review configured language support and restart or retry from the manager.";
         return List.of(
-            new Row("Language servers",lsp,"Review configured language support and restart or retry from the manager.","Language server manager",()->ServerManager.show(e)),
+            new Row("Language servers",lsp,help,"Language server manager",()->ServerManager.show(e)),
             new Row("Extensions",e.extensionDiagnosticState(),"Review activation errors and compatibility in the extension manager.","Extensions",e::openExtensions),
             new Row("Runner",e.projectRunners.diagnosticState(),"Review the selected runner, SDK and launch settings. No command is started by this view.","Run configurations",()->invoke(e,"runConfig")),
             new Row("Debugger",e.debugger.diagnosticState(),"Inspect the debugger session or review its launch configuration.","Debug panel",()->e.terminals.panel("Debug",e.debugger.debugPanel())),
@@ -55,7 +59,7 @@ final class DiagnosticsView {
         var refresh=new JButton("Refresh");refresh.setName("diagnosticRefresh");
         Runnable describe=()->{var row=list.getSelectedValue();detail.setText(row==null?"Select a subsystem.":row.area()+"\n"+row.state()+"\n"+row.detail());detail.setCaretPosition(0);open.setText(row==null?"Open":row.action());open.setEnabled(row!=null&&row.open()!=null);};
         Runnable populate=()->{var rows=snapshot(e);int index=list.getSelectedIndex();
-            boolean changed=model.size()!=rows.size();for(int i=0;!changed&&i<rows.size();i++)changed=!model.get(i).state().equals(rows.get(i).state())||(model.get(i).open()==null)!=(rows.get(i).open()==null);
+            boolean changed=model.size()!=rows.size();for(int i=0;!changed&&i<rows.size();i++)changed=!model.get(i).state().equals(rows.get(i).state())||!model.get(i).detail().equals(rows.get(i).detail())||(model.get(i).open()==null)!=(rows.get(i).open()==null);
             if(changed){model.clear();rows.forEach(model::addElement);list.setSelectedIndex(Math.max(0,Math.min(index,rows.size()-1)));}describe.run();};
         list.addListSelectionListener(event->describe.run());
         open.addActionListener(event->{var row=list.getSelectedValue();if(row!=null&&row.open()!=null){dialog.dispose();row.open().run();}});
