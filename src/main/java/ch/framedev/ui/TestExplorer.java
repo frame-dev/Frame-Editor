@@ -47,6 +47,12 @@ final class TestExplorer {
     private final JButton refresh, run, runAll, runFailed, rerunLast, stop, source;
     private List<Case> lastRun = List.of();
     private boolean discoveryFailed;
+    String diagnosticState(){
+        long failures=results.values().stream().filter(result->result.state()==State.FAILED||result.state()==State.ERROR).count();
+        if(running)return "Running; "+failures+" failed/error results";
+        if(discoveryFailed)return "Discovery failed; refresh in Test Explorer";
+        return discovered.size()+" discovered; "+failures+" failed/error results";
+    }
     private final Map<Case, Result> results = new HashMap<>();
     private Path root;
     private List<Case> discovered = List.of();
@@ -205,14 +211,6 @@ final class TestExplorer {
             @Override public void componentResized(ComponentEvent event) { adaptToolbar(panel.getWidth()); }
         });
         buttons();
-    }
-
-    private static JPanel section(JLabel heading, JScrollPane content) {
-        var panel = new JPanel(new BorderLayout());
-        content.setBorder(BorderFactory.createEmptyBorder());
-        panel.add(heading, BorderLayout.NORTH);
-        panel.add(content);
-        return panel;
     }
 
     private void adaptToolbar(int width) {

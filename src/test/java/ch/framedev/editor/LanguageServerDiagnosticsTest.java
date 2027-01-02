@@ -45,6 +45,7 @@ class LanguageServerDiagnosticsTest {
                 complete(peer,"stable");
                 assertEquals(1,doc.documentVersion());
                 assertEquals(1,peer.documentVersion());
+                assertTrue(doc.diagnosticsMatch("old"));assertFalse(doc.diagnosticsMatch("new"));
                 doc.listen(issues->{
                     var labels=issues.stream().map(Diagnostic::getMessage).toList();
                     docReceived.add(labels);
@@ -65,6 +66,7 @@ class LanguageServerDiagnosticsTest {
                 assertTrue(entered.await(10,TimeUnit.SECONDS),"worker did not enter controlled request");
                 doc.sync("new");
                 assertEquals(1,doc.documentVersion(),"new text must not be sent yet");
+                assertFalse(doc.diagnosticsMatch("new"));assertFalse(doc.diagnosticsMatch("old"));
                 send.countDown();
                 assertTrue(peerDelivered.await(10,TimeUnit.SECONDS),"valid peer diagnostic must survive malformed input");
                 assertEquals(List.of("barrier"),peerReceived);
@@ -74,6 +76,7 @@ class LanguageServerDiagnosticsTest {
                 oldRequest.get(10,TimeUnit.SECONDS);
                 complete(doc,"new");
                 assertEquals(2,doc.documentVersion());
+                assertTrue(doc.diagnosticsMatch("new"));assertFalse(doc.diagnosticsMatch("old"));
                 assertTrue(cleared.await(10,TimeUnit.SECONDS),"current diagnostics and valid clear must be delivered");
                 assertEquals(List.of(List.of("current"),List.of("current-unversioned"),List.of()),docReceived);
                 assertEquals(1,Files.readAllLines(log).size(),"malformed input cannot restart the healthy server");

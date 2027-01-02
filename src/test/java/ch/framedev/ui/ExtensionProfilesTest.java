@@ -61,6 +61,40 @@ class ExtensionProfilesTest {
         assertEquals(List.of("Default", "Custom tooling"), ExtensionProfiles.open(root).names());
     }
 
+    @Test void portableImportCreatesInactiveProfileWithoutTrust(@TempDir Path root)throws Exception{
+        var profiles=ExtensionProfiles.open(root);
+        profiles.enable("fixture.jar","a".repeat(64));
+        var imported=new ch.framedev.config.ProfilePreferences(Map.of("theme","Nord","wordWrap",true),Map.of("save","ctrl S"));
+        profiles.importPreferences("Imported",imported);
+        assertEquals("Default",profiles.active());
+        assertEquals(Map.of("fixture.jar","a".repeat(64)),profiles.enabled());
+        assertTrue(profiles.enabled("Imported").isEmpty());
+        assertEquals(imported,ExtensionProfiles.open(root).preferences("Imported"));
+        assertThrows(IllegalArgumentException.class,()->profiles.importPreferences("imported",imported));
+        assertEquals("Default",ExtensionProfiles.open(root).active());
+    }
+    @Test void rollbackOnlyExactUntouchedInactiveImport(@TempDir Path root)throws Exception{
+        var profiles=ExtensionProfiles.open(root);
+        var prefs=new ch.framedev.config.ProfilePreferences(Map.of("wordWrap",true),null);
+        profiles.enable("trusted.jar","a".repeat(64));
+        var receipt=profiles.importPreferences("Rollback",prefs);
+        profiles.rollbackImport(receipt);
+        assertEquals(List.of("Default"),profiles.names());
+        assertEquals(Map.of("trusted.jar","a".repeat(64)),profiles.enabled());
+        var stale=profiles.importPreferences("Changed",prefs);
+        profiles.importPreferences("Other",prefs);
+        assertThrows(IOException.class,()->profiles.rollbackImport(stale));
+        assertTrue(profiles.names().contains("Changed"));
+        var activeReceipt=profiles.importPreferences("Now active",prefs);
+        profiles.select("Now active");
+        assertThrows(IOException.class,()->profiles.rollbackImport(activeReceipt));
+        assertEquals("Now active",profiles.active());
+    }
+
+    @Test void portableImportNameSuggestionsPreserveExistingNames(){
+        assertEquals("Dev (Imported 2)",PortableProfileDialog.suggestImportName("Dev",List.of("dev (imported)")));
+        assertTrue(PortableProfileDialog.suggestImportName("x".repeat(80),List.of()).length()<=80);
+    }
     @Test void preferencesInheritAndFollowAtomicProfileLifecycle(@TempDir Path root)throws Exception {
         var profiles=ExtensionProfiles.open(root);
         Path manifest=root.resolve("profiles.json");
@@ -308,8 +342,43 @@ class ExtensionProfilesTest {
         });
         SwingUtilities.invokeAndWait(check);check.get();
     }
+    @Test void rejectsTamperedStageAfterProviderShutdownAndRetainsPreviousActivation(@TempDir Path root)throws Exception{
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        Assumptions.assumeTrue(ToolProvider.getSystemJavaCompiler()!=null);
+        Path dir=Files.createDirectory(root.resolve("extensions"));
+        String name="frame-python-lsp-1.0-SNAPSHOT.jar";
+        Path old=buildUpdateFixture(root,dir.resolve(name),"old",false,
+                "public void close(){String p=System.getProperty(\"frame.test.update.stage\"); if(p!=null)try{java.nio.file.Files.writeString(java.nio.file.Path.of(p),\"changed\",java.nio.file.StandardOpenOption.APPEND);}catch(java.io.IOException ex){throw new RuntimeException(ex);}}");
+        Path next=buildUpdateFixture(root,root.resolve("new.tmp"),"new",false);
+        String oldHash=ExtensionHost.digest(old),nextHash=ExtensionHost.digest(next);
+        var candidate=new OfficialExtensionUpdates.Staged(new OfficialExtensionUpdates.Update(name,oldHash,
+               new OfficialExtensionUpdates.Asset(name,nextHash,java.net.URI.create("https://example.invalid/new"))),next);
+        assertFalse(OfficialExtensionUpdates.compatibleUpdate(old,next,new OfficialExtensionUpdates.Asset("frame-go-lsp-1.0-SNAPSHOT.jar",nextHash,java.net.URI.create("https://example.invalid/wrong"))));
+        FutureTask<Void> check=new FutureTask<>(()->{
+            var editor=new Editor(new String[0]);editor.config.settings.data().put("autoUpdateExtensions",false);
+            try(var host=new ExtensionHost(editor,dir)){
+                host.start();host.enableExtension(name);
+                assertEquals("Enabled",host.extensionStatus(name));
+                System.setProperty("frame.test.update.stage",next.toString());
+                try{assertThrows(java.io.IOException.class,()->host.applyOfficialUpdate(candidate));}
+                finally{System.clearProperty("frame.test.update.stage");}
+                assertNotEquals(nextHash,ExtensionHost.digest(next),"Fixture must actually change staged bytes during shutdown");
+                assertEquals(oldHash,ExtensionHost.digest(old));
+                assertEquals(oldHash,ExtensionProfiles.open(dir).enabled().get(name));
+                assertEquals("Enabled",host.extensionStatus(name));
+                editor.open(null);editor.actions.get("extension.updatefixture.hello").actionPerformed(null);
+                assertEquals("old",editor.current().area.getText());
+                try(var files=Files.list(dir)){assertFalse(files.anyMatch(p->p.getFileName().toString().startsWith(".official-backup-")));}
+            }finally{editor.dispose();}
+            return null;
+        });SwingUtilities.invokeAndWait(check);check.get();
+    }
+
     private static Path buildUpdateFixture(Path root,Path output,String marker,boolean fail)throws Exception{
-        Path source=Files.writeString(root.resolve("UpdateFixture.java"),"package sample; import ch.framedev.extensions.*; public class UpdateFixture implements FrameExtension {public String id(){return \"updatefixture\";} public String name(){return \"Update fixture\";} public void activate(ExtensionContext c){"+(fail?"throw new IllegalStateException(\"bad update\");":"c.registerCommand(\"hello\",\"Hello\",()->c.replaceSelection(\""+marker+"\"));")+"}}");
+        return buildUpdateFixture(root,output,marker,fail,"");
+    }
+    private static Path buildUpdateFixture(Path root,Path output,String marker,boolean fail,String closeMethod)throws Exception{
+        Path source=Files.writeString(root.resolve("UpdateFixture.java"),"package sample; import ch.framedev.extensions.*; public class UpdateFixture implements FrameExtension {public String id(){return \"updatefixture\";} public String name(){return \"Update fixture\";} public void activate(ExtensionContext c){"+(fail?"throw new IllegalStateException(\"bad update\");":"c.registerCommand(\"hello\",\"Hello\",()->c.replaceSelection(\""+marker+"\"));")+"}"+closeMethod+"}");
         Path classes=Files.createDirectory(root.resolve("classes-"+marker));
         assertEquals(0,ToolProvider.getSystemJavaCompiler().run(null,null,null,"--release","25","-cp",System.getProperty("java.class.path"),"-d",classes.toString(),source.toString()));
         try(var jar=new JarOutputStream(Files.newOutputStream(output))){

@@ -62,6 +62,12 @@ final class ProjectRunners {
     private final JList<ProjectRunner.Diagnostic> diagnosticList=new JList<>(diagnostics);
     private final JScrollPane diagnosticPanel=new JScrollPane(diagnosticList);
     private Pending pending;
+    private RunnerEvents lastEvents;
+    String diagnosticState(){
+        String state=pending!=null?"Preparing":editor.terminals.automaticRunBusy()?"Running":
+                lastEvents==null?"No project runner started":lastEvents.diagnosticState();
+        return state+"; "+diagnostics.size()+" runner diagnostics";
+    }
     ProjectRunners(Editor editor){this.editor=editor;
         diagnosticList.setCellRenderer((list,value,index,selected,focus)->new DefaultListCellRenderer().getListCellRendererComponent(list,value.severity()+" · "+value.file().getFileName()+":"+value.line()+":"+value.column()+" · "+value.message(),index,selected,focus));
         diagnosticList.addMouseListener(new java.awt.event.MouseAdapter(){public void mouseClicked(java.awt.event.MouseEvent event){if(event.getClickCount()==2)openDiagnostic(diagnosticList.getSelectedValue());}});
@@ -220,7 +226,7 @@ final class ProjectRunners {
         diagnostics.clear();
         var events=new RunnerEvents(runner.runner(),request,values->diagnostics(root,eventRef.get(),values));eventRef.set(events);
         var job=new Pending(mode,new AtomicBoolean(),runner,events);
-        pending=job;
+        pending=job;lastEvents=events;
         editor.status.setText("Preparing "+runner.title()+"...");
         editor.actions.get("stopRun").setEnabled(true);
         editor.debugger.updateControls();
@@ -248,7 +254,7 @@ final class ProjectRunners {
                 if(job.cancelled().get()||!editor.isDisplayable()||!entries(d).contains(selected)||!sameProject(root)||d.dirty||!Objects.equals(file,d.path)){
                     events.cancel();RunnerProcess.discardAsync(prepared);editor.status.setText("Runner preparation cancelled");return;
                 }
-                if(error!=null){events.fail(Objects.toString(error.getMessage(),error.toString()));editor.notifyUser(selected.title()+" failed",Objects.toString(error.getMessage(),error.toString()),true);return;}
+                if(error!=null){events.fail(Objects.toString(error.getMessage(),error.toString()));editor.notifyUser(selected.title()+" failed",RecoveryMessage.describe(error),true,"Run configurations",()->{var action=editor.actions.get("runConfig");if(action!=null&&action.isEnabled())action.actionPerformed(null);});return;}
                 if(prepared==null){events.cancel();return;}
                 if(editor.terminals.automaticRunBusy()){events.fail("Another command is running");RunnerProcess.discardAsync(prepared);editor.notifyUser("Runner not started","Another command is running.",false);return;}
                 String title=mode==ProjectRunner.Mode.DEBUG?DEBUG_TITLE+selected.title():mode+" - "+selected.title();

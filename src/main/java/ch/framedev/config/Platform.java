@@ -62,6 +62,7 @@ public final class Platform {
             return currentPath;
         }
     }
+    static synchronized void refreshToolEnvironment() { currentPath=null; pathChecked=0; envCache.clear(); }
     public static String environment(String key) {
         String value=System.getenv(key);
         if(value!=null && !value.isBlank())return value;

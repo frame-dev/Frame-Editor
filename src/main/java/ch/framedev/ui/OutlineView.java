@@ -18,6 +18,8 @@ import javax.swing.tree.*;
 import org.eclipse.lsp4j.*;
 
 /** Project outline: real document symbols when available, lexical fallback otherwise. */
+// Runtime-only Swing component; Frame persists data, not the live component graph.
+@SuppressWarnings("serial")
 final class OutlineView extends JPanel {
     record Symbol(String name,String kind,int line,int character,List<Symbol> children) {}
     record LocalResult(List<Symbol> symbols,boolean partial) {}
@@ -45,6 +47,12 @@ final class OutlineView extends JPanel {
     private final ThreadPoolExecutor worker = new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,
             new ArrayBlockingQueue<>(1),Thread.ofVirtual().factory());
     private final BiFunction<String,String,LocalResult> lexicalParser;
+    // EDT-owned, exact lexical input only. Never retain a DocumentTab or cache server results.
+    private static final int CACHE_ENTRIES=4, CACHE_CHARS=512*1024, CACHE_SYMBOLS=12_000;
+    private record LexicalKey(String language,String text) {}
+    private record LexicalEntry(LocalResult result,int symbols) {}
+    private final LinkedHashMap<LexicalKey,LexicalEntry> lexicalCache=new LinkedHashMap<>(4,.75f,true);
+    private int cachedChars,cachedSymbols;
     private Future<?> lexicalRequest,renderRequest;
     private long renderGeneration,symbolsGeneration,displayedGeneration=-1;
     private int totalSymbols;
@@ -65,7 +73,10 @@ final class OutlineView extends JPanel {
         this.lexicalParser=Objects.requireNonNull(lexicalParser);
         setName("structurePanel");
         tree.setName("structureTree");
+        tree.getAccessibleContext().setAccessibleName("File structure symbols");
+        tree.getAccessibleContext().setAccessibleDescription("Use arrow keys to select symbols and Enter to navigate.");
         filter.setName("structureFilter");
+        filter.getAccessibleContext().setAccessibleName("Filter file structure");
         fileName.setName("structureFile");
         summary.setName("structureSummary");
         header.setName("structureHeader");
@@ -132,9 +143,17 @@ final class OutlineView extends JPanel {
                     selected, false, symbol.kind() + " " + symbol.name() + " | Line " + (symbol.line() + 1));
         });
         ToolTipManager.sharedInstance().registerComponent(tree);
-        tree.addTreeSelectionListener(e -> {
-            if (!rebuilding && displayedGeneration==generation && tree.getLastSelectedPathComponent() instanceof DefaultMutableTreeNode n
-                    && n.getUserObject() instanceof Symbol s && document != null) activate.accept(document, s);
+        Runnable navigateSelected=()->{
+            if(!rebuilding && displayedGeneration==generation && tree.getLastSelectedPathComponent() instanceof DefaultMutableTreeNode node
+                    && node.getUserObject() instanceof Symbol symbol && document!=null)activate.accept(document,symbol);
+        };
+        tree.addTreeSelectionListener(e->{
+            // Arrow keys browse without immediately stealing focus into the editor.
+            if(!(tree.isFocusOwner()&&java.awt.EventQueue.getCurrentEvent() instanceof java.awt.event.KeyEvent))navigateSelected.run();
+        });
+        tree.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke("ENTER"),"navigateStructureSymbol");
+        tree.getActionMap().put("navigateStructureSymbol",new AbstractAction(){
+            @Override public void actionPerformed(java.awt.event.ActionEvent event){navigateSelected.run();}
         });
         filter.getDocument().addDocumentListener(new DocumentListener() {
             public void insertUpdate(DocumentEvent e) { rebuild(); }
@@ -210,7 +229,23 @@ final class OutlineView extends JPanel {
         cancelRender();
         if(symbolsRequest!=null){symbolsRequest.cancel(false);symbolsRequest=null;}
     }
-    void dispose(){cancelPending();worker.shutdownNow();}
+    void clearLexicalCache(){
+        cancelPending();lexicalCache.clear();cachedChars=0;cachedSymbols=0;
+        // Release the previously presented document/model as well as the cached lexical results.
+        if(!worker.isShutdown())populate(null);
+    }
+    private void remember(LexicalKey key,LocalResult result,int count){
+        if(key==null||key.text().length()>CACHE_CHARS||count>CACHE_SYMBOLS)return;
+        var existing=lexicalCache.remove(key);
+        if(existing!=null){cachedChars-=key.text().length();cachedSymbols-=existing.symbols();}
+        while(!lexicalCache.isEmpty()&&(lexicalCache.size()>=CACHE_ENTRIES
+                ||cachedChars+key.text().length()>CACHE_CHARS||cachedSymbols+count>CACHE_SYMBOLS)){
+            var iterator=lexicalCache.entrySet().iterator();var eldest=iterator.next();
+            cachedChars-=eldest.getKey().text().length();cachedSymbols-=eldest.getValue().symbols();iterator.remove();
+        }
+        lexicalCache.put(key,new LexicalEntry(result,count));cachedChars+=key.text().length();cachedSymbols+=count;
+    }
+    void dispose(){clearLexicalCache();worker.shutdownNow();}
     boolean backgroundIdle(){return worker.getActiveCount()==0&&worker.getQueue().isEmpty();}
     void populate(DocumentTab d){
         if(worker.isShutdown())return;
@@ -234,8 +269,15 @@ final class OutlineView extends JPanel {
         catch(javax.swing.text.BadLocationException impossible){rebuild();return;}
         String language=d.language;
         boolean clipped=prefix<length;
-        if(length<=INLINE_CHARS&&lines<=INLINE_LINES){
-            var local=lexicalParser.apply(language,text);publishLocal(local,clipped,count(local.symbols()));
+        // Exact text and language even when a caller changes a document without a revision increment.
+        // LSP requests remain live; only standalone lexical fallback is reusable.
+        var key=d.server==null&&text.length()<=CACHE_CHARS?new LexicalKey(language,text):null;
+        var cached=key==null?null:lexicalCache.get(key);
+        if(cached!=null){
+            publishLocal(cached.result(),clipped,cached.symbols());
+        }else if(length<=INLINE_CHARS&&lines<=INLINE_LINES){
+            var local=lexicalParser.apply(language,text);int count=count(local.symbols());
+            remember(key,local,count);publishLocal(local,clipped,count);
         }else{
             waitingForLexical=true;
             rebuild();
@@ -246,7 +288,7 @@ final class OutlineView extends JPanel {
                 SwingUtilities.invokeLater(()->{
                     if(generation!=request||document!=d||d.revision!=revision||!waitingForLexical)return;
                     lexicalRequest=null;
-                    publishLocal(local,clipped,count);
+                    remember(key,local,count);publishLocal(local,clipped,count);
                 });
             });
         }
@@ -259,9 +301,9 @@ final class OutlineView extends JPanel {
             var parsed=new ArrayList<Symbol>();
             for(var item:response){
                 if(item.isRight())parsed.add(fromLsp(item.getRight()));
-                else if(item.getLeft()!=null&&item.getLeft().getLocation()!=null){
-                    var info=item.getLeft();var pos=info.getLocation().getRange().getStart();
-                    parsed.add(new Symbol(info.getName(),Objects.toString(info.getKind(),"Symbol"),pos.getLine(),pos.getCharacter(),List.of()));
+                else {
+                    var legacy=flatSymbol(item.getLeft());
+                    if(legacy!=null)parsed.add(legacy);
                 }
             }
             if(!parsed.isEmpty()){
@@ -271,6 +313,13 @@ final class OutlineView extends JPanel {
     }
     private void publishLocal(LocalResult local,boolean clipped,int count){
         waitingForLexical=false;symbols=local.symbols();partial=clipped||local.partial();totalSymbols=count;rebuild();
+    }
+    // LSP still permits the older flat SymbolInformation response alongside DocumentSymbol.
+    @SuppressWarnings("deprecation")
+    private static Symbol flatSymbol(SymbolInformation info){
+        if(info==null||info.getLocation()==null)return null;
+        var pos=info.getLocation().getRange().getStart();
+        return new Symbol(info.getName(),Objects.toString(info.getKind(),"Symbol"),pos.getLine(),pos.getCharacter(),List.of());
     }
     private static Symbol fromLsp(DocumentSymbol value){
         var position=(value.getSelectionRange()==null?value.getRange():value.getSelectionRange()).getStart();

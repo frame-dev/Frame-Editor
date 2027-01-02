@@ -15,8 +15,9 @@ public final class BundledJdt {
     private static final String RESOURCE="tools/jdtls-"+VERSION+".tar.gz";
     private static final String SHA="3621cbc4649c676873676bfde8bcf07bf3ed08da19e04bd98ab8aff5debdf6fd";
     private BundledJdt(){}
-    public static boolean available(){try(var in=Yaml.openResource(RESOURCE)){return true;}catch(IOException ex){return false;}}
+    public static boolean available(){try(var in=Yaml.openResource(RESOURCE)){return in!=null;}catch(IOException ex){return false;}}
     public static Path home(){return Yaml.HOME.resolveSibling("tools").resolve("jdtls-"+VERSION);}
+    @SuppressWarnings("try") // Hold the installation lock until verification and publication finish.
     public static synchronized Path ensure() throws IOException {
         Path dir=home().getParent();Files.createDirectories(dir);
         Path target=home();

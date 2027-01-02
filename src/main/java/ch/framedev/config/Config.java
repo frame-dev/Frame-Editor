@@ -289,7 +289,16 @@ public class Config {
         var additions = new ArrayList<String>();
         additions.add("stepOut");
         if (!layout.data().containsKey("workbenchVersion")) {
-            for (String title : List.of("Navigate", "Code", "Project", "Window")) {
+            if(Integer.valueOf(5).equals(layout.data().get("workbenchVersion"))){
+            for(var entry:Map.of("Edit","pasteOrganizeImports","Help","diagnostics").entrySet()){
+                var standard=defaultMenus.list(entry.getKey());
+                if(menus.data().containsKey(entry.getKey())&&menus.list(entry.getKey()).equals(standard.stream().filter(id->!id.equals(entry.getValue())).toList()))
+                    menus.data().put(entry.getKey(),standard);
+            }
+            additions.add("pasteOrganizeImports");
+            layout.data().put("workbenchVersion",6);
+        }
+        for (String title : List.of("Navigate", "Code", "Project", "Window")) {
                 var menu = defaultMenus.list(title);
                 menus.data().putIfAbsent(title, menu);
                 additions.addAll(menu);
@@ -346,6 +355,17 @@ public class Config {
                 additions.addAll(entry.getValue());
             }
             layout.data().put("workbenchVersion",4);
+        }
+        if(Integer.valueOf(4).equals(layout.data().get("workbenchVersion"))){
+            // Add Java commands to the stock Code menu only; preserve customized menus
+            // and let the normal shortcut collision check protect existing bindings.
+            var javaCommands=List.of("parameterInfo","javaSymbolDocumentation","organizeJavaImports","inspectJavaProject");
+            var standard=defaultMenus.list("Code");
+            if(menus.data().containsKey("Code") &&
+                    menus.list("Code").equals(standard.stream().filter(id->!javaCommands.contains(id)).toList()))
+                menus.data().put("Code",standard);
+            additions.addAll(javaCommands);
+            layout.data().put("workbenchVersion",5);
         }
         for (String title : List.of("Navigate", "Code", "Project", "Window"))
             previous.removeAll(defaultMenus.list(title));

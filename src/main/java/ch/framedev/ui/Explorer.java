@@ -14,6 +14,8 @@ import java.util.function.Consumer;
 import javax.swing.*;
 import javax.swing.tree.*;
 
+// Runtime-only Swing component; Frame persists data, not the live component graph.
+@SuppressWarnings("serial")
 class Explorer extends JScrollPane {
     private final Editor editor;
     final ExplorerMenu menu;
@@ -31,6 +33,12 @@ class Explorer extends JScrollPane {
     Explorer(Editor editor) {
         this.editor = editor;
         menu = new ExplorerMenu(editor, getToolkit().getSystemClipboard());
+    }
+
+    void focusTree(){
+        if(tree==null)return;
+        if(tree.getSelectionCount()==0&&tree.getRowCount()>0)tree.setSelectionRow(0);
+        tree.requestFocusInWindow();
     }
 
     Path directory() {
@@ -95,6 +103,9 @@ class Explorer extends JScrollPane {
                         return getPathForRow(row).getLastPathComponent().toString();
                     }
                 };
+        tree.setName("projectExplorerTree");
+        tree.getAccessibleContext().setAccessibleName("Project Explorer files");
+        tree.getAccessibleContext().setAccessibleDescription("Use arrow keys to select files, Enter to open, and Shift+F10 for commands.");
         ToolTipManager.sharedInstance().registerComponent(tree);
         baseFont = tree.getFont();
         baseRowHeight = tree.getRowHeight();
@@ -161,8 +172,16 @@ class Explorer extends JScrollPane {
 
                     @Override
                     public void mouseClicked(MouseEvent e) {
-                        if (!SwingUtilities.isLeftMouseButton(e) || e.getClickCount() != 2) return;
-                        var item = tree.getPathForLocation(e.getX(), e.getY());
+                        if (e.getSource() != tree || !SwingUtilities.isLeftMouseButton(e) || e.getClickCount() != 2) return;
+                        // Match the visible row, rather than just the text/icon rectangle.
+                        // Full-row selection styling and zoom can put the cursor to the
+                        // right of a label. A click below the last row or on an expand
+                        // handle must not open an unrelated file.
+                        int row = tree.getClosestRowForLocation(e.getX(), e.getY());
+                        var bounds = tree.getRowBounds(row);
+                        if (bounds == null || e.getY() < bounds.y || e.getY() >= bounds.y + bounds.height
+                                || e.getX() < bounds.x || e.getX() >= tree.getWidth()) return;
+                        var item = tree.getPathForRow(row);
                         if (item != null
                                 && item.getLastPathComponent() instanceof Entry entry
                                 && !entry.directory) open.accept(entry.path);

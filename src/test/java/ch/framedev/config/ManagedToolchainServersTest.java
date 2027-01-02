@@ -11,6 +11,17 @@ import java.util.*;
 import java.util.concurrent.*;
 
 class ManagedToolchainServersTest {
+    @Test void rubyStageIsCompactAndDoesNotReplaceExistingStages(@TempDir Path base) throws Exception {
+        Path first=ManagedToolchainServers.createStage(base,"ruby");
+        Path second=ManagedToolchainServers.createStage(base,"ruby");
+        assertNotEquals(first,second);
+        assertTrue(Files.isDirectory(first));
+        assertTrue(Files.isDirectory(second));
+        if (File.separatorChar == '\\') {
+            assertEquals(15,first.getFileName().toString().length());
+            assertTrue(first.getFileName().toString().matches("server-[a-f0-9]{8}"));
+        }
+    }
     @TempDir Path root;
 
     @Test void exactSupportedCommandsAndOfficialArchives() {

@@ -104,6 +104,58 @@ class ProjectPerformanceTest {
         }
     }
 
+    @Test void explorerDoubleClickStillOpensFilesAfterRepeatedRefreshes(@TempDir Path folder) throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        Path root=folder.toRealPath();
+        for(int i=0;i<10;i++)Files.writeString(root.resolve("file-"+i+".txt"),"content "+i);
+        var editor=edt(()->{
+            var value=new Editor(new String[0]);value.setSize(900,650);value.setVisible(true);
+            value.folder(root);return value;
+        });
+        try {
+            var tree=edt(()->(JTree)editor.explorer.getViewport().getView());
+            for(int i=0;i<10;i++){
+                String name="file-"+i+".txt";Path target=root.resolve(name);
+                if(i%2==0){
+                    String fresh="refresh-"+i+".txt";
+                    Files.writeString(root.resolve(fresh),"new");
+                    edt(()->{editor.explorer.refresh(root.resolve(fresh));return null;});
+                    await(()->edt(()->rowByName(tree,fresh)>=0));
+                }
+                await(()->edt(()->rowByName(tree,name)>=0));
+                edt(()->{
+                    int row=rowByName(tree,name);tree.scrollRowToVisible(row);
+                    var bounds=tree.getRowBounds(row);
+                    int x=bounds.x+bounds.width+8;
+                    assertTrue(x<tree.getWidth(),"Fixture must double-click full row outside the label");
+                    int y=bounds.y+bounds.height/2;
+                    tree.dispatchEvent(new java.awt.event.MouseEvent(tree,java.awt.event.MouseEvent.MOUSE_CLICKED,
+                            System.currentTimeMillis(),0,x,y,2,false,java.awt.event.MouseEvent.BUTTON1));
+                    return null;
+                });
+                await(()->edt(()->editor.current()!=null&&target.equals(editor.current().path)&&!editor.hasPendingInteractiveOpen()));
+                assertEquals("content "+i,edt(()->editor.current().area.getText()));
+            }
+            edt(()->{
+                var last=tree.getRowBounds(tree.getRowCount()-1);
+                int y=last.y+last.height+4;
+                if(y<tree.getHeight()){
+                    int count=editor.documents.size();
+                    tree.dispatchEvent(new java.awt.event.MouseEvent(tree,java.awt.event.MouseEvent.MOUSE_CLICKED,
+                            System.currentTimeMillis(),0,last.x+8,y,2,false,java.awt.event.MouseEvent.BUTTON1));
+                    assertEquals(count,editor.documents.size());assertFalse(editor.hasPendingInteractiveOpen());
+                }
+                return null;
+            });
+        }finally{edt(()->{editor.dispose();return null;});}
+    }
+
+    private static int rowByName(JTree tree,String name){
+        for(int row=0;row<tree.getRowCount();row++)
+            if(name.equals(tree.getPathForRow(row).getLastPathComponent().toString()))return row;
+        return -1;
+    }
+
     private static Component find(Component[] roots, String name) {
         for(var component : roots) {
             if(name.equals(component.getName())) return component;

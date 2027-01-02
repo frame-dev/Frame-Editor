@@ -502,6 +502,7 @@ final class Sessions {
         if (!finished) snapshot(false);
         closed = true;
         drafts.clear();
+        last = null; // The writer owns any queued final snapshot; the closed session need not retain drafts.
         Runnable release = () -> {
             for (var orphan : restoredOrphans) orphan.close();
             restoredOrphans.clear();

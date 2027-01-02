@@ -12,6 +12,8 @@ import java.util.concurrent.atomic.*;
 import java.util.function.Consumer;
 
 /** Separate console with coalesced, bounded UTF-8 output and an owned child process. */
+// Runtime-only Swing component; Frame persists data, not the live component graph.
+@SuppressWarnings("serial")
 final class ExtensionConsolePanel extends JPanel implements ExtensionConsole {
     static final int LIMIT=128*1024;
     private final JTextArea output=new JTextArea();
@@ -32,6 +34,7 @@ final class ExtensionConsolePanel extends JPanel implements ExtensionConsole {
         final CompletableFuture<Integer> result=new CompletableFuture<>();
         final BlockingQueue<String> input=new ArrayBlockingQueue<>(64);
         volatile Process process;
+        final java.util.Set<ProcessHandle> ownedChildren=ConcurrentHashMap.newKeySet();
         volatile boolean stopped;
     }
     ExtensionConsolePanel(Runnable onClose){
@@ -70,36 +73,80 @@ final class ExtensionConsolePanel extends JPanel implements ExtensionConsole {
         status("Starting process...");Thread.startVirtualThread(()->execute(run,spec));return run.result.copy();
     }
     private void execute(Active run,ProcessSpec spec){
-        Process child=null;Integer outcome=null;Exception problem=null;
+        Process child=null;Thread writer=null,reader=null;Integer outcome=null;Exception problem=null;
+        var readFailure=new AtomicReference<IOException>();
         try{
             if(run.stopped)throw new CancellationException("Process cancelled");
             if(!Files.isDirectory(spec.directory()))throw new IOException("Process working directory unavailable");
             var builder=new ProcessBuilder(spec.command()).directory(spec.directory().toFile()).redirectErrorStream(true);
             builder.environment().putAll(spec.environment());
             child=builder.start();run.process=child;
-            if(run.stopped||closed){terminate(child);throw new CancellationException("Process cancelled");}
+            rememberChildren(run,child);
+            if(run.stopped||closed)throw new CancellationException("Process cancelled");
             status("Running");
             Process started=child;
-            Thread writer=Thread.startVirtualThread(()->{
+            writer=Thread.startVirtualThread(()->{
                 try(var stream=started.getOutputStream()){
                     while(!run.stopped&&started.isAlive()){
                         String value=run.input.poll(250,TimeUnit.MILLISECONDS);if(value!=null){stream.write(value.getBytes(StandardCharsets.UTF_8));stream.flush();}
                     }
                 }catch(IOException|InterruptedException ignored){}
             });
-            try(var reader=new InputStreamReader(child.getInputStream(),StandardCharsets.UTF_8)){
-                char[] buffer=new char[4096];for(int n;(n=reader.read(buffer))!=-1;)append(new String(buffer,0,n));
+            reader=Thread.startVirtualThread(()->{
+                try(var stream=new InputStreamReader(started.getInputStream(),StandardCharsets.UTF_8)){
+                    char[] buffer=new char[4096];for(int n;(n=stream.read(buffer))!=-1;)append(new String(buffer,0,n));
+                }catch(IOException ex){readFailure.set(ex);}
+            });
+            // Track only descendants actually observed while the root is alive.
+            // Waiting for the process, rather than pipe EOF, also handles a child
+            // which inherits stdout and outlives its immediate parent.
+            while(child.isAlive()&&!run.stopped&&!closed){
+                rememberChildren(run,child);
+                child.waitFor(100,TimeUnit.MILLISECONDS);
             }
-            int exit=child.waitFor();writer.interrupt();if(run.stopped)throw new CancellationException("Process cancelled");
-            status("Process exited: "+exit);outcome=exit;
-        }catch(Exception failure){status(run.stopped?"Stopped":"Process failed");problem=failure;}
-        finally{if(child!=null&&child.isAlive())terminate(child);synchronized(lock){if(active==run)active=null;}run.input.clear();refresh();if(problem!=null)run.result.completeExceptionally(problem);else run.result.complete(outcome);}
+            if(run.stopped||closed)throw new CancellationException("Process cancelled");
+            int exit=child.exitValue();outcome=exit;
+        }catch(Exception failure){problem=failure;}
+        finally{
+            if(child!=null){
+                if(writer!=null)writer.interrupt();
+                try{stopOwned(run,child);}
+                catch(Exception cleanup){if(problem==null)problem=cleanup;else problem.addSuppressed(cleanup);}
+                if(reader!=null)try{
+                    reader.join(1000);
+                    if(reader.isAlive()){reader.interrupt();child.getInputStream().close();reader.join(500);}
+                    if(reader.isAlive())throw new IOException("Console output reader did not stop");
+                }catch(Exception cleanup){if(problem==null)problem=cleanup;else problem.addSuppressed(cleanup);}
+                if(problem==null&&readFailure.get()!=null)problem=readFailure.get();
+            }
+            if(problem!=null)status(run.stopped?"Stopped":"Process failed");
+            else status("Process exited: "+outcome);
+            synchronized(lock){if(active==run)active=null;}
+            run.input.clear();refresh();
+            if(problem!=null)run.result.completeExceptionally(problem);else run.result.complete(outcome);
+        }
     }
-    private static void terminate(Process process){process.descendants().forEach(ProcessHandle::destroyForcibly);process.destroyForcibly();}
+    private static void rememberChildren(Active run,Process child){
+        child.descendants().forEach(run.ownedChildren::add);
+        // Children can spawn grandchildren after the root has exited.
+        for(ProcessHandle owned:java.util.List.copyOf(run.ownedChildren))
+            if(owned.isAlive())owned.descendants().forEach(run.ownedChildren::add);
+    }
+    private static void stopOwned(Active run,Process child)throws IOException,InterruptedException{
+        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(4);
+        do{
+            rememberChildren(run,child);
+            for(ProcessHandle owned:run.ownedChildren)if(owned.isAlive())owned.destroyForcibly();
+            if(child.isAlive())child.destroyForcibly();
+            if(!child.isAlive()&&run.ownedChildren.stream().noneMatch(ProcessHandle::isAlive))return;
+            Thread.sleep(30);
+        }while(System.nanoTime()<deadline);
+        throw new IOException("An owned console process did not exit");
+    }
     public boolean sendInput(String text){Objects.requireNonNull(text);if(text.length()>8192)return false;Active run=active;return !closed&&run!=null&&!run.stopped&&run.input.offer(text);}
     boolean isClosed(){return closed;}
     public boolean running(){return active!=null;}
-    public void stop(){Active run=active;if(run!=null){run.stopped=true;run.input.clear();Process child=run.process;if(child!=null)Thread.startVirtualThread(()->terminate(child));status("Stopping...");}}
+    public void stop(){Active run=active;if(run!=null){run.stopped=true;run.input.clear();status("Stopping...");}}
     public void close(){
         synchronized(lock){if(closed)return;closed=true;pending.setLength(0);listeners.clear();}
         stop();SwingUtilities.invokeLater(onClose);

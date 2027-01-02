@@ -1,0 +1,86 @@
+{
+  "jar_sha256": {
+    "baseline": "df63ef73254c7e70ae3affd3e4fb91a93be7ec714c3191ce6c1c970cbba3be08",
+    "candidate": "086bbd8c3f9cd083d8df8e1e32af79cbbb2cbb1f18a16f8e9c67f4a5b7c43f52"
+  },
+  "samples": [
+    {
+      "pair": 1,
+      "variant": "baseline",
+      "visited": 3100.0,
+      "matches": 100.0,
+      "lexical_symbols": 7500.0,
+      "reused": 0.0,
+      "search_median_ms": 32.22,
+      "lexical_median_ms": 9.32
+    },
+    {
+      "pair": 1,
+      "variant": "candidate",
+      "visited": 100.0,
+      "matches": 100.0,
+      "lexical_symbols": 7500.0,
+      "reused": 400.0,
+      "search_median_ms": 15.15,
+      "lexical_median_ms": 3.77
+    },
+    {
+      "pair": 2,
+      "variant": "candidate",
+      "visited": 100.0,
+      "matches": 100.0,
+      "lexical_symbols": 7500.0,
+      "reused": 400.0,
+      "search_median_ms": 14.51,
+      "lexical_median_ms": 3.61
+    },
+    {
+      "pair": 2,
+      "variant": "baseline",
+      "visited": 3100.0,
+      "matches": 100.0,
+      "lexical_symbols": 7500.0,
+      "reused": 0.0,
+      "search_median_ms": 33.16,
+      "lexical_median_ms": 10.13
+    },
+    {
+      "pair": 3,
+      "variant": "baseline",
+      "visited": 3100.0,
+      "matches": 100.0,
+      "lexical_symbols": 7500.0,
+      "reused": 0.0,
+      "search_median_ms": 34.84,
+      "lexical_median_ms": 10.86
+    },
+    {
+      "pair": 3,
+      "variant": "candidate",
+      "visited": 100.0,
+      "matches": 100.0,
+      "lexical_symbols": 7500.0,
+      "reused": 400.0,
+      "search_median_ms": 15.68,
+      "lexical_median_ms": 3.57
+    }
+  ],
+  "summary": {
+    "baseline": {
+      "visited": 3100.0,
+      "matches": 100.0,
+      "lexical_symbols": 7500.0,
+      "reused": 0.0,
+      "search_median_ms": 33.16,
+      "lexical_median_ms": 10.13
+    },
+    "candidate": {
+      "visited": 100.0,
+      "matches": 100.0,
+      "lexical_symbols": 7500.0,
+      "reused": 400.0,
+      "search_median_ms": 15.15,
+      "lexical_median_ms": 3.61
+    }
+  }
+}

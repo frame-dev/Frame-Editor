@@ -21,6 +21,7 @@ final class WorkspaceSymbols {
     private final javax.swing.Timer debounce=new javax.swing.Timer(250,a->search());
     private final List<CompletableFuture<?>> requests=new ArrayList<>();
     private volatile long generation;
+    private final WorkspaceLexicalCache lexical=new WorkspaceLexicalCache();
     private record Draft(DocumentTab tab,Path path,String language,int revision,String text){}
     WorkspaceSymbols(Editor editor,Path project){
         this.editor=editor;this.project=project;
@@ -35,7 +36,7 @@ final class WorkspaceSymbols {
         query.getInputMap().put(KeyStroke.getKeyStroke("DOWN"),"results");
         query.getActionMap().put("results",new AbstractAction(){public void actionPerformed(java.awt.event.ActionEvent e){results.requestFocusInWindow();if(results.getModel().getSize()>0)results.setSelectedIndex(0);}});
         dialog.getRootPane().registerKeyboardAction(e->dialog.dispose(),KeyStroke.getKeyStroke("ESCAPE"),JComponent.WHEN_IN_FOCUSED_WINDOW);
-        dialog.addWindowListener(new java.awt.event.WindowAdapter(){public void windowClosed(java.awt.event.WindowEvent e){cancel();debounce.stop();}});
+        dialog.addWindowListener(new java.awt.event.WindowAdapter(){public void windowClosed(java.awt.event.WindowEvent e){cancel();debounce.stop();lexical.close();}});
         dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
         var panel=new JPanel(new BorderLayout(5,5));panel.setBorder(BorderFactory.createEmptyBorder(8,8,8,8));
         panel.add(query,BorderLayout.NORTH);panel.add(new JScrollPane(results),BorderLayout.CENTER);panel.add(status,BorderLayout.SOUTH);
@@ -59,7 +60,7 @@ final class WorkspaceSymbols {
             pending.add(future.handleAsync((value,error)->{
                 if(!valid(ticket)||error!=null||value==null||d.server!=server||d.revision!=draft.revision())return List.of();
                 var items=new ArrayList<ProjectTools.Item>();
-                if(value.isLeft())for(var symbol:value.getLeft())add(items,symbol.getName(),symbol.getKind(),symbol.getLocation(),ticket,docs);
+                if(value.isLeft())for(var symbol:value.getLeft())addLegacy(items,symbol,ticket,docs);
                 else if(value.getRight()!=null)for(var symbol:value.getRight())if(symbol.getLocation()!=null&&symbol.getLocation().isLeft())add(items,symbol.getName(),symbol.getKind(),symbol.getLocation().getLeft(),ticket,docs);
                 return List.copyOf(items);
             },SwingUtilities::invokeLater));
@@ -90,7 +91,7 @@ final class WorkspaceSymbols {
         String name=query.toLowerCase(Locale.ROOT);
         for(var draft:docs){
             if(ticket!=generation)return new Fallback(List.of(),true);
-            captured.add(draft.path());collect(hits,draft,OutlineView.localSymbols(draft.language(),draft.text()),name);
+            captured.add(draft.path());collect(hits,draft,lexical.symbols(draft.path(),draft.language(),draft.text(),()->ticket!=generation),name);
         }
         int[] read={0};long[] bytes={0};boolean[] limited={false};
         try{
@@ -103,7 +104,7 @@ final class WorkspaceSymbols {
                     String source=readBounded(path);
                     if(source.indexOf(0)>=0)return true;
                     var draft=new Draft(null,path,language,-1,source);
-                    collect(hits,draft,OutlineView.localSymbols(language,source),name);
+                    collect(hits,draft,lexical.symbols(path,language,source,()->ticket!=generation),name);
                 }catch(java.io.IOException ignored){}
                 return true;
             });
@@ -129,7 +130,12 @@ final class WorkspaceSymbols {
     }
     private static void collect(List<LocalHit> hits,Draft draft,List<OutlineView.Symbol> symbols,String name){
         for(var symbol:symbols){if(hits.size()>=500)return;if(symbol.name().toLowerCase(Locale.ROOT).contains(name))hits.add(new LocalHit(draft,symbol));collect(hits,draft,symbol.children(),name);}
-    }    private void add(List<ProjectTools.Item> items,String name,SymbolKind kind,Location location,long ticket,List<Draft> docs){
+    }    // Preserve workspace/symbol responses from LSP servers implementing the older result shape.
+    @SuppressWarnings("deprecation")
+    private void addLegacy(List<ProjectTools.Item> items,SymbolInformation symbol,long ticket,List<Draft> docs){
+        add(items,symbol.getName(),symbol.getKind(),symbol.getLocation(),ticket,docs);
+    }
+    private void add(List<ProjectTools.Item> items,String name,SymbolKind kind,Location location,long ticket,List<Draft> docs){
         if(items.size()>=500||name==null||location==null||location.getRange()==null||location.getRange().getStart()==null)return;
         try{
             java.net.URI uri=java.net.URI.create(location.getUri());if(!"file".equalsIgnoreCase(uri.getScheme()))return;
@@ -144,7 +150,7 @@ final class WorkspaceSymbols {
                         var opened=editor.documents.values().stream().filter(d->path.equals(d.path)).findFirst();
                         if(opened.isPresent() && !opened.get().area.getText().equals(captured.text()) || !readBounded(path).equals(captured.text())){changed();return;}
                     }
-                }catch(Exception failure){status.setText("Symbol file no longer available");return;}
+                }catch(Exception failure){changed();status.setText("Symbol file no longer available; refreshing...");return;}
                 dialog.dispose();editor.project.go(path,p.getLine(),p.getCharacter());
             }));
         }catch(RuntimeException ignored){}

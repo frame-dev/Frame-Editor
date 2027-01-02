@@ -10,6 +10,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 from urllib.parse import quote
+import release_evidence
 
 ROOT = Path(__file__).resolve().parent.parent
 NS = {"m": "http://maven.apache.org/POM/4.0.0"}
@@ -24,6 +25,18 @@ def app_version():
     if release not in (value, "${project.version}"):
         raise ValueError("POM application version and release version must match")
     return value
+
+
+def validation_build(changelog, version, run_number):
+    """Use real run metadata for a development section; otherwise validate the published fixture."""
+    headings = {line.strip() for line in changelog.splitlines() if line.startswith("## ")}
+    if f"## Current development build ({version})" in headings:
+        return str(run_number)
+    pattern = re.compile(r"## Frame Editor " + re.escape(version) + r" \(Build (\d+)\)")
+    builds = [int(match.group(1)) for heading in headings if (match := pattern.fullmatch(heading))]
+    if not builds:
+        raise ValueError(f"No matching development or published changelog for {version}")
+    return str(max(builds))
 
 
 def extension_modules():
@@ -179,76 +192,90 @@ def validate_assets(assets):
         raise ValueError(f"Missing release assets: {', '.join(sorted(missing))}")
     for name in required:
         asset = by_name[name]
-        if asset.get("state") != "uploaded" or not asset.get("size", 0):
+        if asset.get("state") != "uploaded" or type(asset.get("size")) is not int or asset["size"] <= 0:
             raise ValueError(f"Incomplete release asset: {name}")
         if not re.fullmatch(r"sha256:[a-fA-F0-9]{64}", asset.get("digest") or ""):
             raise ValueError(f"Missing release checksum: {name}")
     return native, by_name, required
 
 
-def current_changelog(text):
-    """Return only the current changes, not already published release sections."""
-    _, heading, remainder = text.partition("## Current development build")
-    return re.split(r"(?m)^##\s+", remainder, maxsplit=1)[0].strip() if heading else ""
+def current_changelog(text, version=None):
+    """Return only the matching current development changes, never a published release."""
+    pattern = r"(?m)^## Current development build(?: \((\d+\.\d+\.\d+)\))?\s*$"
+    match = re.search(pattern, text)
+    if not match or (version is not None and match.group(1) != version):
+        return ""
+    return re.split(r"(?m)^##\s+", text[match.end():], maxsplit=1)[0].strip()
 
-def notes(assets, version, build, sha, repo, run_url):
+
+def notes(assets, version, build, sha, repo, run_url, evidence, changelog):
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version) or not re.fullmatch(r"[1-9]\d*", build):
+        raise ValueError("Invalid release version or build")
+    if not re.fullmatch(r"[0-9a-f]{40}", sha) or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+        raise ValueError("Invalid release commit or repository")
+    run = re.fullmatch(r"https://github\.com/" + re.escape(repo) + r"/actions/runs/([1-9]\d*)", run_url)
+    if not run:
+        raise ValueError("Invalid native validation run URL")
+    rows = release_evidence.verify(evidence, sha, build, run.group(1))
     native, by_name, required = validate_assets(assets)
-    # Draft assets may carry a temporary untagged URL that stops working on publication.
+    body = current_changelog(changelog, version)
+    if not body:
+        raise ValueError("Matching current version changelog required")
     def download_url(name):
         return f"https://github.com/{repo}/releases/download/v{version}-build.{build}/{quote(name)}"
+    def size(name):
+        count = by_name[name]["size"]
+        return f"{count / (1024 * 1024):.1f} MiB" if count >= 1024 * 1024 else f"{count / 1024:.1f} KiB" if count >= 1024 else f"{count} B"
     lines = [
-        f"# Frame Editor {version} · Build {build}",
+        f"# Frame Editor {version} — Build {build}",
         "",
-        "A native, self-contained desktop IDE for Java and other languages.",
+        "## What's new",
         "",
-        "## Highlights",
-        "- Modern Shades of Purple theme, workbench, project explorer and symbol outline.",
-        "- Maven and Gradle build/run support, Git, terminal and process stop controls.",
-        "- Eclipse JDT LS included; optional language-server extensions are available separately.",
+        body,
         "",
         "## Downloads",
-        "| Platform | Package | Getting started |",
-        "| --- | --- | --- |",
+        "| Platform | Package | Size | Getting started |",
+        "| --- | --- | ---: | --- |",
     ]
-    for label, name, instruction in zip(
-        ("Windows", "macOS", "Linux", "Linux"),
-        native, ("Extract and launch FrameEditor.exe", "Extract and open Frame Editor.app",
-                 "Extract and run FrameEditor/bin/FrameEditor", "Extract and run FrameEditor/bin/FrameEditor")
-    ):
-        lines.append(f"| {label} | [{name}]({download_url(name)}) | {instruction} |")
+    platform_names = (
+        "Windows " + native[0].removeprefix("FrameEditor-Windows-").removesuffix(".zip"),
+        "macOS " + native[1].removeprefix("FrameEditor-macOS-").removesuffix(".zip"),
+        "Linux " + native[2].removeprefix("FrameEditor-Linux-").removesuffix(".zip"),
+        "Linux " + native[3].removeprefix("FrameEditor-Linux-").removesuffix(".tar.gz"),
+    )
+    for label, name, instruction in zip(platform_names, native, (
+            "Extract and launch FrameEditor.exe", "Extract and open Frame Editor.app",
+            "Extract and run FrameEditor/bin/FrameEditor", "Extract and run FrameEditor/bin/FrameEditor")):
+        lines.append(f"| {label} | [{name}]({download_url(name)}) | {size(name)} | {instruction} |")
     ext = "FrameEditor-Language-Extensions.zip"
+    index = "FrameEditor-Extensions.json"
     lines += [
-        f"| Extensions | [{ext}]({download_url(ext)}) | Install optional JARs in Extension Manager |",
+        f"| Optional extensions | [{ext}]({download_url(ext)}) | {size(ext)} | Install reviewed JARs in Extension Manager |",
+        f"| Compatibility index | [{index}]({download_url(index)}) | {size(index)} | Extension versions and checksums |",
         "",
-        f"All {len(extension_names())} extensions are also available as individual JARs.",
-        f"[Official extension compatibility and checksum index]({download_url('FrameEditor-Extensions.json')}).",
-        "The bundled desktop Java runtime includes the compiler and debugger. Additional language servers may need their own runtime.",
+        f"{len(extension_names())} optional extensions are also available as individual JARs.",
         "",
-        "## Changes in recent commits",
+        "## Runtime and known limitations",
+        "- Self-contained desktop runtime includes Java 25, compiler and debugger. Additional project JDKs, SDKs and language servers may require installation.",
+        "- Linux needs a graphical desktop and the matching native architecture. macOS signatures are checked after extraction; the app is not Apple-notarized.",
+        "- Physical mixed-DPI multi-monitor behavior and external screen-reader speech have not been exhaustively validated.",
+        "",
+        "## Native release validation",
+        "| Platform | Reported Maven cases | Passed | Conditional skips | Failures/errors |",
+        "| --- | ---: | ---: | ---: | ---: |",
     ]
-    changelog = ROOT / "CHANGELOG.md"
-    if changelog.is_file():
-        body = current_changelog(changelog.read_text(encoding="utf-8"))
-        if body:
-            lines[-1:] = ["## What's new", "", body, "", "## Changes in recent commits"]
-    # Commit subjects are data only; use a simple bullet list, not a shell command.
-    history = subprocess.run(["git", "log", "-n", "8", "--format=%h %s", sha],
-                             cwd=ROOT, check=True, capture_output=True, text=True, encoding="utf-8").stdout
-    for entry in history.splitlines():
-        commit, _, subject = entry.partition(" ")
-        subject = subject.replace("<", "&lt;").replace(">", "&gt;")
-        lines.append(f"- {subject} ([{commit}](https://github.com/{repo}/commit/{commit}))")
+    for row in rows:
+        lines.append(f"| {row['platform']} | {row['cases']} | {row['passed']} | {row['skipped']} | 0 |")
     lines += [
         "",
-        "## Validation",
-        "- All native Maven test/build jobs passed; packaged-runtime checks passed on the native runners.",
-        "- macOS app signature checked after ZIP extraction; the build is not Apple-notarized.",
-        "- Native archive contents and ZIP integrity verified; all release files uploaded.",
-        f"- Source commit: [{sha[:12]}](https://github.com/{repo}/commit/{sha}) · [Build logs]({run_url})",
+        "All three native package jobs passed. Counts are from the exact release run's Maven XML reports; native package/runtime checks also passed, not counted as Maven cases.",
+        f"- [Exact source commit]({f'https://github.com/{repo}/commit/{sha}'})",
+        f"- [Full workflow logs]({run_url})",
+        f"- [Roadmap {version}](https://github.com/{repo}/blob/{sha}/roadmaps/ROADMAP-{version}.md)",
         f"- [Extension API documentation](https://github.com/{repo}/blob/{sha}/docs/EXTENSION-API.md)",
         "",
         "## SHA-256 checksums",
-        "Download SHA256SUMS.txt to check that downloads match the published files.",
+        f"[Download SHA256SUMS.txt]({download_url('SHA256SUMS.txt')}) to verify release assets.",
         "",
     ]
     checksums = "\n".join(f"{by_name[name]['digest'].split(':')[1]}  {name}" for name in sorted(required)) + "\n"
@@ -257,9 +284,10 @@ def notes(assets, version, build, sha, repo, run_url):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("version", "verify", "notes", "stage-extensions"))
+    parser.add_argument("command", choices=("version", "validation-build", "verify", "notes", "stage-extensions"))
     parser.add_argument("--directory", type=Path, default=ROOT / "target/desktop")
     parser.add_argument("--assets", type=Path)
+    parser.add_argument("--evidence", type=Path)
     parser.add_argument("--build")
     parser.add_argument("--sha")
     parser.add_argument("--repo")
@@ -268,6 +296,10 @@ def main():
     args = parser.parse_args()
     if args.command == "version":
         print(app_version())
+    elif args.command == "validation-build":
+        if not args.build or not re.fullmatch(r"[1-9]\d*", args.build):
+            raise ValueError("Expected a positive workflow run number")
+        print(validation_build((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), app_version(), args.build))
     elif args.command == "stage-extensions":
         stage_extensions(args.output)
     elif args.command == "verify":
@@ -278,7 +310,15 @@ def main():
             verify_archive(path)
     else:
         assets = json.loads(args.assets.read_text(encoding="utf-8"))["assets"]
-        body, sums = notes(assets, app_version(), args.build, args.sha, args.repo, args.run_url)
+        if args.evidence is None or not args.sha or not re.fullmatch(r"[0-9a-f]{40}", args.sha):
+            raise ValueError("Exact source commit and native release evidence required")
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
+        if head != args.sha:
+            raise ValueError("Release notes checkout does not match source commit")
+        changelog = subprocess.run(["git", "show", args.sha + ":CHANGELOG.md"], cwd=ROOT, check=True,
+                                   capture_output=True, text=True, encoding="utf-8").stdout
+        body, sums = notes(assets, app_version(), args.build, args.sha, args.repo, args.run_url,
+                           release_evidence.read_directory(args.evidence), changelog)
         args.output.mkdir(parents=True, exist_ok=True)
         (args.output / "release-notes.md").write_text(body, encoding="utf-8")
         (args.output / "SHA256SUMS.txt").write_text(sums, encoding="utf-8")

@@ -30,7 +30,7 @@ public class RunnerUiRegression {
      enabled.append(name).append("\t").append(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)))).append("\n");
    }
    Files.writeString(ext.resolve("enabled.txt"),enabled);
-   Path root=Files.createTempDirectory("frame-runner-ui-project-");
+   Path root=Files.createTempDirectory("frame-runner-ui-project-").toRealPath();
    Path cs=Files.writeString(root.resolve("Program.cs"),"System.IO.File.WriteAllText(\"marker.txt\",\"verified\");\n");
    var sdk=ch.framedev.config.Platform.process(List.of(ch.framedev.config.Runners.executable("dotnet").toString(),"--version")).redirectErrorStream(true).start();
    String version=new String(sdk.getInputStream().readAllBytes()).strip();

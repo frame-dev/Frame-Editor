@@ -33,6 +33,8 @@ import java.util.concurrent.ExecutionException;
 
 import javax.swing.*;
 
+// Runtime-only Swing component; Frame persists data, not the live component graph.
+@SuppressWarnings("serial")
 final class TerminalDock extends JTabbedPane {
     private final Editor editor;
     final DockManager docks;
@@ -406,14 +408,9 @@ final class TerminalDock extends JTabbedPane {
                         if(wasCancelled)return;
                         Throwable cause = ex instanceof ExecutionException ? ex.getCause() : ex;
                         if(onSuccess!=null)editor.projectStatus("Dependency refresh could not start; see error.", true);
-                        editor.status.setText((run ? "Cannot run: " : "Cannot start terminal: ") + cause.getMessage());
-                        editor.error(
-                                new IOException(
-                                        (run ? "Cannot run in " : "Cannot start terminal in ")
-                                                + path
-                                                + "\n"
-                                                + cause.getMessage(),
-                                        cause));
+                        String detail=RecoveryMessage.describe(cause);
+                        editor.status.setText((run ? "Cannot run: " : "Cannot start terminal: ") + detail);
+                        editor.notifyUser(run ? "Cannot run command" : "Cannot start terminal",detail,true);
                     }
                 }
             }
@@ -506,7 +503,7 @@ final class TerminalDock extends JTabbedPane {
         static Shell start(
                 Path directory, List<String> command, java.util.Map<String, String> environment,RunnerEvents observer)
                 throws IOException {
-            if (!Files.isDirectory(directory)) throw new IOException("Directory no longer exists");
+            if (!Files.isDirectory(directory)) throw new IOException("Working directory does not exist");
             boolean windows = System.getProperty("os.name").startsWith("Windows");
             var env = new HashMap<>(System.getenv());
             Platform.applyEnvironment(env);
@@ -575,6 +572,7 @@ final class TerminalDock extends JTabbedPane {
 
         // JediTerm initializes its text buffer from this style and the panel from the two colors.
         @Override
+        @SuppressWarnings("deprecation") // JediTerm still initializes the buffer through this compatibility hook.
         public TextStyle getDefaultStyle() {
             return new TextStyle(foreground, background);
         }

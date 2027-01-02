@@ -5,13 +5,11 @@ import static ch.framedev.config.InterfaceScale.px;
 import ch.framedev.config.Yaml;
 import ch.framedev.config.Platform;
 
-import com.google.gson.Gson;
 
 import java.awt.*;
 import java.awt.event.*;
 import java.io.*;
 import java.nio.file.*;
-import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
 import java.util.List;
 import java.util.concurrent.Callable;

@@ -45,6 +45,12 @@ final class Views {
     private final JPanel stages = new JPanel(new BorderLayout());
     private final Timer refresh = new Timer(240, a -> render());
     private boolean showing;
+    String diagnosticState(){
+        if(web!=null)return web.diagnosticState()+(showing?"":"; hidden");
+        return showing?"Static preview visible":"Preview inactive";
+    }
+    boolean diagnosticPreviewAvailable(){return supportsPreview(e.current());}
+    void openDiagnosticPreview(){if(diagnosticPreviewAvailable())setMode(PreviewMode.SIDE);}
     private boolean rendering, disposed;
     private final Timer minimapRefresh = new Timer(90, e -> map.repaint());
     private DocumentTab visible;
@@ -644,6 +650,8 @@ final class Views {
         epoch++;
     }
 
+    // Runtime-only Swing component; Frame persists data, not the live component graph.
+    @SuppressWarnings("serial")
     private final class MiniMap extends JComponent {
         private java.awt.image.BufferedImage image;
         private DocumentTab imageTab;

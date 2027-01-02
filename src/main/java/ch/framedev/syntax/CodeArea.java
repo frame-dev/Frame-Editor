@@ -19,6 +19,8 @@ import javax.swing.text.Segment;
 import java.awt.geom.Rectangle2D;
 
 /** Add context-sensitive colors without changing the tokens used by folding and navigation. */
+// Runtime-only Swing component; Frame persists data, not the live component graph.
+@SuppressWarnings("serial")
 public final class CodeArea extends RSyntaxTextArea {
     private final ArrayList<Integer> extras = new ArrayList<>();
     // A byte per source offset avoids boxed HashMap entries and gives constant-time
@@ -34,6 +36,7 @@ public final class CodeArea extends RSyntaxTextArea {
     private Runnable inlineDismiss;
     private java.util.function.BooleanSupplier inlineVisible;
     private String inlineText;
+    private String inlineProvider="Inline suggestion";
     private JScrollPane inlineHeaderPane;
     private JViewport inlineHeader;
     private int inlineOffset;
@@ -284,7 +287,7 @@ public final class CodeArea extends RSyntaxTextArea {
         inlineKeys=keys;inlineDismiss=dismiss;inlineVisible=visible;
     }
     public void clearInlineSuggestion(){
-        inlineText=null;inlineKeys=null;inlineDismiss=null;inlineVisible=null;removeInlineHeader();repaint();
+        inlineText=null;inlineProvider="Inline suggestion";inlineKeys=null;inlineDismiss=null;inlineVisible=null;removeInlineHeader();repaint();
     }
     private void removeInlineHeader(){
         if(inlineHeaderPane!=null&&inlineHeaderPane.getColumnHeader()==inlineHeader)
@@ -301,12 +304,12 @@ public final class CodeArea extends RSyntaxTextArea {
         JPanel panel=new JPanel(new BorderLayout(0,3)){
             @Override public Dimension getPreferredSize(){Dimension size=super.getPreferredSize();size.width=Math.max(1,pane.getViewport().getExtentSize().width);return size;}
         };
-        Color bg=mix(getBackground(),getForeground(),8);
-        panel.setBackground(bg);panel.setBorder(BorderFactory.createEmptyBorder(4,8,4,8));panel.setFocusable(false);
+        Color bg=mix(getBackground(),inlineAccent(),9);
+        panel.setBackground(bg);panel.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0,3,0,0,inlineAccent()),BorderFactory.createEmptyBorder(5,8,5,8)));panel.setFocusable(false);
         JPanel top=new JPanel(new BorderLayout(5,0));top.setOpaque(false);
-        JLabel label=new JLabel(rows.length+(rows.length==1?" line":" lines")+" · Tab / Esc");
+        JLabel label=new JLabel(inlineProvider+"  |  "+rows.length+(rows.length==1?" line":" lines"));
         label.setToolTipText("Tab accepts the complete proposal; Escape dismisses.");
-        label.setForeground(getForeground());label.setFocusable(false);label.setFont(font.deriveFont(Math.max(10f,font.getSize2D()-1)));
+        label.setForeground(getForeground());label.setFocusable(false);label.setFont(font.deriveFont(Font.BOLD,Math.max(10f,font.getSize2D()-1)));
         label.getAccessibleContext().setAccessibleDescription("Full inline suggestion. Tab accepts; Escape dismisses.");
         JButton copy=new JButton("Copy");copy.setFocusable(false);
         copy.setMargin(new Insets(1,5,1,5));
@@ -315,7 +318,9 @@ public final class CodeArea extends RSyntaxTextArea {
             try{Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new java.awt.datatransfer.StringSelection(text),null);}
             catch(IllegalStateException|SecurityException unavailable){Toolkit.getDefaultToolkit().beep();}
         });
-        top.add(label,BorderLayout.CENTER);top.add(copy,BorderLayout.EAST);panel.add(top,BorderLayout.NORTH);
+        top.add(label,BorderLayout.CENTER);top.add(copy,BorderLayout.EAST);
+        JLabel keys=new JLabel("Tab Accept   |   Esc Dismiss");keys.setFont(font.deriveFont(Math.max(10f,font.getSize2D()-2)));keys.setForeground(getForeground());keys.setFocusable(false);
+        JPanel toolbar=new JPanel(new BorderLayout(0,2));toolbar.setOpaque(false);toolbar.add(top,BorderLayout.NORTH);toolbar.add(keys,BorderLayout.SOUTH);panel.add(toolbar,BorderLayout.NORTH);
 
         RSyntaxTextArea preview=new RSyntaxTextArea();
         preview.setSyntaxEditingStyle(getSyntaxEditingStyle());
@@ -353,6 +358,10 @@ public final class CodeArea extends RSyntaxTextArea {
         return true;
     }
     public boolean showInlinePreview(int offset,String text){
+        return showInlinePreview(offset,text,"Inline suggestion");
+    }
+    public boolean showInlinePreview(int offset,String text,String provider){
+        inlineProvider=provider==null||provider.isBlank()?"Inline suggestion":provider;
         removeInlineHeader();
         if(inlineLayout(offset,text)==null){
             Rectangle visible=getVisibleRect();
@@ -405,7 +414,7 @@ public final class CodeArea extends RSyntaxTextArea {
             Font codeFont=getFont();FontMetrics codeMetrics=getFontMetrics(codeFont);
             Font headerFont=codeFont.deriveFont(Font.BOLD,Math.max(10f,codeFont.getSize2D()-1f));
             FontMetrics headingMetrics=getFontMetrics(headerFont);
-            String heading="Inline suggestion | Tab / Ctrl+Alt+Enter accept | Esc dismiss";
+            String heading=inlineProvider+" | Tab Accept | Esc Dismiss";
             int padding=10,preferred=headingMetrics.stringWidth(heading);
             for(String line:text.replace("\t"," ".repeat(Math.clamp(getTabSize(),1,16))).split("\n",-1))
                 preferred=Math.max(preferred,codeMetrics.stringWidth(line));
@@ -521,8 +530,12 @@ public final class CodeArea extends RSyntaxTextArea {
     private static double linear(int value){double c=value/255.;return c<=.04045?c/12.92:Math.pow((c+.055)/1.055,2.4);}
     private static double luminance(Color c){return .2126*linear(c.getRed())+.7152*linear(c.getGreen())+.0722*linear(c.getBlue());}
     private static double contrast(Color a,Color b){double x=luminance(a),y=luminance(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);}
-    private Color ghostColor(int type){
-        Color bg=getBackground(),base=type>=0&&type<DEFAULT_NUM_TOKEN_TYPES?getForegroundForTokenType(type):null;
+    private Color inlineAccent(){
+        Color accent=UIManager.getColor("Component.accentColor");
+        return accent==null?mix(getBackground(),getForeground(),60):accent;
+    }
+    private Color ghostColor(int type,Color bg){
+        Color base=type>=0&&type<DEFAULT_NUM_TOKEN_TYPES?getForegroundForTokenType(type):null;
         if(base==null||contrast(base,bg)<3.3)base=getForeground();
         for(int weight=60;weight<=100;weight+=5){Color color=mix(bg,base,weight);if(contrast(color,bg)>=3.3)return color;}
         return contrast(Color.BLACK,bg)>contrast(Color.WHITE,bg)?Color.BLACK:Color.WHITE;
@@ -547,14 +560,17 @@ public final class CodeArea extends RSyntaxTextArea {
                 g.setFont(getFont());FontMetrics metrics=g.getFontMetrics();
                 for(var row:layout.ghostRows()){
                     int x=row.x(),baseline=row.y()+getMaxAscent();
+                    int width=0;for(var part:row.parts())width+=metrics.stringWidth(part.text());
+                    Color wash=mix(getBackground(),inlineAccent(),8);
+                    if(width>0){g.setColor(wash);g.fillRoundRect(x,row.y(),width,getLineHeight(),4,4);g.setColor(mix(wash,inlineAccent(),45));g.drawLine(x,row.y()+getLineHeight()-1,x+width-1,row.y()+getLineHeight()-1);}
                     for(var part:row.parts()){
-                        g.setColor(ghostColor(part.tokenType()));g.drawString(part.text(),x,baseline);x+=metrics.stringWidth(part.text());
+                        g.setColor(ghostColor(part.tokenType(),wash));g.drawString(part.text(),x,baseline);x+=metrics.stringWidth(part.text());
                     }
                 }
                 return;
             }
             Color bg=getBackground(),fg=getForeground();
-            Color panel=mix(bg,fg,12);
+            Color panel=mix(bg,inlineAccent(),9);
             Color border=UIManager.getColor("Component.accentColor");
             if(border==null)border=mix(bg,fg,50);
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);

@@ -6,7 +6,7 @@ import java.util.*;
 
 /** Opt-in per-profile overrides; a missing value always inherits shared YAML. */
 public record ProfilePreferences(Map<String,Object> settings, Map<String,String> shortcuts) {
-    public static final Set<String> BOOLEAN_SETTINGS=Set.of("wordWrap","lineNumbers","folding","autoComplete",
+    public static final Set<String> BOOLEAN_SETTINGS=Set.of("wordWrap","lineNumbers","folding","autoComplete","javaOrganizeImportsOnSave",
             "breadcrumbs","minimap","rainbow","guides");
     public static final ProfilePreferences EMPTY=new ProfilePreferences(Map.of(),null);
 

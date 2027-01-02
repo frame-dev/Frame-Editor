@@ -128,7 +128,9 @@ class DebuggerTest {
                 assertEquals(2,watch.getRowCount(),"No arbitrary evaluation or method invocation");
                 var points=(JList<?>)components.stream().filter(c->"Debug breakpoints".equals(c.getName())).findFirst().orElseThrow();
                 @SuppressWarnings("unchecked") var renderer=(ListCellRenderer<Object>)points.getCellRenderer();
-                var pointRendered=(JLabel)renderer.getListCellRendererComponent((JList<Object>)points,points.getModel().getElementAt(0),0,false,false);
+                // Fixture inspection: the same actual breakpoint list and its actual renderer.
+                @SuppressWarnings("unchecked") JList<Object> breakpointList=(JList<Object>)points;
+                var pointRendered=(JLabel)renderer.getListCellRendererComponent(breakpointList,points.getModel().getElementAt(0),0,false,false);
                 assertTrue(pointRendered.getText().contains("Bound"),pointRendered.getText());
 
                 var original = editor.config.theme;

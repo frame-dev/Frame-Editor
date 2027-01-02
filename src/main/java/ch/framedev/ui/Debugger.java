@@ -191,6 +191,15 @@ final class Debugger {
     }
 
     JPanel debugPanel(){return panel;}
+    String diagnosticState(){
+        if(debugStopIncomplete)return "Stop incomplete";
+        if(stopping.get())return "Stopping";
+        if(pausedEvents!=null||suspended!=null)return "Paused";
+        if(vm!=null||debugProcess!=null||e.terminals.externalDebugActive())return "Active session";
+        String current=sessionStatus.getText();
+        if(current.startsWith("Preparing")||current.startsWith("Launching"))return "Preparing";
+        return "No active debug session";
+    }
     void register() {
         e.actions.register("breakpoint", "Toggle breakpoint", this::toggleBreakpoint);
         e.actions.register("debug", "Debug current file or project", this::start);

@@ -85,6 +85,7 @@ class JavaProjectsTest {
     }
 
     @Test
+    @SuppressWarnings("try") // Closing the new archive intentionally creates a valid empty fixture JAR.
     void localLibraries() throws Exception {
         Path source = JavaProjects.create(parent, "demo", "org.demo", Type.PLAIN, coords);
         Path root = parent.resolve("demo");

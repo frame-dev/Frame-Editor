@@ -25,7 +25,20 @@ public final class CrashLspFixture implements LanguageServer, TextDocumentServic
     }
 
     public static void main(String[] args) throws Exception {
+        if (args.length == 1 && args[0].equals("--owned-child")) {
+            Thread.sleep(30_000); // Bounded safety fallback if the test itself is interrupted.
+            return;
+        }
         Path log=Path.of(args[0]);
+        if (args[1].equals("descendant")) {
+            String java=Path.of(System.getProperty("java.home"),"bin",
+                    System.getProperty("os.name").startsWith("Windows")?"java.exe":"java").toString();
+            Process owned=new ProcessBuilder(java,"-cp",System.getProperty("java.class.path"),
+                    CrashLspFixture.class.getName(),"--owned-child")
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                    .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+            Files.writeString(log.resolveSibling(log.getFileName()+".child"),Long.toString(owned.pid()));
+        }
         Files.writeString(log, ProcessHandle.current().pid()+"\n",StandardOpenOption.CREATE,StandardOpenOption.APPEND);
         int launch=Files.readAllLines(log).size();
         var fixture=new CrashLspFixture(args[1],launch,log);
@@ -66,6 +79,7 @@ public final class CrashLspFixture implements LanguageServer, TextDocumentServic
         var symbol=new DocumentSymbol(text,SymbolKind.Function,range,range);
         return CompletableFuture.completedFuture(List.of(Either.forRight(symbol)));
     }
+    @SuppressWarnings("deprecation") // Deliberately exercise legacy workspace symbol responses over the wire.
     @Override public CompletableFuture<Either<List<? extends SymbolInformation>,List<? extends WorkspaceSymbol>>> symbol(WorkspaceSymbolParams p){
         if(!mode.equals("navigation"))return CompletableFuture.completedFuture(Either.forLeft(List.of()));
         var results=new ArrayList<SymbolInformation>();
@@ -97,6 +111,19 @@ public final class CrashLspFixture implements LanguageServer, TextDocumentServic
     }
     @Override public CompletableFuture<Either<List<CompletionItem>, CompletionList>> completion(CompletionParams p) {
         String text = docs.getOrDefault(p.getTextDocument().getUri(),"");
+        if(mode.equals("smartCompletion")){
+            var context=p.getContext();
+            event(context==null?"none":context.getTriggerKind().name()+":"+Objects.toString(context.getTriggerCharacter(),""));
+            boolean incomplete=context==null||context.getTriggerKind()!=CompletionTriggerKind.TriggerForIncompleteCompletions;
+            return CompletableFuture.completedFuture(Either.forRight(new CompletionList(incomplete,List.of(new CompletionItem("actualMember")))));
+        }
+        if(mode.equals("completionPriority")){
+            boolean explicit=p.getContext()!=null&&p.getContext().getTriggerKind()==CompletionTriggerKind.Invoked;
+            event(explicit?"explicit":"automatic");
+            return CompletableFuture.supplyAsync(()->Either.forLeft(List.of(
+                    new CompletionItem(text+(explicit?"Explicit":"Automatic")))),
+                    CompletableFuture.delayedExecutor(300,TimeUnit.MILLISECONDS));
+        }
         if(mode.equals("navigation")){
             var uri=p.getTextDocument().getUri();
             var a=new Diagnostic(new Range(new Position(0,0),new Position(0,1)),"fixture error");
@@ -119,7 +146,14 @@ public final class CrashLspFixture implements LanguageServer, TextDocumentServic
             System.out.close();
             return new CompletableFuture<>();
         }
-        if (text.contains("slowResponse")) return new CompletableFuture<>();
+        if (text.contains("slowResponse")) {
+            var pending=new CompletableFuture<Either<List<CompletionItem>,CompletionList>>();
+            if(mode.equals("completionCancellation")){
+                event("start:"+text);
+                pending.whenComplete((value,error)->{if(pending.isCancelled())event("cancel:"+text);});
+            }
+            return pending;
+        }
         return CompletableFuture.completedFuture(Either.forLeft(List.of(
                 new CompletionItem("launch"+launch),
                 new CompletionItem("docs:"+String.join("|",new TreeSet<>(docs.values()))))));

@@ -5,6 +5,8 @@ import java.awt.*;
 import static ch.framedev.config.InterfaceScale.px;
 
 /** Git-specific split: preserve manual ratios while reserving room for diff controls and real content. */
+// Runtime-only Swing component; Frame persists data, not the live component graph.
+@SuppressWarnings("serial")
 final class GitDockSplit extends JSplitPane {
     private final JComponent changes,diff;
     private final GitToolbar diffToolbar;

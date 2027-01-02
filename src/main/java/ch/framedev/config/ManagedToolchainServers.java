@@ -70,7 +70,7 @@ public final class ManagedToolchainServers {
             if (previous == null && external(declared) != null) return false;
             Path base = base(id);
             Files.createDirectories(base);
-            Path stage = Files.createTempDirectory(base, "server-");
+            Path stage = createStage(base, id);
             String pin;
             try {
                 pin = switch (id) {
@@ -101,6 +101,17 @@ public final class ManagedToolchainServers {
         }
     }
 
+    /** RubyGems on Windows still uses APIs with a 260-character path limit.
+     * Allocate a compact, atomically created stage, preserving existing active pointers. */
+    static Path createStage(Path base, String id) throws IOException {
+        if (!WINDOWS || !id.equals("ruby")) return Files.createTempDirectory(base, "server-");
+        for (int attempt = 0; attempt < 32; attempt++) {
+            String token = UUID.randomUUID().toString().substring(0, 8);
+            try { return Files.createDirectory(base.resolve("server-" + token)); }
+            catch (FileAlreadyExistsException collision) { /* retry without replacing existing data */ }
+        }
+        throw new IOException("Could not allocate an isolated Ruby server directory");
+    }
     private static boolean same(Path previous, String pin) {
         try { return previous != null && Files.readString(previous.resolve("version")).strip().equals(pin); }
         catch (IOException ignored) { return false; }
@@ -332,7 +343,7 @@ public final class ManagedToolchainServers {
             throw new IOException("Ruby LSP requires Ruby 3.0 or later. Found " + version);
         String pin = "ruby-lsp-" + RUBY_LSP + "-ruby-" + version + "-launcher3";
         if (same(previous, pin)) return null;
-        Path gems = stage.resolve("gems"), bin = stage.resolve("bin");
+        Path gems = stage.resolve(WINDOWS ? "g" : "gems"), bin = stage.resolve("bin");
         Files.createDirectories(gems); Files.createDirectories(bin);
         var portableArtifact = rubyArtifact(ManagedToolDownloads.os(), ManagedToolDownloads.arch());
         Path verifiedPortable = portableArtifact == null ? null : ManagedToolDownloads.available(portableArtifact, ManagedToolDownloads.toolsRoot().resolve("ruby"));
@@ -359,7 +370,8 @@ public final class ManagedToolchainServers {
             ManagedToolDownloads.fetchPinned("https://rubygems.org/downloads/" + protocol.getFileName(), RUBY_PROTOCOL_SHA, protocol);
             // Protocol gem has no runtime dependencies; other requirements are verified above.
             for (Path local : List.of(protocol, packageFile)) {
-                var install = new ArrayList<>(gemCommand);
+                DownloadProgress.phase("Installing Ruby gems (total size unknown)...");
+            var install = new ArrayList<>(gemCommand);
                 install.addAll(List.of("install", local.toString(), "--norc", "--local", "--ignore-dependencies",
                         "--install-dir", gems.toString(), "--bindir", bin.toString(), "--no-document"));
                 run(stage, install, gemEnv, 60);
@@ -368,6 +380,7 @@ public final class ManagedToolchainServers {
             run(stage, List.of(ruby.toString(), "-rrubygems", "-e",
                     "gem 'ruby-lsp', '" + RUBY_LSP + "'; require 'language_server/protocol'"), gemEnv, 30);
         } else {
+            DownloadProgress.phase("Installing Ruby gems (total size unknown)...");
             var install = new ArrayList<>(gemCommand);
             install.addAll(List.of("install", packageFile.toString(), "--norc", "--install-dir", gems.toString(),
                     "--bindir", bin.toString(), "--no-document", "--minimal-deps", "--clear-sources", "--source", "https://rubygems.org"));
@@ -408,6 +421,7 @@ public final class ManagedToolchainServers {
             Path sibling = swift.toRealPath().getParent().resolve("sourcekit-lsp" + (WINDOWS ? ".exe" : ""));
             if (Files.isExecutable(sibling)) server = sibling;
         }
+        if (server == null && WINDOWS) server = WindowsSwiftSetup.findServer();
         if (server == null && Platform.MAC && external("xcrun") != null && external("xcode-select") != null) {
             try {
                 // xcode-select -p is read-only; do not invoke the xcrun shim if no developer tools are installed.
@@ -417,10 +431,11 @@ public final class ManagedToolchainServers {
                 if (located.isAbsolute() && Files.isExecutable(located)) server = located;
             } catch (Exception ignored) {}
         }
-        if (server == null) throw new IOException("SourceKit-LSP comes with the Swift toolchain. Install Swift from https://www.swift.org/install/ (macOS: Xcode command line tools), then retry. Frame never silently installs system SDKs.");
+        if (server == null) throw new IOException("SourceKit-LSP comes with the Swift toolchain. Install Swift from https://www.swift.org/install/ (macOS: Xcode command line tools), then retry. On Windows use Install in the Language Server Manager to provision the SDK through WinGet.");
         String pin = "sourcekit-" + server + "-" + Files.getLastModifiedTime(server).toMillis();
         if (same(previous, pin)) return null;
         launcher(stage, "sourcekit-lsp", List.of(server.toString()), Map.of(), server.getParent(), List.of(server));
+        if(WINDOWS)run(stage,List.of(script(stage,"sourcekit-lsp").toString(),"--help"),Map.of(),30);
         return pin;
     }
 

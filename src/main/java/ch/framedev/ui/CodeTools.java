@@ -6,7 +6,6 @@ import ch.framedev.config.Platform;
 import ch.framedev.editor.DocumentTab;
 import ch.framedev.editor.SourceFormatter;
 
-import com.google.gson.*;
 
 import org.eclipse.lsp4j.*;
 import org.eclipse.lsp4j.services.TextDocumentService;
@@ -27,10 +26,13 @@ import javax.swing.Timer;
 final class CodeTools {
     private final Editor e;
     private final Map<DocumentTab, Feedback> feedback = new LinkedHashMap<>();
-    private record Problem(DocumentTab document, Diagnostic issue, Feedback owner) {
+    private record Problem(DocumentTab document, Path file, Diagnostic issue, Feedback owner) {
+        Problem(DocumentTab document,Diagnostic issue,Feedback owner){this(document,document.path,issue,owner);}
         boolean header(){return issue==null;}
+        boolean closedFile(){return document==null;}
+        String title(){return closedFile()?file.toString():document.title();}
         public String toString(){
-            if(header()) return document.title();
+            if(header()) return title();
             var p=issue.getRange().getStart();
             return "    "+Objects.toString(issue.getSeverity(),"Problem")+"  L"+(p.getLine()+1)+":"+(p.getCharacter()+1)
                     +"  "+issue.getMessage().replace('\n', ' ')+(issue.getSource()==null?"":"  ["+issue.getSource()+"]");
@@ -41,7 +43,7 @@ final class CodeTools {
         @Override protected void paintComponent(java.awt.Graphics graphics){
             super.paintComponent(graphics);
             if(getModel().getSize()==0){
-                String message="No matching problems in open files";
+                String message="No matching reported problems";
                 graphics.setColor(DockStyle.muted(getBackground()));
                 var metrics=graphics.getFontMetrics();
                 graphics.drawString(message,Math.max(px(8),(getWidth()-metrics.stringWidth(message))/2),px(28));
@@ -56,6 +58,10 @@ final class CodeTools {
     private final JPanel problemControls = new JPanel(new java.awt.BorderLayout(4,4));
     private final javax.swing.Timer refreshProblems = new javax.swing.Timer(200,a -> {refreshCurrentProblems();});
     private DocumentTab lastProblemsDocument;
+    private Map<Path,List<Diagnostic>> workspaceSnapshot=Map.of();
+    private boolean workspaceTruncated;
+    private boolean inspectingJava;
+    private Path workspaceScopeInput,workspaceScopeReal;
     private final JScrollPane panel = new JScrollPane(problems);
 
     CodeTools(Editor e) {
@@ -77,7 +83,7 @@ final class CodeTools {
                 if(value instanceof Problem row){
                     setToolTipText(row.toString());setIconTextGap(px(6));
                     if(row.header()){
-                        setIcon(Glyph.file(row.document().title(),14));
+                        setIcon(Glyph.file(row.title(),14));
                         setFont(getFont().deriveFont(java.awt.Font.BOLD));
                     }else{
                         setIcon(new SeverityMark(row.issue().getSeverity(),getBackground()));
@@ -241,6 +247,10 @@ final class CodeTools {
         a.register("format", "Format document", this::format);
         a.register("formatWith", "Format document with...", () -> format(true));
         a.register("quickFix", "Quick fixes and imports…", this::fix);
+        a.register("parameterInfo", "Java: Parameter information", this::parameterInfo);
+        a.register("javaSymbolDocumentation", "Java: Symbol documentation", this::javaSymbolDocumentation);
+        a.register("inspectJavaProject", "Java: Inspect project", this::inspectJavaProject);
+        a.register("organizeJavaImports", "Java: Organize imports", this::organizeJavaImports);
         a.register(
                 "problems",
                 "Problems",
@@ -424,7 +434,8 @@ final class CodeTools {
         }
 
         void publish(List<Diagnostic> values) {
-            if (timer.isRunning() || feedback.get(d) != this || d.server==null) return;
+            if (feedback.get(d) != this || d.server==null || d.area.getDocument().getLength()>1_000_000
+                    || !d.server.diagnosticsMatch(d.area.getText())) return;
             issues = values.stream().filter(issue->issue!=null&&issue.getRange()!=null&&issue.getRange().getStart()!=null&&issue.getRange().getEnd()!=null&&issue.getMessage()!=null).limit(5000).toList();
             publishedRevision=d.revision;publishedEpoch=d.server==null?-1:d.server.connectionGeneration();publishedProject=e.selectedProjectDirectory();
             d.area.forceReparsing(this);
@@ -515,25 +526,70 @@ final class CodeTools {
         }
     }
 
+    private record WorkspaceProblems(Map<Path,List<Diagnostic>> issues,boolean truncated){}
+    private WorkspaceProblems collectWorkspaceProblems(){
+        var selected=e.selectedProjectDirectory();
+        if(!Objects.equals(selected,workspaceScopeInput)){
+            workspaceScopeInput=selected;workspaceScopeReal=null;
+            if(selected!=null)try{workspaceScopeReal=selected.toRealPath();}catch(IOException|SecurityException ignored){}
+        }
+        var root=workspaceScopeReal;
+        if(root==null)return new WorkspaceProblems(Map.of(),false);
+        var openPaths=new HashSet<Path>();
+        for(var d:feedback.keySet())if(d.path!=null)openPaths.add(d.path.toAbsolutePath().normalize());
+        var seen=new HashSet<Path>();
+        var combined=new TreeMap<Path,List<Diagnostic>>();
+        boolean truncated=false;
+        for(var d:feedback.keySet()){
+            if(d.server==null || !"java".equalsIgnoreCase(d.language) || d.path==null ||
+                    !d.path.startsWith(root) || !seen.add(d.server.workspaceRoot()))continue;
+            truncated|=d.server.workspaceProblemsTruncated();
+            for(var entry:d.server.workspaceProblems().entrySet()){
+                Path file=entry.getKey();
+                if(file.startsWith(root) && !openPaths.contains(file))combined.putIfAbsent(file,entry.getValue());
+            }
+        }
+        return new WorkspaceProblems(Collections.unmodifiableMap(combined),truncated);
+    }
     private void refreshCurrentProblems(){
+        var workspace=collectWorkspaceProblems();
+        if(!workspaceSnapshot.equals(workspace.issues()) || workspaceTruncated!=workspace.truncated()){update();return;}
         if(currentFile.isSelected()&&lastProblemsDocument!=e.current()){update();return;}
         for(int i=0;i<problems.getModel().getSize();i++){
             var row=problems.getModel().getElementAt(i);
             if(row.header()&&!currentProblemOrHeader(row)){update();return;}
         }
     }
-    private boolean currentProblemOrHeader(Problem row){return feedback.get(row.document())==row.owner()&&row.owner().valid();}
+    private boolean currentProblemOrHeader(Problem row){return row.closedFile()?workspaceSnapshot.containsKey(row.file()):feedback.get(row.document())==row.owner()&&row.owner().valid();}
     private boolean currentProblem(Problem row) {
-        return row!=null && !row.header() && feedback.get(row.document())==row.owner()
-                && row.owner().issues.contains(row.issue()) && row.owner().valid();
+        return row!=null && !row.header() && (row.closedFile()?workspaceSnapshot.getOrDefault(row.file(),List.of()).contains(row.issue()):feedback.get(row.document())==row.owner()
+                && row.owner().issues.contains(row.issue()) && row.owner().valid());
     }
     private void problemButtons(){
         boolean available=currentProblem(problems.getSelectedValue());
-        goProblem.setEnabled(available); fixProblem.setEnabled(available && !problems.getSelectedValue().document().readOnly());
+        goProblem.setEnabled(available); fixProblem.setEnabled(available && !problems.getSelectedValue().closedFile() && !problems.getSelectedValue().document().readOnly());
     }
     private void activateProblem(boolean quickFix){
         var row=problems.getSelectedValue();
         if(!currentProblem(row)){update();e.status.setText("Problem changed; wait for refreshed diagnostics");return;}
+        if(row.closedFile()){
+            var latest=collectWorkspaceProblems();
+            if(!latest.issues().getOrDefault(row.file(),List.of()).contains(row.issue()) || !Files.isRegularFile(row.file())){
+                update();e.status.setText("Project problem changed; inspect again");return;
+            }
+            if(quickFix){e.status.setText("Open the file first to request a fresh Quick Fix");return;}
+            try{
+                Path real=row.file().toRealPath();
+                if(!real.equals(row.file())){update();return;}
+                e.navigation.mark();e.open(real);
+                var opened=e.current();
+                if(opened!=null && real.equals(opened.path)){
+                    opened.area.setCaretPosition(offset(opened,row.issue().getRange().getStart()));
+                    opened.area.requestFocusInWindow();
+                }
+            }catch(IOException|IllegalArgumentException stale){e.status.setText("Project problem location changed");}
+            return;
+        }
         var d=row.document();
         try{
             int at=offset(d,row.issue().getRange().getStart());
@@ -543,6 +599,8 @@ final class CodeTools {
     }
     void update() {
         var hits = new ArrayList<Problem>();
+        var workspace=collectWorkspaceProblems();
+        workspaceSnapshot=workspace.issues();workspaceTruncated=workspace.truncated();
         var previous=problems.getSelectedValue();
         int total=0,shown=0;
         lastProblemsDocument=e.current();
@@ -565,9 +623,22 @@ final class CodeTools {
                     .thenComparingInt(p->p.issue().getRange().getStart().getLine()).thenComparingInt(p->p.issue().getRange().getStart().getCharacter()));
             hits.add(new Problem(d,null,f));hits.addAll(rows);shown+=rows.size();
         }
+        if(!currentFile.isSelected())for(var entry:workspaceSnapshot.entrySet()){
+            total+=entry.getValue().size();var rows=new ArrayList<Problem>();
+            for(var issue:entry.getValue()){
+                String level=Objects.toString(issue.getSeverity(),"Other");
+                if(!"All severities".equals(filter)&&!level.equals(filter))continue;
+                if(!(entry.getKey()+" "+issue.getMessage()+" "+Objects.toString(issue.getSource(),"")).toLowerCase(Locale.ROOT).contains(query))continue;
+                rows.add(new Problem(null,entry.getKey(),issue,null));
+            }
+            if(rows.isEmpty())continue;
+            rows.sort(Comparator.comparingInt((Problem p)->p.issue().getSeverity()==null?5:p.issue().getSeverity().getValue())
+                    .thenComparingInt(p->p.issue().getRange().getStart().getLine()).thenComparingInt(p->p.issue().getRange().getStart().getCharacter()));
+            hits.add(new Problem(null,entry.getKey(),null,null));hits.addAll(rows);shown+=rows.size();
+        }
         problems.setListData(hits.toArray(Problem[]::new));
         if(previous!=null&&hits.contains(previous))problems.setSelectedValue(previous,true);
-        problemCount.setText(shown+" of "+total+" problems in open files");
+        problemCount.setText(shown+" of "+total+" reported problems"+(workspaceTruncated?" (limit reached)":""));
         problemButtons();
     }
     private <T> void request(
@@ -624,7 +695,8 @@ final class CodeTools {
         for (String[] option : new String[][] {
             {"Go to Definition", "definition"}, {"Go to Declaration", "declaration"},
             {"Go to Type Definition", "typeDefinition"}, {"Go to Implementation", "implementation"},
-            {"Find All References", "references"}, {"Rename Symbol...", "renameSymbol"}, {"Quick Fix...", "quickFix"}
+            {"Find All References", "references"}, {"Rename Symbol...", "renameSymbol"}, {"Quick Fix...", "quickFix"},
+            {"Java: Parameter Information", "parameterInfo"}, {"Java: Symbol Documentation", "javaSymbolDocumentation"}, {"Java: Organize Imports", "organizeJavaImports"}, {"Java: Inspect Project", "inspectJavaProject"}
         }) {
             var item = new JMenuItem(option[0]);
             item.addActionListener(event -> { e.select(d); e.actions.get(option[1]).actionPerformed(event); });
@@ -932,22 +1004,161 @@ final class CodeTools {
                         SwingUtilities::invokeLater);
     }
 
+    private void inspectJavaProject(){
+        var d=e.current();var project=e.selectedProjectDirectory();
+        if(d==null || d.server==null || !"java".equalsIgnoreCase(d.language) || project==null)return;
+        if(inspectingJava){e.status.setText("Java project inspection already running");return;}
+        var server=d.server;
+        workspaceScopeInput=null; // refresh canonical root for an explicit new inspection
+        inspectingJava=true;
+        e.status.setText("Inspecting Java project using JDT LS...");
+        currentFile.setSelected(false);update();e.terminals.panel("Problems",panel);
+        server.inspectJavaWorkspace(d.area.getText()).whenCompleteAsync((result,error)->{
+            inspectingJava=false;
+            if(d.server!=server || !Objects.equals(project,e.selectedProjectDirectory()))return;
+            update();
+            if(error!=null){e.status.setText("Java project inspection failed; retry after server is ready");return;}
+            e.status.setText(switch(result){
+                case SUCCEED -> "Java inspection finished; showing reported diagnostics";
+                case WITH_ERROR -> "Java inspection found errors; see Problems";
+                case CANCELLED -> "Java inspection cancelled";
+                case FAILED -> "Java inspection failed";
+                case UNKNOWN -> "Java inspection returned an unknown status";
+            });
+        },SwingUtilities::invokeLater);
+    }
+
+    private void parameterInfo() {
+        var d = e.current();
+        if (d == null || !"java".equalsIgnoreCase(d.language)) return;
+        var p = position(d);
+        request(d, (service,id) -> service.signatureHelp(new SignatureHelpParams(id,p)), help -> {
+            if (e.current() != d || !p.equals(position(d))) return;
+            var labels = new StringJoiner("\n");
+            if (help.getSignatures() != null) {
+                int active = help.getActiveSignature() == null ? 0 : help.getActiveSignature();
+                for (int i = 0; i < help.getSignatures().size(); i++) {
+                    var info = help.getSignatures().get(i);
+                    if (info == null || info.getLabel() == null) continue;
+                    labels.add((i == active ? "> " : "  ") + info.getLabel());
+                    Integer parameter = info.getActiveParameter() == null ? help.getActiveParameter() : info.getActiveParameter();
+                    if (i == active && parameter != null && info.getParameters() != null
+                            && parameter >= 0 && parameter < info.getParameters().size()) {
+                        var label = info.getParameters().get(parameter).getLabel();
+                        if (label != null && label.isLeft()) labels.add("Active parameter: " + label.getLeft());
+                        else if (label != null && label.getRight() != null) {
+                            int start = label.getRight().getFirst(), end = label.getRight().getSecond();
+                            if (start >= 0 && end >= start && end <= info.getLabel().length())
+                                labels.add("Active parameter: " + info.getLabel().substring(start,end));
+                        }
+                    }
+                }
+            }
+            if (labels.length() == 0) { e.status.setText("No parameter information at caret"); return; }
+            var area = new JTextArea(labels.toString(), Math.min(12, labels.toString().split("\n").length+1), 56);
+            area.setName("javaSignatureInformation");
+            area.setEditable(false);
+            area.setLineWrap(true);
+            area.setWrapStyleWord(true);
+            area.setCaretPosition(0);
+            JOptionPane.showMessageDialog(e, new JScrollPane(area), "Java parameter information", JOptionPane.INFORMATION_MESSAGE);
+        });
+    }
+
+    // Accept the legacy LSP MarkedString response as well as current MarkupContent.
+    @SuppressWarnings("deprecation")
+    private void javaSymbolDocumentation() {
+        var d = e.current();
+        if (d == null || !"java".equalsIgnoreCase(d.language)) return;
+        var p = position(d);
+        request(d, (service,id) -> service.hover(new HoverParams(id,p)), hover -> {
+            if (e.current() != d || !p.equals(position(d))) return;
+            var content = hover.getContents();
+            if (content == null) { e.status.setText("No symbol documentation at caret"); return; }
+            var documentation = new StringJoiner("\n\n");
+            if (content.isRight() && content.getRight() != null) {
+                documentation.add(Objects.toString(content.getRight().getValue(),""));
+            } else if (content.isLeft() && content.getLeft() != null) {
+                for(var piece:content.getLeft()){
+                    if(piece==null)continue;
+                    if(piece.isLeft())documentation.add(Objects.toString(piece.getLeft(),""));
+                    else if(piece.getRight()!=null)documentation.add(Objects.toString(piece.getRight().getValue(),""));
+                }
+            }
+            if(documentation.toString().isBlank()){e.status.setText("No symbol documentation at caret");return;}
+            // Server content is displayed as plain text; never execute or load markup.
+            var area = new JTextArea(documentation.toString(), 16, 64);
+            area.setName("javaSymbolDocumentation");
+            area.setEditable(false);area.setLineWrap(true);area.setWrapStyleWord(true);area.setCaretPosition(0);
+            JOptionPane.showMessageDialog(e,new JScrollPane(area),"Java symbol documentation",JOptionPane.INFORMATION_MESSAGE);
+        });
+    }
+
+    /** Opt-in save and explicit paste only. Never apply multi-file or non-import changes automatically. */
+    void automaticOrganizeImports(DocumentTab d,Runnable afterApplied){
+        if(d==null||d.path==null||d.readOnly()||!"java".equalsIgnoreCase(d.language)||d.server==null)return;
+        var server=d.server;var revision=d.revision;var project=e.selectedProjectDirectory();var path=d.path;
+        if(server.connectionGeneration()<0){e.status.setText("Java server not ready; use Organize Imports manually");return;}
+        long epoch=server.connectionGeneration(),started=System.currentTimeMillis();
+        String original=d.area.getText();
+        Path scope;
+        try{scope=WorkspaceRefactor.scope(e,d);WorkspaceRefactor.checkedPath(scope,path.toUri().toString(),true);}
+        catch(IOException invalid){return;}
+        var snapshots=WorkspaceRefactor.snapshots(e,d);
+        var context=new CodeActionContext(List.of());context.setOnly(List.of("source.organizeImports"));context.setTriggerKind(CodeActionTriggerKind.Invoked);
+        var position=position(d);
+        server.query(original,(svc,id)->svc.codeAction(new CodeActionParams(id,new Range(position,position),context)).thenCompose(values->{
+            if(values==null)return CompletableFuture.completedFuture(null);
+            var choices=QuickFixPlanner.choices(values,List.of(),"source.organizeImports",server.supportsCodeActionResolve());
+            if(choices.size()!=1)return CompletableFuture.completedFuture(null);
+            var choice=choices.getFirst();
+            if(choice.edit()!=null)return CompletableFuture.completedFuture(choice.edit());
+            return svc.resolveCodeAction(choice.unresolved()).thenApply(resolved->QuickFixPlanner.textEdit(resolved,null));
+        }),8).whenCompleteAsync((edit,failure)->{
+            if(e.current()!=d||d.server!=server||d.revision!=revision||!Objects.equals(path,d.path)||
+                    !Objects.equals(project,e.selectedProjectDirectory())||server.connectionGeneration()!=epoch)return;
+            if(failure!=null||edit==null){e.status.setText("Java imports not changed; use Organize Imports manually");return;}
+            try{
+                var plan=WorkspaceRefactor.plan(scope,edit,snapshots,started);
+                if(plan.targets().isEmpty()&&plan.moves().isEmpty())return;
+                if(!plan.moves().isEmpty()||plan.targets().size()!=1||!plan.targets().getFirst().path().equals(path.toRealPath())||
+                        !JavaImportEdits.onlyImports(original,plan.targets().getFirst().after())){
+                    e.status.setText("Review Java import changes with Organize Imports");return;
+                }
+                WorkspaceRefactor.apply(e,plan,d);afterApplied.run();
+            }catch(IOException|RuntimeException unsafe){e.status.setText("Java import change not applied; use Organize Imports manually");}
+        },SwingUtilities::invokeLater);
+    }
+
+    private void organizeJavaImports() {
+        var d = e.current();
+        if (d == null || !"java".equalsIgnoreCase(d.language) || d.readOnly()) return;
+        var p = position(d);
+        fix(d, List.of(), new Range(p,p), "source.organizeImports");
+    }
+
     void fix() {
         var d = e.current();
         if (d == null || !feedback.containsKey(d)) return;
         var p = position(d);
-        var diagnostics =
-                (feedback.get(d).valid()?feedback.get(d).issues:List.<Diagnostic>of()).stream()
-                        .filter(
-                                i ->
-                                        i.getRange().getStart().getLine() <= p.getLine()
-                                                && i.getRange().getEnd().getLine() >= p.getLine())
-                        .toList();
-        var range = diagnostics.isEmpty() ? new Range(p, p) : diagnostics.getFirst().getRange();
-        fix(d, diagnostics, range);
+        var issues=feedback.get(d).valid()?feedback.get(d).issues:List.<Diagnostic>of();
+        Range selection=d.area.getSelectionStart()==d.area.getSelectionEnd()?null:
+                new Range(positionAt(d,d.area.getSelectionStart()),positionAt(d,d.area.getSelectionEnd()));
+        var target=QuickFixPlanner.at(issues,p,selection);
+        fix(d,target.diagnostics(),target.range());
+    }
+
+    private static Position positionAt(DocumentTab d,int offset){
+        var root=d.area.getDocument().getDefaultRootElement();
+        int line=root.getElementIndex(offset);
+        return new Position(line,offset-root.getElement(line).getStartOffset());
     }
 
     void fix(DocumentTab d, List<Diagnostic> diagnostics, Range range) {
+        fix(d, diagnostics, range, null);
+    }
+
+    private void fix(DocumentTab d, List<Diagnostic> diagnostics, Range range, String only) {
         if(d.path==null || d.readOnly() || d.server==null)return;
         var selectedProject=e.selectedProjectDirectory();
         Path scope;
@@ -960,34 +1171,23 @@ final class CodeTools {
         request(
                 d,
                 (s, id) -> {
-                    var response=s.codeAction(new CodeActionParams(id, range, new CodeActionContext(diagnostics)));
+                    var context = new CodeActionContext(diagnostics);
+                    context.setTriggerKind(CodeActionTriggerKind.Invoked);
+                    if (only != null) context.setOnly(List.of(only));
+                    var response=s.codeAction(new CodeActionParams(id, range, context));
                     return "python".equalsIgnoreCase(d.language)
                         ? response.handle((result,failure)->result==null?List.of():result)
                         : response;
                 },
                 values -> {
-                    var actions = new LinkedHashMap<String, WorkspaceEdit>();
+                    var actions = new LinkedHashMap<String, QuickFixPlanner.Choice>();
                     if ("python".equalsIgnoreCase(d.language)) {
                         try { for (var fix : ch.framedev.config.PythonPackageFixes.fixes(root, diagnostics)) packages.put(fix.title(), fix); }
                         catch (IOException failure) { e.notifyUser("Python requirements", failure.getMessage(), true); }
                     }
-                    for (var entry : values) {
-                        if(entry==null)continue;
-                        var action = entry.getRight();
-                        if(action!=null && action.getDisabled()!=null)continue;
-                        var command = entry.isLeft() ? entry.getLeft() : action==null?null:action.getCommand();
-                        if (action != null && action.getEdit() != null)
-                            actions.put(uniqueActionTitle(actions, action.getTitle()), action.getEdit());
-                        else if (command != null
-                                && "java.apply.workspaceEdit".equals(command.getCommand())
-                                && command.getArguments()!=null && !command.getArguments().isEmpty()) {
-                            var gson = new Gson();
-                            actions.put(
-                                    uniqueActionTitle(actions, command.getTitle()),
-                                    gson.fromJson(
-                                            gson.toJsonTree(command.getArguments().getFirst()),
-                                            WorkspaceEdit.class));
-                        }
+                    for(var choice:QuickFixPlanner.choices(values,diagnostics,only,d.server!=null&&d.server.supportsCodeActionResolve())){
+                        String title=(choice.preferred()?"[Recommended] ":"")+choice.title();
+                        actions.put(uniqueActionTitle(actions,title),choice);
                     }
                     for (String title : packages.keySet()) actions.putIfAbsent(title,null);
                     if (actions.isEmpty()) {
@@ -1010,19 +1210,38 @@ final class CodeTools {
                             && epoch == server.connectionGeneration() && revision == d.revision
                             && feedback.containsKey(d) && Objects.equals(selectedProject,e.selectedProjectDirectory())) {
                         if (actions.get(pick)==null && packages.containsKey(pick)) installPythonPackage(d,root,packages.get(pick));
-                        else try {
-                            var plan=WorkspaceRefactor.plan(scope,actions.get(pick),snapshots,startedAt);
-                            if(!plan.moves().isEmpty())throw new IOException("Quick Fix does not support resource changes");
-                            if(plan.targets().isEmpty()){e.status.setText("No changes");return;}
-                            if(!WorkspaceRefactor.preview(e,scope,plan,"Quick Fix: "+pick))return;
-                            if(server!=d.server || epoch!=server.connectionGeneration() || revision!=d.revision
-                                    || !feedback.containsKey(d) || !Objects.equals(selectedProject,e.selectedProjectDirectory()))
-                                throw new IOException("Document or project changed during Quick Fix");
-                            WorkspaceRefactor.apply(e,plan,d);
-                        } catch(Exception ex){e.error(ex);}
+                        else {
+                            var choice=actions.get(pick);
+                            if(choice==null)return;
+                            java.util.function.BooleanSupplier current=()->server==d.server && epoch==server.connectionGeneration()
+                                    && revision==d.revision && feedback.containsKey(d) && Objects.equals(selectedProject,e.selectedProjectDirectory());
+                            if(choice.edit()!=null)reviewQuickFix(d,scope,snapshots,startedAt,pick.toString(),choice.edit(),current);
+                            else if(choice.unresolved()!=null){
+                                // Resolve only the user's selected action, never execute an arbitrary command.
+                                request(d,(service,id)->service.resolveCodeAction(choice.unresolved()),resolved->{
+                                    if(!current.getAsBoolean()){e.status.setText("Document changed; retry Quick Fix");return;}
+                                    var edit=QuickFixPlanner.textEdit(resolved,null);
+                                    if(edit==null){e.status.setText("Selected Quick Fix has no applicable text edit");return;}
+                                    reviewQuickFix(d,scope,snapshots,startedAt,pick.toString(),edit,current);
+                                });
+                            }
+                        }
                     }
                     else if (pick != null) e.status.setText("Document or language server changed; retry Quick Fix");
                 });
+    }
+
+    private void reviewQuickFix(DocumentTab d,Path scope,Map<Path,WorkspaceRefactor.Snapshot> snapshots,long startedAt,
+                                String title,WorkspaceEdit edit,java.util.function.BooleanSupplier current){
+        try{
+            if(!current.getAsBoolean())throw new IOException("Document or project changed during Quick Fix");
+            var plan=WorkspaceRefactor.plan(scope,edit,snapshots,startedAt);
+            if(!plan.moves().isEmpty())throw new IOException("Quick Fix does not support resource changes");
+            if(plan.targets().isEmpty()){e.status.setText("No changes");return;}
+            if(!WorkspaceRefactor.preview(e,scope,plan,"Quick Fix: "+title))return;
+            if(!current.getAsBoolean())throw new IOException("Document or project changed during Quick Fix");
+            WorkspaceRefactor.apply(e,plan,d);
+        }catch(Exception ex){e.error(ex);}
     }
 
     private boolean installingPython;
@@ -1062,7 +1281,7 @@ final class CodeTools {
             });
         });
     }
-    static String uniqueActionTitle(Map<String, WorkspaceEdit> actions, String title) {
+    static String uniqueActionTitle(Map<String, ?> actions, String title) {
         String result = title;
         for (int index = 2; actions.containsKey(result); index++) result = title + " (" + index + ")";
         return result;

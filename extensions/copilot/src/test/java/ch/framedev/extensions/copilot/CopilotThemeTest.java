@@ -52,25 +52,33 @@ class CopilotThemeTest {
         try{
             edt(()->{
                 theme("ShadesOfPurple").install();var panel=new CopilotPanel(context,provider);panelRef.set(panel);
-                var frame=new JFrame("Synthetic Copilot theme check");frameRef.set(frame);frame.setContentPane(panel);frame.setAutoRequestFocus(false);frame.setFocusableWindowState(false);frame.setSize(445,800);frame.addNotify();frame.validate();assertFalse(frame.isShowing());
+                var frame=new JFrame("Synthetic Copilot theme check");frameRef.set(frame);
+                // A tool pane has no top-level title bar. Keep a native peer for
+                // fonts/layout, but do not let platform decorations consume dock space.
+                frame.setUndecorated(true);frame.getRootPane().setWindowDecorationStyle(JRootPane.NONE);
+                frame.setContentPane(panel);frame.setAutoRequestFocus(false);frame.setFocusableWindowState(false);frame.setSize(445,800);frame.addNotify();frame.validate();assertFalse(frame.isShowing());
                 var transcript=find(panel,AssistantTranscript.class);
                 transcript.begin("Inspect fixture");transcript.appendAnswer("**Sample response**\n\n| Check | Status |\n| --- | --- |\n| Read | Ready |\n\n```java\nint sample=1;\n```");transcript.flush();return null;
             });
             for(String name:THEMES){
                 Theme current=theme(name);edt(()->{current.install();SwingUtilities.updateComponentTreeUI(panelRef.get());current.paintToolPanel(panelRef.get());return null;});
-                edt(()->{
-                    frameRef.get().setSize(445,800);frameRef.get().validate();inspect(panelRef.get(),name);
-                    if(name.equals("Light")||name.equals("ShadesOfPurple")){
-                        capture(frameRef.get().getRootPane(),name+"-Copilot");
-                        frameRef.get().setSize(320,800);frameRef.get().validate();inspect(panelRef.get(),name+"/narrow");
-                        assertControlBounds(panelRef.get(),name);capture(frameRef.get().getRootPane(),name+"-Copilot-narrow");
-                    }
-                    for(Dimension size:List.of(new Dimension(275,386),new Dimension(320,440))){
-                        frameRef.get().setSize(size);frameRef.get().validate();
+                atSize(frameRef.get(),new Dimension(445,800),()->{
+                    inspect(panelRef.get(),name);
+                    if(name.equals("Light")||name.equals("ShadesOfPurple"))capture(frameRef.get().getRootPane(),name+"-Copilot");
+                    return null;
+                });
+                if(name.equals("Light")||name.equals("ShadesOfPurple")){
+                    atSize(frameRef.get(),new Dimension(320,800),()->{
+                        inspect(panelRef.get(),name+"/narrow");assertControlBounds(panelRef.get(),name);
+                        capture(frameRef.get().getRootPane(),name+"-Copilot-narrow");return null;
+                    });
+                }
+                for(Dimension size:List.of(new Dimension(275,386),new Dimension(320,440))){
+                    atSize(frameRef.get(),size,()->{
                         var scroll=find(panelRef.get(),JScrollPane.class,s->"copilotDockScroll".equals(s.getName()));
                         assertNotNull(scroll);scroll.getViewport().doLayout();frameRef.get().validate();scroll.getViewport().setViewPosition(new Point());
                         var view=scroll.getViewport().getView();
-                        assertTrue(view.getHeight()>scroll.getViewport().getExtentSize().height,name+" short dock must scroll");
+                        assertTrue(view.getHeight()>scroll.getViewport().getExtentSize().height,()->name+" short dock must scroll; requested="+size+" frame="+frameRef.get().getSize()+" root="+frameRef.get().getRootPane().getSize()+" panel="+panelRef.get().getSize()+" scroll="+scroll.getSize()+" extent="+scroll.getViewport().getExtentSize()+" view="+view.getSize()+" pref="+view.getPreferredSize());
                         assertControlBounds(panelRef.get(),name+" "+size);inspect(panelRef.get(),name+" "+size);
                         for(String text:List.of("Sign in","Sign out","New chat","History","Check connection","Open GitHub","Privacy","Refresh models","Select files","Send","Stop","Review changes","Discard"))
                             reveal(scroll,find(panelRef.get(),JButton.class,b->text.equals(b.getText())),name+" "+size+" "+text);
@@ -81,11 +89,52 @@ class CopilotThemeTest {
                             var extent=scroll.getViewport().getExtentSize();scroll.getViewport().setViewPosition(new Point(0,view.getHeight()-extent.height));
                             capture(frameRef.get().getRootPane(),name+"-Copilot-short-bottom");
                         }
-                    }
-                    return null;
-                });
+                        return null;
+                    });
+                }
             }
         }finally{edt(()->{if(panelRef.get()!=null)panelRef.get().close();if(frameRef.get()!=null)frameRef.get().dispose();return null;});}
+    }
+    /** Native hidden-window geometry can lag an EDT setSize (especially Cocoa).
+     * Verify the requested frame AND content bounds before running the assertions once.
+     * Never retry a failed scrolling, contrast, sizing or control-reachability assertion. */
+    private static void atSize(JFrame frame,Dimension requested,Callable<Void> inspect)throws Exception{
+        // Tall snapshots may run on a small CI desktop. Choose the actual
+        // available work area before resizing, not a tolerance on failed
+        // geometry. The two short-dock sizes remain exact on every platform.
+        Dimension size=edt(()->{
+            int height=GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds().height;
+            if(requested.height==800&&height<800){
+                assertTrue(height>440,"Native desktop is too small for the tall dock fixture: "+height);
+                System.out.println("Tall Copilot dock uses native work-area height "+height+" rather than 800");
+                return new Dimension(requested.width,height);
+            }
+            return new Dimension(requested);
+        });
+        edt(()->{frame.getRootPane().setWindowDecorationStyle(JRootPane.NONE);frame.setSize(size);frame.validate();return null;});
+        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+        int stable=0;
+        while(System.nanoTime()<deadline){
+            boolean ready=edt(()->{
+                if(!frame.getSize().equals(size)){frame.setSize(size);frame.validate();return false;}
+                frame.validate();
+                var insets=frame.getInsets();
+                var expected=new Dimension(size.width-insets.left-insets.right,size.height-insets.top-insets.bottom);
+                return frame.getRootPane().getSize().equals(expected)&&frame.getContentPane().getSize().equals(expected);
+            });
+            stable=ready?stable+1:0;
+            if(stable>=2 && edt(()->{
+                var insets=frame.getInsets();
+                var expected=new Dimension(size.width-insets.left-insets.right,size.height-insets.top-insets.bottom);
+                if(!frame.getSize().equals(size)||!frame.getRootPane().getSize().equals(expected)
+                        ||!frame.getContentPane().getSize().equals(expected))return false;
+                inspect.call();
+                return true;
+            }))return;
+            Thread.sleep(25);
+        }
+        fail(edt(()->"Native resize did not establish fixture bounds: requested="+size+" frame="+frame.getSize()
+                +" root="+frame.getRootPane().getSize()+" content="+frame.getContentPane().getSize()));
     }
     private static void assertControlBounds(Component c,String scope){
         if(!c.isVisible())return;

@@ -9,6 +9,8 @@ import java.awt.*;
 
 import javax.swing.*;
 
+// Runtime-only Swing component; Frame persists data, not the live component graph.
+@SuppressWarnings("serial")
 final class ThemePicker extends JComboBox<String> {
     ThemePicker(Config config) {
         super(config.themes.keySet().toArray(String[]::new));

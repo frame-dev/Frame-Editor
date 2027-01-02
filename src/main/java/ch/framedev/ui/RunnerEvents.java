@@ -16,6 +16,17 @@ final class RunnerEvents {
     private volatile boolean stopped;
     private boolean finished, readEnded, exitObserved, launched, stopRequested;
     private Integer exitCode;
+    private ProjectRunner.Phase phase=ProjectRunner.Phase.PREPARING;
+    synchronized String diagnosticState(){
+        return switch(phase){
+            case FAILED -> "Failed to start";
+            case FINISHED -> exitCode==null?"Finished":(exitCode==0?"Finished successfully":"Exited with code "+exitCode);
+            case CANCELLED -> "Cancelled";
+            case STOP_REQUESTED -> "Stopping";
+            case STARTED, OUTPUT -> "Running";
+            default -> "Preparing";
+        };
+    }
     RunnerEvents(ProjectRunner runner,ProjectRunner.Request request,Consumer<List<ProjectRunner.Diagnostic>> diagnostics){
         this.runner=runner;this.request=request;this.diagnostics=diagnostics;
         dispatcher=Thread.ofVirtual().unstarted(this::dispatch);
@@ -37,6 +48,7 @@ final class RunnerEvents {
     }
     synchronized void event(ProjectRunner.Phase phase,String text,Integer code){
         if(stopped||finished)return;
+        if(phase!=ProjectRunner.Phase.OUTPUT)this.phase=phase;
         var value=new ProjectRunner.Event(request,phase,text,code);
         if(phase==ProjectRunner.Phase.OUTPUT){queue.offer(value);return;}
         while(!queue.offer(value)){var oldestOutput=queue.stream().filter(e->e.phase()==ProjectRunner.Phase.OUTPUT).findFirst().orElse(null);if(oldestOutput!=null)queue.remove(oldestOutput);else queue.poll();}

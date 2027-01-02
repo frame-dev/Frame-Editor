@@ -39,13 +39,16 @@ class ExtensionExampleJarLifecycleTest {
         Path directory=Files.createDirectories(Yaml.HOME.resolve("extensions"));
         Path hello=compileExample(work,"hello-extension",directory.resolve("example-hello.jar"));
         Path runner=compileExample(work,"runner-extension",directory.resolve("example-runner.jar"));
+        Path python=compileModule(work,"official-python",Path.of("extensions","python","src/main"),directory.resolve("frame-python-lsp.jar"));
         Path file=Files.writeString(work.resolve("example.hello"),"greet");
         FutureTask<Void> task=new FutureTask<>(()->{
             var editor=new Editor(new String[0]);
             try{
                 var field=Editor.class.getDeclaredField("extensions");field.setAccessible(true);var host=(ExtensionHost)field.get(editor);
                 editor.open(file);String baseline=editor.current().language;
-                host.enableExtension(hello.getFileName().toString());host.enableExtension(runner.getFileName().toString());
+                host.enableExtension(hello.getFileName().toString());host.enableExtension(runner.getFileName().toString());host.enableExtension(python.getFileName().toString());
+                assertEquals("Enabled",host.extensionStatus(python.getFileName().toString()));
+                assertFalse(editor.extensionRunners("python").isEmpty());
                 assertEquals("Enabled",host.extensionStatus(hello.getFileName().toString()));
                 assertEquals("Enabled",host.extensionStatus(runner.getFileName().toString()));
                 assertEquals("HelloScript",editor.current().language);
@@ -62,18 +65,22 @@ class ExtensionExampleJarLifecycleTest {
                 String dirty=editor.current().area.getText();
                 host.createProfile("No example JARs",false);
                 assertFalse(editor.actions.containsKey(action));assertTrue(editor.extensionRunners("lua").isEmpty());
+                assertTrue(editor.extensionRunners("python").isEmpty());
                 assertEquals(baseline,editor.current().language);assertEquals(dirty,editor.current().area.getText());
                 assertTrue(editor.current().dirty);
                 host.selectProfile("Default");
                 assertEquals("HelloScript",editor.current().language);assertTrue(editor.actions.containsKey(action));
                 assertEquals(1,editor.extensionRunners("lua").size());
+                assertFalse(editor.extensionRunners("python").isEmpty());
                 host.disableExtension(hello.getFileName().toString());host.disableExtension(runner.getFileName().toString());
                 assertFalse(editor.actions.containsKey(action));assertTrue(editor.extensionRunners("lua").isEmpty());
                 assertEquals(baseline,editor.current().language);assertEquals(dirty,editor.current().area.getText());
+                assertFalse(editor.extensionRunners("python").isEmpty(),"Removing custom examples must not unload an official adapter");
+                host.disableExtension(python.getFileName().toString());assertTrue(editor.extensionRunners("python").isEmpty());
                 host.enableExtension(hello.getFileName().toString());
                 assertTrue(editor.actions.containsKey(action));assertEquals("HelloScript",editor.current().language);
-                host.uninstallExtension(hello.getFileName().toString());host.uninstallExtension(runner.getFileName().toString());
-                assertFalse(Files.exists(hello));assertFalse(Files.exists(runner));
+                host.uninstallExtension(hello.getFileName().toString());host.uninstallExtension(runner.getFileName().toString());host.uninstallExtension(python.getFileName().toString());
+                assertFalse(Files.exists(hello));assertFalse(Files.exists(runner));assertFalse(Files.exists(python));
                 assertFalse(editor.actions.containsKey(action));assertTrue(editor.extensionRunners("lua").isEmpty());
                 assertEquals(dirty,editor.current().area.getText());
             }finally{editor.dispose();}
@@ -140,7 +147,10 @@ class ExtensionExampleJarLifecycleTest {
         SwingUtilities.invokeAndWait(task);task.get();
     }
     private static Path compileExample(Path work,String module,Path jar)throws Exception{
-        Path base=Path.of("examples",module,"src/main"),classes=Files.createDirectory(work.resolve(module+"-classes"));
+        return compileModule(work,module,Path.of("examples",module,"src/main"),jar);
+    }
+    private static Path compileModule(Path work,String module,Path base,Path jar)throws Exception{
+        Path classes=Files.createDirectory(work.resolve(module+"-classes"));
         assertTrue(Files.isDirectory(base.resolve("java")),"Example source must be present");
         var args=new ArrayList<>(List.of("--release","25","-cp",System.getProperty("java.class.path"),"-d",classes.toString()));
         try(var sources=Files.walk(base.resolve("java"))){

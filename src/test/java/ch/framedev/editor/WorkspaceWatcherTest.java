@@ -31,6 +31,19 @@ class WorkspaceWatcherTest {
         assertEquals(before,WorkspaceWatcher.monitorCount());
     }
 
+    @Test void repeatedWorkspaceTransitionsReleaseEveryMonitor(@TempDir Path root)throws Exception{
+        int before=WorkspaceWatcher.monitorCount();
+        for(int n=0;n<5;n++){
+            Path project=Files.createDirectory(root.resolve("project-"+n));
+            var events=new LinkedBlockingQueue<WorkspaceChanges.Change>();
+            try(var lease=WorkspaceChanges.subscribe(project,events::add)){
+                assertTrue(lease.ready().get(5,TimeUnit.SECONDS));
+                assertEquals(before+1,WorkspaceWatcher.monitorCount());
+            }
+            assertEquals(before,WorkspaceWatcher.monitorCount(),"Closed project must not retain its monitor");
+        }
+    }
+
     @Test void deletingKnownDirectoryInvalidatesWithoutPretendingCoverageFailed(@TempDir Path root)throws Exception{
         Path dir=Files.createDirectory(root.resolve("src"));
         Path source=Files.writeString(dir.resolve("Old.java"),"class Old {}");

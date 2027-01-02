@@ -23,6 +23,8 @@ import java.util.*;
 import javax.swing.*;
 import javax.swing.event.*;
 
+// Runtime-only Swing component; Frame persists data, not the live component graph.
+@SuppressWarnings("serial")
 public class Editor extends JFrame {
     final Actions actions = new Actions();
     final JTabbedPane tabs = new JTabbedPane();
@@ -32,6 +34,7 @@ public class Editor extends JFrame {
     final JLabel lspStatus = new JLabel();
     final JLabel toolSetupStatus = new JLabel();
     private final Map<Object,String> pendingTools = new LinkedHashMap<>();
+    private final Map<Object,String> toolProgress = new LinkedHashMap<>();
     final JLabel projectUpdateStatus = new JLabel();
     private final MemoryIndicator memory = new MemoryIndicator(this);
     private final javax.swing.Timer projectStatusTimer = new javax.swing.Timer(6000, e -> projectUpdateStatus.setVisible(false));
@@ -115,8 +118,8 @@ public class Editor extends JFrame {
         indentation.setFocusable(true);
         indentation.setToolTipText("Change indentation for this language");
         indentation.addActionListener(event -> indentationMenu());
-        servers.listenFailures(f -> notifyUser("Language server: " + f.server(), f.detail() +
-                (f.retrying() ? " – reconnecting automatically" : " – automatic recovery stopped"), !f.retrying()));
+        servers.listenFailures(f -> notifyUser("Language server: " + f.server(), RecoveryMessage.describe(f.detail()) +
+                (f.retrying() ? " – reconnecting automatically" : " – automatic recovery stopped"), !f.retrying(), "Manage servers", () -> ServerManager.show(this)));
         terminals = new TerminalDock(this);
         explorer = new Explorer(this);
         workspace.setResizeWeight(1);
@@ -220,6 +223,7 @@ public class Editor extends JFrame {
         if(!available){
             cancelInteractiveOpens();
             selectedProject=null;
+            navigation.resetOutlineCache();
             project.closeSearch();
             sessions.changed();
             extensions.workspaceChanged();
@@ -244,6 +248,7 @@ public class Editor extends JFrame {
         actions.get("backToProject").setEnabled(false);
         explorer.showFolder(path, this::openInteractive);
         selectedProject=explorer.directory();
+        navigation.resetOutlineCache();
         project.searchProjectChanged(selectedProject);
         tests.close();
         sessions.remember(selectedProject);
@@ -264,6 +269,13 @@ public class Editor extends JFrame {
         debugger.register();
         tests.register();
         notifications.register();
+        actions.register("diagnostics", "Diagnostics and status", () -> DiagnosticsView.show(this));
+        actions.register("focusEditor","Focus editor",()->{var doc=current();if(doc!=null)doc.area.requestFocusInWindow();});
+        actions.register("focusExplorer","Focus project Explorer",()->{
+            if(explorer.directory()==null){status.setText("Open a project folder first.");return;}
+            if(!visible){visible=true;layoutPanels();}
+            explorer.focusTree();
+        });
         actions.register("extensions", "Extensions", extensions::show);
         actions.register("recent", "Recent projects…", sessions::choose);
         actions.register("new", "New", () -> open(null));
@@ -302,7 +314,11 @@ public class Editor extends JFrame {
         actions.register("run", "Run", this::runFile);
         actions.register("stopRun", "Stop selected run", () -> { if(!projectRunners.stopPending()) terminals.stopSelected(); });
         actions.get("stopRun").setEnabled(false);
-        actions.register("save", "Save", () -> save(current(), false));
+        actions.register("save", "Save", () -> {
+            var d=current();if(d==null)return;
+            if(save(d,false)&&config.settings.flag("javaOrganizeImportsOnSave"))
+                code.automaticOrganizeImports(d,()->save(d,false));
+        });
         actions.register("saveAs", "Save as…", () -> save(current(), true));
         actions.register(
                 "close",
@@ -321,6 +337,10 @@ public class Editor extends JFrame {
         actions.register("cut", "Cut", () -> current().area.cut());
         actions.register("copy", "Copy", () -> current().area.copy());
         actions.register("paste", "Paste", () -> current().area.paste());
+        actions.register("pasteOrganizeImports","Java: Paste and organize imports",()->{
+            var d=current();if(d==null||d.readOnly())return;
+            pasteAndOrganize(d,d.area::paste);
+        });
         actions.register("selectAll", "Select all", () -> current().area.selectAll());
         actions.register(
                 "complete", "Code completion", () -> current().completion.showSuggestions());
@@ -425,6 +445,7 @@ public class Editor extends JFrame {
             SwingUtilities.invokeLater(() -> error(e));
         }
         servers.close();
+        navigation.resetOutlineCache();
         extensions.applyLanguages();
         queueEnabledLanguageServers();
         detectedLanguages.clear(); checkingLanguages.clear(); languagePrompts.clear();
@@ -477,7 +498,8 @@ public class Editor extends JFrame {
             location.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, px(12)));
             status.setFont(location.getFont());
             strip.add(location);
-            var right=Box.createHorizontalBox(); languageSupport.setFocusable(false);right.add(languageSupport);lspStatus.setFont(location.getFont());projectUpdateStatus.setFont(location.getFont());right.add(projectUpdateStatus);toolSetupStatus.setFont(location.getFont());right.add(toolSetupStatus);right.add(lspStatus);right.add(memory);right.add(status);right.add(indentation);right.add(notifications.button());strip.add(right,BorderLayout.EAST);
+            var right=Box.createHorizontalBox(); languageSupport.setFocusable(true);languageSupport.setName("languageSupportAction");languageSupport.getAccessibleContext().setAccessibleName("Configure language support");right.add(languageSupport);lspStatus.setFont(location.getFont());projectUpdateStatus.setFont(location.getFont());right.add(projectUpdateStatus);toolSetupStatus.setFont(location.getFont());right.add(toolSetupStatus);right.add(lspStatus);right.add(memory);right.add(status);right.add(indentation);
+            var diagnosticButton=new JButton("Diagnostics");diagnosticButton.setName("diagnosticsButton");diagnosticButton.setToolTipText("Open diagnostics and status");diagnosticButton.putClientProperty("JButton.buttonType","toolBarButton");diagnosticButton.addActionListener(event->DiagnosticsView.show(this));right.add(diagnosticButton);right.add(notifications.button());strip.add(right,BorderLayout.EAST);
             root.add(strip, BorderLayout.SOUTH);
         }
         refreshToolSetupStatus();
@@ -665,9 +687,9 @@ public class Editor extends JFrame {
                 d.server);
         code.attach(d);
         if (d.server != null) d.server.listenProgress(progress -> {
-            if (current() == d) showLspStatus(d.server == null ? "" : d.server.serverName() + ": " + progress);
+            if (current() == d) showLspStatus(d.server == null ? "" : d.server.serverName() + ": " + RecoveryMessage.progress(progress));
             if (progress.startsWith("Interpreter needs attention:") && pythonInterpreterWarnings.add(progress))
-                notifyUser("Python interpreter", progress, true, "Select interpreter", () -> ServerManager.show(this,"python"));
+                notifyUser("Python interpreter", RecoveryMessage.describe(progress), true, "Select interpreter", () -> ServerManager.show(this,"python"));
         });
         views.style(d);
         d.area.setLineWrap(wrap);
@@ -870,10 +892,15 @@ public class Editor extends JFrame {
         actions.get("run")
                 .setEnabled(
                         projectRunners.hasProjectSelection() || d != null && !d.readOnly() && (d.path == null || !config.runners.forFile(d.path).isEmpty() || projectRunners.supports(ch.framedev.extensions.ProjectRunner.Mode.RUN,d)));
-        if (d != null) for (String action : java.util.List.of("save","saveAs","undo","redo","cut","paste","format","formatWith","duplicate","complete","quickFix","renameSymbol","replace"))
+        if (d != null) for (String action : java.util.List.of("save","saveAs","undo","redo","cut","paste","pasteOrganizeImports","format","formatWith","duplicate","complete","quickFix","renameSymbol","replace"))
             if (actions.containsKey(action)) actions.get(action).setEnabled(!d.readOnly());
+        boolean javaServer = d != null && "java".equalsIgnoreCase(d.language) && d.server != null;
+        actions.get("parameterInfo").setEnabled(javaServer);
+        actions.get("javaSymbolDocumentation").setEnabled(javaServer);
+        actions.get("inspectJavaProject").setEnabled(javaServer && selectedProjectDirectory()!=null);
+        actions.get("organizeJavaImports").setEnabled(javaServer && !d.readOnly());
         suggestLanguage(d);
-        showLspStatus(d == null || d.server == null ? "" : d.server.serverName() + ": " + d.server.progress());
+        showLspStatus(d == null || d.server == null ? "" : d.server.serverName() + ": " + RecoveryMessage.progress(d.server.progress()));
         updateIndentationStatus(d);
         if (d == null) return;
         String name = d.readOnly() ? d.title() : d.path == null ? "Untitled" : d.path.getFileName().toString();
@@ -918,16 +945,27 @@ public class Editor extends JFrame {
     }
     void toolSetupFinished(Object key) {
         pendingTools.remove(key);
+        toolProgress.remove(key);
         refreshToolSetupStatus();
+    }
+    void toolSetupProgress(Object key, String detail) {
+        SwingUtilities.invokeLater(() -> {
+            if (!pendingTools.containsKey(key)) return;
+            toolProgress.put(key, detail);
+            refreshToolSetupStatus();
+        });
     }
     private void refreshToolSetupStatus() {
         toolSetupStatus.setName("extensionSetupStatus");
         toolSetupStatus.setVisible(!pendingTools.isEmpty());
-        String first = pendingTools.values().stream().findFirst().orElse("");
+        Object firstKey = pendingTools.keySet().stream().filter(toolProgress::containsKey).findFirst()
+                .orElseGet(() -> pendingTools.keySet().stream().findFirst().orElse(null));
+        String first = pendingTools.getOrDefault(firstKey, "");
         if (first.length() > 35) first = first.substring(0, 32) + "...";
         toolSetupStatus.setText(pendingTools.isEmpty() ? "" : "  Preparing: " + first
+                + (toolProgress.containsKey(firstKey) ? " | " + toolProgress.get(firstKey) : "")
                 + (pendingTools.size() > 1 ? " +" + (pendingTools.size() - 1) : "") + "  |");
-        toolSetupStatus.setToolTipText(pendingTools.isEmpty() ? null : String.join(", ", pendingTools.values()));
+        toolSetupStatus.setToolTipText(pendingTools.isEmpty() ? null : String.join(" | ", pendingTools.entrySet().stream().map(e -> e.getValue() + (toolProgress.containsKey(e.getKey()) ? ": " + toolProgress.get(e.getKey()) : "")).toList()));
     }
     void projectStatus(String value, boolean finished) {
         projectStatusTimer.stop();
@@ -941,6 +979,7 @@ public class Editor extends JFrame {
     java.util.List<ExtensionHost.FormatterEntry> formatters(String language) { return extensions.formatters(language); }
     boolean languageExtensionEnabled(String language) { return extensions.languageEnabled(language); }
     void openExtensions() { extensions.show(); }
+    String extensionDiagnosticState(){return extensions.diagnosticState();}
     java.util.List<String> languageServerPackages(String language) { return extensions.languageServerPackages(language); }
     java.util.List<ch.framedev.extensions.ExtensionContext.ManagedArtifact> languageServerArtifacts(String language) { return extensions.languageServerArtifacts(language); }
     void refreshLanguageSupport() {
@@ -962,12 +1001,34 @@ public class Editor extends JFrame {
         return new ProvisionRequest(id,java.util.List.copyOf(config.servers.get(id)),languageServerPackages(id),extensions.languageServerArtifacts(id));
     }
 
+    private boolean swiftSetupRunning;
+    void setupApprovedSwift() {
+        if(swiftSetupRunning||!languageExtensionEnabled("swift")||!config.settings.flag("languageServers")||!java.util.List.of("sourcekit-lsp").equals(config.servers.get("swift")))return;
+        if(!ch.framedev.config.WindowsSwiftSetup.needsInstall())return;
+        swiftSetupRunning=true;Object key=new Object();toolSetupStarted(key,"Swift SDK");
+        Thread.startVirtualThread(()->{
+            Exception failure=null;
+            try(var progress=ch.framedev.config.DownloadProgress.observe(detail->toolSetupProgress(key,detail))){
+                ch.framedev.config.WindowsSwiftSetup.installApproved();
+                ManagedLanguageServers.update("swift",java.util.List.of("sourcekit-lsp"),java.util.List.of(),java.util.List.of());
+                if(!LanguagePacks.installed(ManagedLanguageServers.command("swift",java.util.List.of("sourcekit-lsp"))))throw new IOException("SourceKit-LSP missing after Swift setup");
+            }catch(Exception error){failure=error;}
+            var problem=failure;SwingUtilities.invokeLater(()->{
+                swiftSetupRunning=false;toolSetupFinished(key);
+                if(!isDisplayable())return;
+                refreshLanguageSupport();
+                if(problem==null)notifyUser("Swift language server ready","Swift SDK and SourceKit-LSP installed.",false);
+                else notifyUser("Swift SDK setup failed",RecoveryMessage.describe(problem),true,"Manage servers",()->ServerManager.show(this,"swift"));
+            });
+        });
+    }
     private void queueEnabledLanguageServers() {
         extensions.provisionEnabled();
         for(String id:extensions.registeredLanguageIds())queueLanguageServer(id);
     }
 
     private void queueLanguageServer(String id) {
+        if(id.equals("swift")&&(swiftSetupRunning||ch.framedev.config.WindowsSwiftSetup.needsInstall())) return;
         var request=provisionRequest(id);
         if(request==null||provisioning.contains(request)
                 ||!ManagedLanguageServers.due(id,request.command(),request.packages(),request.artifacts()))return;
@@ -975,7 +1036,7 @@ public class Editor extends JFrame {
         toolSetupStarted(request, id + " (" + request.command().getFirst() + ")");
         Thread.startVirtualThread(()->{
             boolean changed=false;Exception failure=null;
-            try {
+            try (var progress = ch.framedev.config.DownloadProgress.observe(detail -> toolSetupProgress(request,detail))) {
                 changed=ManagedLanguageServers.update(id,request.command(),request.packages(),request.artifacts());
                 if(!LanguagePacks.installed(ManagedLanguageServers.command(id,request.command())))
                     throw new IOException("No compatible language server executable found for " + id);
@@ -987,7 +1048,7 @@ public class Editor extends JFrame {
                 toolSetupFinished(request);
                 if(!isDisplayable()||!request.equals(provisionRequest(id)))return;
                 if(problem!=null) {
-                    notifyUser("Language server update failed: "+id,Objects.toString(problem.getMessage(),problem.toString()),true,"Manage servers",()->ServerManager.show(this,id));
+                    notifyUser("Language server update failed: "+id,RecoveryMessage.describe(problem),true,"Manage servers",()->ServerManager.show(this,id));
                 } else {
                     detectedLanguages.clear();checkingLanguages.clear();languagePrompts.clear();
                     documents.values().stream().filter(doc->LanguagePacks.id(doc.language).equals(id) && (updated || doc.server==null)).forEach(this::configure);
@@ -1058,6 +1119,10 @@ public class Editor extends JFrame {
                         "renameSymbol",
                         "format",
                         "quickFix",
+                        "parameterInfo",
+                        "javaSymbolDocumentation",
+                        "inspectJavaProject",
+                        "organizeJavaImports",
                         "breakpoint",
                         "debug",
                         "preview",
@@ -1330,7 +1395,7 @@ public class Editor extends JFrame {
                                 sessions.changed();
                                 code.changed(d);
                                 views.changed(d);
-                                navigation.edited();
+                                navigation.edited(d);
                             }
                         });
         d.area.addCaretListener(e -> caretStatus(d));
@@ -1372,6 +1437,12 @@ public class Editor extends JFrame {
     void refreshJavaProject(Path root) {
         servers.refreshProject(root);
         projectStatus("Dependencies resolved; reindexing...", true);
+    }
+
+    void pasteAndOrganize(DocumentTab d,Runnable paste){
+        if(d==null||d.readOnly())return;
+        int revision=d.revision;paste.run();
+        if(d.revision!=revision)code.automaticOrganizeImports(d,()->{});
     }
 
     boolean save(DocumentTab d, boolean as) {
@@ -1519,6 +1590,7 @@ public class Editor extends JFrame {
             servers.close();
             configReturnFolder=null;
             selectedProject=null;
+            navigation.resetOutlineCache();
             project.closeSearch();
             actions.get("backToProject").setEnabled(false);
             explorer.showFolder(Path.of(System.getProperty("user.home")), this::openInteractive);

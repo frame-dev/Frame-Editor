@@ -1272,6 +1272,178 @@ class EditorTest {
         } finally { onEdt(()->{for(Window window:editor.getOwnedWindows()) window.dispose(); editor.dispose();return null;}); }
     }
     @Test
+    void javaProjectProblemsIncludeUnopenedFiles(@TempDir Path project) throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        Files.writeString(project.resolve("pom.xml"),"""
+                <project xmlns="http://maven.apache.org/POM/4.0.0">
+                <modelVersion>4.0.0</modelVersion><groupId>demo</groupId><artifactId>inspect</artifactId><version>1</version>
+                <properties><maven.compiler.release>17</maven.compiler.release></properties>
+                </project>
+                """);
+        var src=Files.createDirectories(project.resolve("src/main/java/demo"));
+        Path main=Files.writeString(src.resolve("Main.java"),"package demo; class Main {}");
+        Path broken=Files.writeString(src.resolve("Broken.java"),"package demo; class Broken { int value = \"text\"; }");
+        Editor editor=onEdt(()->{var e=new Editor(new String[0]);e.folder(project);e.open(main);e.setVisible(true);return e;});
+        try{
+            var tab=onEdt(editor::current);
+            assertNotNull(tab.server);
+            onEdt(()->{editor.status();assertTrue(editor.actions.get("inspectJavaProject").isEnabled());return null;});
+            SwingUtilities.invokeLater(()->editor.actions.get("inspectJavaProject").actionPerformed(null));
+            var list=onEdt(()->findComponent(editor.code.problemsPanel(),JList.class,"problemsList"));
+            assertNotNull(list);
+            await(()->{
+                boolean header=false;
+                for(int i=0;i<list.getModel().getSize();i++){
+                    String row=list.getModel().getElementAt(i).toString();
+                    if(row.contains("Broken.java"))header=true;
+                    else if(header && row.toLowerCase(java.util.Locale.ROOT).contains("type mismatch")){
+                        list.setSelectedIndex(i);return true;
+                    }
+                }
+                return false;
+            },100,"JDT closed-file diagnostic did not reach Problems panel");
+            assertEquals(main.toRealPath(),onEdt(editor::current).path,"Verification must not open the failing file");
+            onEdt(()->{var go=findComponent(editor.code.problemsPanel(),JButton.class,"problemsGoTo");
+                var fix=findComponent(editor.code.problemsPanel(),JButton.class,"problemsQuickFix");
+                assertTrue(go.isEnabled());assertFalse(fix.isEnabled(),"Closed-file Quick Fix must first open current source");go.doClick();return null;});
+            assertEquals(broken.toRealPath(),onEdt(editor::current).path);
+            await(()->editor.current().area.getParserNotices().stream().anyMatch(n->n.getMessage().contains("Type mismatch")),45,"Opened file did not receive its own live diagnostic");
+        }finally{onEdt(()->{for(Window w:editor.getOwnedWindows())w.dispose();editor.dispose();return null;});}
+    }
+
+    @Test
+    void javaParameterInformationAndOrganizeImports(@TempDir Path project) throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        String source="package demo;\nimport java.util.Set;\nimport java.util.List;\nclass Main { void run() { List<String> list = List.of(); list.get(0); } }";
+        Path file=Files.writeString(Files.createDirectories(project.resolve("src/demo")).resolve("Main.java"),source);
+        Editor editor=onEdt(()->{var e=new Editor(new String[0]);e.folder(project);e.open(file);e.setVisible(true);return e;});
+        try {
+            var tab=onEdt(editor::current);
+            int offset=source.indexOf("get(")+4;
+            var pos=new org.eclipse.lsp4j.Position(3, offset-source.lastIndexOf('\n',offset)-1);
+            assertNotNull(tab.server);
+            var help=tab.server.query(source,(s,id)->s.signatureHelp(new org.eclipse.lsp4j.SignatureHelpParams(id,pos)),45).get(80,TimeUnit.SECONDS);
+            assertNotNull(help);
+            assertFalse(help.getSignatures().isEmpty());
+            onEdt(()->{tab.area.setCaretPosition(offset);editor.status();return null;});
+            SwingUtilities.invokeLater(()->editor.actions.get("parameterInfo").actionPerformed(null));
+            await(()->{
+                for(Window w:editor.getOwnedWindows())if(w instanceof JDialog dialog && dialog.isShowing()
+                        && "Java parameter information".equals(dialog.getTitle())){
+                    var area=findComponent(dialog,JTextArea.class,"javaSignatureInformation");
+                    if(area==null)continue;
+                    assertTrue(area.getText().contains("get(") && area.getText().contains("int"),area.getText());
+                    dialog.dispose();return true;
+                }
+                return false;
+            },45,"Real JDT parameter information did not appear");
+            onEdt(()->{tab.area.setCaretPosition(source.indexOf("get(")+1);return null;});
+            SwingUtilities.invokeLater(()->editor.actions.get("javaSymbolDocumentation").actionPerformed(null));
+            await(()->{
+                for(Window w:editor.getOwnedWindows())if(w instanceof JDialog dialog && dialog.isShowing()
+                        && "Java symbol documentation".equals(dialog.getTitle())){
+                    var area=findComponent(dialog,JTextArea.class,"javaSymbolDocumentation");
+                    if(area==null)continue;
+                    assertTrue(area.getText().contains("get(") && area.getText().contains("int"),area.getText());
+                    dialog.dispose();return true;
+                }
+                return false;
+            },45,"Real JDT symbol documentation did not appear");
+            SwingUtilities.invokeLater(()->editor.actions.get("organizeJavaImports").actionPerformed(null));
+            await(()->{
+                for(Window w:editor.getOwnedWindows())if(w instanceof JDialog dialog && dialog.isShowing() && "Quick fixes".equals(dialog.getTitle())){
+                    var pane=findComponent(dialog,JOptionPane.class,null);
+                    if(pane==null)continue;
+                    for(Object choice:pane.getSelectionValues())if(choice.toString().toLowerCase(java.util.Locale.ROOT).contains("organize imports")){
+                        pane.setInputValue(choice);pane.setValue(JOptionPane.OK_OPTION);return true;
+                    }
+                    fail("Organize imports action not offered");
+                }
+                return false;
+            },45,"Real JDT organize imports choice did not appear");
+            await(()->{
+                for(Window w:editor.getOwnedWindows())if(w instanceof JDialog dialog && dialog.isShowing() && dialog.getTitle().startsWith("Quick Fix:")){
+                    var after=findComponent(dialog,JTextArea.class,"refactoringAfter");
+                    if(after==null)continue;
+                    assertFalse(after.getText().contains("import java.util.Set;"));
+                    assertTrue(after.getText().contains("import java.util.List;"));
+                    findComponent(dialog,JOptionPane.class,null).setValue("Apply");return true;
+                }
+                return false;
+            },30,"Organize imports preview did not appear");
+            await(()->!tab.area.getText().contains("import java.util.Set;"));
+            assertEquals(source,Files.readString(file),"Unsaved change must stay in editor");
+        }finally{onEdt(()->{for(Window w:editor.getOwnedWindows())w.dispose();editor.dispose();return null;});}
+    }
+
+    @Test
+    void javaOrganizeImportsOnExplicitSaveAndPaste(@TempDir Path project)throws Exception{
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        String source="package demo;\nimport java.util.Set;\nimport java.util.List;\nclass Main { List<String> list; }\n";
+        Path file=Files.writeString(project.resolve("Main.java"),source);
+        Editor editor=onEdt(()->{var e=new Editor(new String[0]);e.folder(project);e.open(file);e.setVisible(true);return e;});
+        try{
+            var tab=onEdt(editor::current);
+            await(()->tab.server!=null&&tab.server.connectionGeneration()>=0,90,"Actual JDT connection");
+            // Explicit Save defaults to unchanged imports.
+            onEdt(()->{editor.config.settings.data().put("javaOrganizeImportsOnSave",false);tab.area.append(" ");editor.actions.get("save").actionPerformed(null);return null;});
+            assertTrue(Files.readString(file).contains("import java.util.Set;"));
+            onEdt(()->{editor.config.settings.data().put("javaOrganizeImportsOnSave",true);editor.actions.get("save").actionPerformed(null);return null;});
+            await(()->!Files.readString(file).contains("import java.util.Set;"),30,"Actual JDT import after explicit save");
+            assertTrue(Files.readString(file).contains("import java.util.List;"));
+            // Use the same paste entry point with a synthetic local input, not the user's system clipboard.
+            onEdt(()->{editor.pasteAndOrganize(tab,()->tab.area.setText(source));return null;});
+            await(()->!tab.area.getText().contains("import java.util.Set;"),30,"Actual JDT import after paste");
+            assertTrue(tab.area.getText().contains("import java.util.List;"));
+            assertFalse(Files.readString(file).equals(source),"Paste remains unsaved");
+        }finally{onEdt(()->{for(Window w:editor.getOwnedWindows())w.dispose();editor.dispose();return null;});}
+    }
+
+    @Test
+    void javaQuickFixTargetsCaretWhenTwoErrorsShareLine(@TempDir Path project)throws Exception{
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        String source="class Main { void run() { ArrayList<String> list; Date date; } }";
+        Path file=Files.writeString(project.resolve("Main.java"),source);
+        Editor editor=onEdt(()->{var e=new Editor(new String[0]);e.folder(project);e.open(file);e.setVisible(true);return e;});
+        try{
+            var tab=onEdt(editor::current);
+            await(()->tab.area.getParserNotices().stream().anyMatch(n->n.getMessage().contains("ArrayList"))
+                    && tab.area.getParserNotices().stream().anyMatch(n->n.getMessage().contains("Date")),90,"Both real JDT diagnostics must arrive");
+            onEdt(()->{tab.area.setCaretPosition(source.indexOf("Date")+2);return null;});
+            SwingUtilities.invokeLater(()->editor.actions.get("quickFix").actionPerformed(null));
+            await(()->{
+                for(Window w:editor.getOwnedWindows())if(w instanceof JDialog dialog && dialog.isShowing() && "Quick fixes".equals(dialog.getTitle())){
+                    var options=findComponent(dialog,JOptionPane.class,null);if(options==null)continue;
+                    var choices=java.util.Arrays.stream(options.getSelectionValues()).map(Object::toString).toList();
+                    assertTrue(choices.stream().anyMatch(v->v.contains("Import 'Date' (java.util)")),choices.toString());
+                    assertTrue(choices.stream().anyMatch(v->v.contains("Import 'Date' (java.sql)")),choices.toString());
+                    assertFalse(choices.stream().anyMatch(v->v.contains("Import")&&v.contains("ArrayList")),choices.toString());
+                    String pick=choices.stream().filter(v->v.contains("Import 'Date' (java.util)")).findFirst().orElseThrow();
+                    options.setInputValue(pick);options.setValue(JOptionPane.OK_OPTION);return true;
+                }
+                return false;
+            },45,"Quick Fix chooser did not target Date at the caret");
+            await(()->{
+                for(Window w:editor.getOwnedWindows())if(w instanceof JDialog dialog && dialog.isShowing() && dialog.getTitle().startsWith("Quick Fix:")){
+                    var after=findComponent(dialog,JTextArea.class,"refactoringAfter");if(after==null)continue;
+                    assertTrue(after.getText().contains("import java.util.Date;"));
+                    assertFalse(after.getText().contains("import java.util.ArrayList;"));
+                    findComponent(dialog,JOptionPane.class,null).setValue("Apply");return true;
+                }
+                return false;
+            },45,"Selected Date fix must expose its actual edit preview");
+            await(()->tab.area.getText().contains("import java.util.Date;"));
+            assertEquals(source,Files.readString(file));
+        }finally{onEdt(()->{for(Window w:editor.getOwnedWindows())w.dispose();editor.dispose();return null;});}
+    }
+
+    @Test
+    void javaCheckedExceptionOffersAddThrowsQuickFix(@TempDir Path project) throws Exception {
+        diagnosticFix(project,"import java.io.IOException; import java.nio.file.*; class Main { void run() { Files.readString(Path.of(\"x\")); } }",
+                "readString","Add throws",null,"throws IOException","IOException");
+    }
+
+    @Test
     void diagnosticHoverOffersRealJavaQuickFix(@TempDir Path project) throws Exception {
         diagnosticFix(project, "class Main { void run() { Exception e = new Exception(); e.toStrinsg(); } }",
                 "toStrinsg", "toString", null, "e.toString()");
@@ -1283,6 +1455,10 @@ class EditorTest {
     }
 
     private static void diagnosticFix(Path project, String source, String symbol, String wanted, String alternative, String result) throws Exception {
+        diagnosticFix(project,source,symbol,wanted,alternative,result,symbol);
+    }
+
+    private static void diagnosticFix(Path project, String source, String symbol, String wanted, String alternative, String result,String diagnosticMessage) throws Exception {
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
         Path file = Files.writeString(project.resolve("Main.java"), source);
         Editor editor = onEdt(() -> {
@@ -1296,7 +1472,7 @@ class EditorTest {
         try {
             var tab = onEdt(editor::current);
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(90);
-            while (!onEdt(() -> tab.area.getParserNotices().stream().anyMatch(n -> n.getMessage().contains(symbol)))) {
+            while (!onEdt(() -> tab.area.getParserNotices().stream().anyMatch(n -> n.getMessage().contains(diagnosticMessage)))) {
                 if (System.nanoTime() >= deadline) fail("JDT did not report the misspelled method");
                 Thread.sleep(200);
             }
@@ -1355,7 +1531,7 @@ class EditorTest {
         assertFalse(GraphicsEnvironment.isHeadless(), "Linux keyboard test requires Xvfb");
         Path sourceFolder = Files.createDirectories(project.resolve("src/demo"));
         Files.writeString(sourceFolder.resolve("Helper.java"),
-                "package demo; public class Helper { /** Returns the Frame documentation test value. */ public String frameUniqueMethod() { return \"ok\"; } }");
+                "package demo; public class Helper { public int frameUniqueField=1; /** Returns the Frame documentation test value. */ public String frameUniqueMethod() { return \"ok\"; } }");
         String source = "package demo; class Main { void run() { new Helper().frameUniqueM; } }";
         Path file = Files.writeString(sourceFolder.resolve("Main.java"), source);
         Editor editor = onEdt(() -> {
@@ -1435,6 +1611,40 @@ class EditorTest {
             String completed = onEdt(tab.area::getText);
             assertTrue(completed.contains("frameUniqueMethod("), completed);
             assertTrue(onEdt(tab.area::isFocusOwner));
+            // IntelliJ-style explicit completion at the bare member dot.
+            String bareMember = "package demo; class Main { void run() { new Helper().; } }";
+            int bareCaret = bareMember.indexOf("new Helper().") + "new Helper().".length();
+            onEdt(() -> {
+                tab.completion.hideChildWindows();
+                tab.area.setText(bareMember);
+                tab.area.setCaretPosition(bareCaret);
+                return null;
+            });
+            chord(robot, false);
+            await(() -> {
+                if (!tab.completion.isPopupVisible()) return false;
+                var choices = tab.completion.getCompletionProvider().getCompletions(tab.area);
+                return choices.stream().anyMatch(c -> c.getInputText().contains("frameUniqueField")) &&
+                        choices.stream().anyMatch(c -> c.getInputText().contains("frameUniqueMethod"));
+            }, 45, "Ctrl+Space after an empty member prefix must show actual Java field and method");
+            assertEquals(bareMember, onEdt(tab.area::getText));
+            assertEquals(bareCaret, onEdt(tab.area::getCaretPosition));
+            assertTrue(onEdt(tab.area::isFocusOwner));
+            tap(robot, KeyEvent.VK_ESCAPE);
+            robot.waitForIdle();
+            // Exact reported user case: nested List<String> field followed by a dot.
+            String listChain="package demo; import java.util.*; class Main { static class Test { List<String> strings=new ArrayList<>(); } void run(){ var test=new Test(); test.strings.; } }";
+            int chainCaret=listChain.indexOf("test.strings.")+"test.strings.".length();
+            onEdt(()->{tab.completion.hideChildWindows();tab.area.setText(listChain);tab.area.setCaretPosition(chainCaret);return null;});
+            chord(robot,false);
+            await(()->{
+                if(!tab.completion.isPopupVisible())return false;
+                var choices=tab.completion.getCompletionProvider().getCompletions(tab.area);
+                return java.util.List.of("add","get","size").stream().allMatch(method->choices.stream()
+                        .anyMatch(c->c.getInputText().startsWith(method)));
+            },45,"Nested List<String> field must suggest methods after the dot");
+            tap(robot, KeyEvent.VK_ESCAPE);
+            robot.waitForIdle();
             // Automatic popup: character input still belongs to the editor.
             onEdt(() -> {
                 tab.completion.hideChildWindows();

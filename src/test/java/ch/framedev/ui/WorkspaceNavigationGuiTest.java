@@ -86,10 +86,60 @@ class WorkspaceNavigationGuiTest {
             Files.writeString(closed,"\nclass HiddenSymbol {}");
             edt(()->{results.getActionMap().get("choose").actionPerformed(null);assertTrue(picker.isShowing());assertTrue(editor.documents.isEmpty());return null;});
             waitFor(()->edt(()->results.getModel().getSize()==1&&results.getModel().getElementAt(0).toString().endsWith(":2")));
+            Path renamed=Files.move(closed,root.resolve("Renamed.java"));
+            Files.writeString(root.resolve("New.java"),"class NewSymbol {}");
+            edt(()->{results.getActionMap().get("choose").actionPerformed(null);assertTrue(picker.isShowing());return null;});
+            waitFor(()->edt(()->results.getModel().getSize()==1&&results.getModel().getElementAt(0).toString().contains("Renamed.java:2")));
+            edt(()->{find(picker,JTextField.class,"workspaceSymbolQuery").setText("NewSymbol");return null;});
+            waitFor(()->edt(()->results.getModel().getSize()==1&&results.getModel().getElementAt(0).toString().contains("New.java")));
+            edt(()->{find(picker,JTextField.class,"workspaceSymbolQuery").setText("HiddenSymbol");return null;});
+            waitFor(()->edt(()->results.getModel().getSize()==1&&results.getModel().getElementAt(0).toString().contains("Renamed.java:2")));
             edt(()->{results.getActionMap().get("choose").actionPerformed(null);
-                assertEquals(closed,editor.current().path);assertEquals(1,editor.current().area.getCaretLineNumber());return null;});
+                assertEquals(renamed,editor.current().path);assertEquals(1,editor.current().area.getCaretLineNumber());return null;});
         }finally{edt(()->{for(Window w:editor.getOwnedWindows())w.dispose();editor.dispose();return null;});LanguageServers.awaitShutdowns();}
     }
+    @Test void realCompletionCancellationRemainsCurrentDuringIndexing(@TempDir Path folder)throws Exception{
+        Path root=folder.toRealPath(), source=Files.writeString(root.resolve("source.txt"),"start"), log=root.resolve("launch.log");
+        Path files=Files.createDirectory(root.resolve("fixtures"));for(int i=0;i<300;i++)Files.writeString(files.resolve("fixture"+i+".txt"),"fixture");
+        // Index only the stable synthetic fixture subtree; LSP logs are outside this index.
+        var running=new java.util.concurrent.atomic.AtomicBoolean(true);
+        var scans=new java.util.concurrent.atomic.AtomicInteger();var indexFailure=new java.util.concurrent.atomic.AtomicReference<Throwable>();
+        var ready=new CountDownLatch(1);
+        var worker=Thread.ofVirtual().unstarted(()->{
+            try{while(running.get()){
+                var index=ProjectFiles.index(files,()->!running.get());
+                if(!running.get())break;
+                if(index.files().size()!=300||index.limited())throw new IllegalStateException("Index inventory changed");
+                scans.incrementAndGet();ready.countDown();
+            }}catch(Throwable failure){indexFailure.set(failure);ready.countDown();}
+        });
+        String javaExe=Path.of(System.getProperty("java.home"),"bin",System.getProperty("os.name").startsWith("Windows")?"java.exe":"java").toString();
+        var command=java.util.Map.of("test",List.of(javaExe,"-cp",System.getProperty("surefire.test.class.path",System.getProperty("java.class.path")),CrashLspFixture.class.getName(),log.toString(),"completionCancellation"));
+        var callbacks=new CopyOnWriteArrayList<String>();var fresh=new CountDownLatch(1);int firstScans;
+        try(var servers=new LanguageServers();var doc=servers.connect(source,root,"test",command)){
+            // Establish wire readiness before stressing cancellation. Startup has its own tests;
+            // otherwise a slow process launch competes with indexing and obscures the failure.
+            var initial=doc.query("start",(service,id)->service.completion(new CompletionParams(id,new Position(0,5)))).get(15,TimeUnit.SECONDS);
+            assertTrue(initial.isLeft());assertTrue(initial.getLeft().stream().anyMatch(item->"launch1".equals(item.getLabel())));
+            worker.start();
+            assertTrue(ready.await(10,TimeUnit.SECONDS));assertNull(indexFailure.get());firstScans=scans.get();
+            var obsoleteFailure=new java.util.concurrent.atomic.AtomicReference<Throwable>();
+            edt(()->{doc.request("slowResponse",new Position(0,12),items->callbacks.add("obsolete"),error->{obsoleteFailure.set(error);callbacks.add("obsolete error");});return null;});
+            Path events=root.resolve("launch.log.events");
+            waitFor(()->{assertNull(obsoleteFailure.get(),"Slow request failed before cancellation");assertTrue(callbacks.isEmpty(),"Slow request completed unexpectedly");return Files.exists(events)&&Files.readString(events).contains("start:slowResponse");});
+            edt(()->{
+                doc.request("newText",new Position(0,7),items->{callbacks.add(items.getFirst().getLabel());fresh.countDown();},error->{callbacks.add("error");fresh.countDown();});
+                return null;
+            });
+            assertTrue(fresh.await(5,TimeUnit.SECONDS),"Latest completion delivered during indexing");
+            waitFor(()->Files.exists(events)&&Files.readString(events).contains("cancel:slowResponse"));
+            assertEquals(List.of("launch1"),callbacks);waitFor(()->scans.get()>firstScans);
+            assertNull(indexFailure.get(),"Verified index passes must continue through cancellation");
+        }finally{running.set(false);worker.join(10000);LanguageServers.awaitShutdowns();}
+        assertFalse(worker.isAlive());assertNull(indexFailure.get());
+        long pid=Long.parseLong(Files.readAllLines(log).getFirst());assertFalse(ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false));
+    }
+
     private static <T>T edt(Callable<T> c)throws Exception{var f=new FutureTask<>(c);SwingUtilities.invokeAndWait(f);return f.get();}
     private static void waitFor(Callable<Boolean> c)throws Exception{long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(15);while(!c.call()){if(System.nanoTime()>end)fail("Navigation/Problems UI timed out");Thread.sleep(50);}}
     private static JDialog dialog(String name){for(Window w:Window.getWindows())if(w instanceof JDialog d&&d.isShowing()&&name.equals(d.getName()))return d;return null;}

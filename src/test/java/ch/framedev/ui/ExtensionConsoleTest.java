@@ -43,6 +43,38 @@ class ExtensionConsoleTest {
             assertTrue(panel.launch(spec(root,"echo")).isCompletedExceptionally());assertFalse(panel.sendInput("ignored"));
         }finally{panel.close();}
     }
+    @Test void rootExitAndStopRetireObservedChildWithoutTouchingUnrelatedProcess(@TempDir Path root)throws Exception{
+        var panel=edt(()->new ExtensionConsolePanel(()->{}));
+        var unrelated=new ProcessBuilder(spec(root,"wait").command()).directory(root.toFile()).start();
+        try{
+            var output=edt(()->find(panel,JTextArea.class,"extensionConsoleOutput"));
+            var normal=panel.launch(spec(root,"spawn-exit"));
+            long descendant=awaitChildPid(output);
+            assertTrue(ProcessHandle.of(descendant).orElseThrow().isAlive());
+            assertEquals(0,normal.get(12,TimeUnit.SECONDS));
+            assertFalse(ProcessHandle.of(descendant).map(ProcessHandle::isAlive).orElse(false),"Observed orphan must be retired on normal root exit");
+            assertTrue(unrelated.isAlive(),"Unrelated process must survive console cleanup");
+            edt(()->{output.setText("");return null;});
+            var stopped=panel.launch(spec(root,"spawn-wait"));
+            long second=awaitChildPid(output);
+            assertTrue(ProcessHandle.of(second).orElseThrow().isAlive());
+            panel.stop();
+            assertThrows(ExecutionException.class,()->stopped.get(12,TimeUnit.SECONDS));
+            assertFalse(ProcessHandle.of(second).map(ProcessHandle::isAlive).orElse(false),"Stop must retire its actual descendant");
+            assertTrue(unrelated.isAlive());
+        }finally{panel.close();unrelated.destroyForcibly();unrelated.waitFor(5,TimeUnit.SECONDS);}
+    }
+    private static long awaitChildPid(JTextArea output)throws Exception{
+        long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(10);
+        while(System.nanoTime()<end){
+            String text=edt(output::getText);
+            var match=java.util.regex.Pattern.compile("CHILD_PID=(\\d+)").matcher(text);
+            if(match.find())return Long.parseLong(match.group(1));
+            Thread.sleep(20);
+        }
+        fail("Owned descendant never started");return -1;
+    }
+
     @Test void thirdPartyJarConsoleClosesOnDisableWithoutRemovingOtherTools(@TempDir Path fixture)throws Exception{
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
         var compiler=javax.tools.ToolProvider.getSystemJavaCompiler();Assumptions.assumeTrue(compiler!=null);
@@ -113,6 +145,12 @@ class ExtensionConsoleTest {
     }
     public static final class Child {
         public static void main(String[] args)throws Exception {
+            if(args[0].startsWith("spawn-")){
+                var child=new ProcessBuilder(spec(Path.of("."),"wait").command()).inheritIO().start();
+                System.out.println("CHILD_PID="+child.pid());System.out.flush();
+                Thread.sleep(args[0].equals("spawn-exit")?1000:10000);
+                return;
+            }
             if(args[0].equals("wait")){System.out.println("PID="+ProcessHandle.current().pid());System.out.flush();Thread.sleep(10000);return;}
             var line=new java.io.BufferedReader(new java.io.InputStreamReader(System.in,java.nio.charset.StandardCharsets.UTF_8)).readLine();
             System.out.println("echo:"+line+":"+System.getenv("FRAME_CONSOLE_FIXTURE"));

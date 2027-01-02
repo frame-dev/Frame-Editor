@@ -1,0 +1,18 @@
+# Union of the reusable and parallel integration test lists. Verified before full validation.
+ch/framedev/config/JdkHomesTest.java
+ch/framedev/config/ManagedLanguageServersTest.java
+ch/framedev/config/MemorySettingsTest.java
+ch/framedev/config/NativeServerCatalogTest.java
+ch/framedev/config/PlatformTest.java
+ch/framedev/editor/LanguageServerLifecycleTest.java
+ch/framedev/editor/LanguageServerRecoveryTest.java
+ch/framedev/editor/LanguageServersTest.java
+ch/framedev/editor/LspEditsTest.java
+ch/framedev/editor/PropertiesLanguageServerTest.java
+ch/framedev/editor/SourceFormatterTest.java
+ch/framedev/editor/WorkspaceWatcherTest.java
+ch/framedev/syntax/CustomLanguageTokenTest.java
+ch/framedev/ui/DoubleShiftGestureTest.java
+ch/framedev/ui/ExtensionMetadataTest.java
+ch/framedev/ui/JavaProjectsTest.java
+ch/framedev/ui/TestExplorerTest.java

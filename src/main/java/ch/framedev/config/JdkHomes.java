@@ -33,6 +33,11 @@ public final class JdkHomes {
             if (valid(path, min, max)) return path;
             throw new IOException(override + " must point to JDK " + min + "–" + max);
         }
+        return candidates().stream().filter(p -> valid(p, min, max))
+                .max(Comparator.comparingInt(JdkHomes::version))
+                .orElseThrow(() -> new IOException("No compatible JDK " + min + "–" + max + " found. Install one or set " + override + "."));
+    }
+    private static Set<Path> candidates(){
         var paths = new LinkedHashSet<Path>();
         String inherited = Platform.environment("JAVA_HOME");
         if (inherited != null && !inherited.isBlank()) paths.add(Path.of(inherited));
@@ -51,9 +56,24 @@ public final class JdkHomes {
             stream.filter(p -> p.getFileName().toString().startsWith("redhat.java-"))
                     .forEach(p -> children(paths, p.resolve("jre")));
         } catch (IOException ignored) {}
-        return paths.stream().filter(p -> valid(p, min, max))
-                .max(Comparator.comparingInt(JdkHomes::version))
-                .orElseThrow(() -> new IOException("No compatible JDK " + min + "–" + max + " found. Install one or set " + override + "."));
+        return paths;
+    }
+    /** Discover actual installed project JDKs separately from tooling selection. */
+    public static List<Map<String,Object>> projectRuntimes(){
+        var paths=new LinkedHashSet<Path>();
+        String explicit=System.getenv("FRAME_JAVA_PROJECT_JDKS");
+        if(explicit!=null&&!explicit.isBlank())for(String entry:explicit.split(Pattern.quote(java.io.File.pathSeparator)))
+            if(!entry.isBlank())try{paths.add(Path.of(entry));}catch(InvalidPathException ignored){}
+        paths.addAll(candidates());
+        return projectRuntimes(paths);
+    }
+    static List<Map<String,Object>> projectRuntimes(Collection<Path> candidates){
+        var versions=new TreeMap<Integer,Path>();
+        for(Path path:candidates)try{
+            if(valid(path,8,27))versions.putIfAbsent(version(path),path.toRealPath());
+        }catch(IOException|RuntimeException ignored){}
+        return versions.entrySet().stream().map(entry->Map.<String,Object>of(
+                "name",entry.getKey()==8?"JavaSE-1.8":"JavaSE-"+entry.getKey(),"path",entry.getValue().toString())).toList();
     }
     private static boolean valid(Path home, int min, int max) {
         int v = version(home);

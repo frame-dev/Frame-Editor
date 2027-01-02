@@ -1,0 +1,1 @@
+type Task = {title: string; done: boolean}; const task: Task = {title: "Test preview", done: false}; console.log(task.title);

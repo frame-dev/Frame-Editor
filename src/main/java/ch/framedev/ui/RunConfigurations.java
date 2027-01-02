@@ -2,7 +2,6 @@ package ch.framedev.ui;
 
 import static ch.framedev.config.InterfaceScale.px;
 
-import ch.framedev.config.Platform;
 import ch.framedev.config.Runners;
 import ch.framedev.config.Yaml;
 import com.google.gson.GsonBuilder;

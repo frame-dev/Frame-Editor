@@ -6,6 +6,7 @@ import zipfile
 from pathlib import Path
 
 import release_metadata as release
+import release_evidence
 
 
 class ReleaseGateTest(unittest.TestCase):
@@ -21,21 +22,82 @@ class ReleaseGateTest(unittest.TestCase):
     def test_changelog_excludes_previous_release(self):
         value = "# Changelog\n\n## Current development build\n\n### IDE\n- New feature\n\n## Build 11\n- Old feature"
         self.assertEqual("### IDE\n- New feature", release.current_changelog(value))
+    def test_validation_build_uses_matching_published_notes(self):
+        text = "## Frame Editor 1.0.5 (Build 31)\nNotes\n## Frame Editor 1.0.5 (Build 9)\nOlder\n## Frame Editor 1.0.4 (Build 99)"
+        self.assertEqual("31", release.validation_build(text, "1.0.5", "32"))
+        with self.assertRaisesRegex(ValueError, "No matching"):
+            release.validation_build(text, "1.0.6", "32")
+        self.assertEqual("32", release.validation_build("## Current development build (1.0.6)\nNew", "1.0.6", "32"))
+
     def test_complete_release(self):
         native, _, required = release.validate_assets(self.assets())
         self.assertEqual(4, len(native))
         self.assertEqual(len(release.extension_names()) + 6, len(required))
 
+    def evidence(self):
+        return [{"platform": name, "sha": "a" * 40, "build": "16", "run_id": "1",
+                 "cases": 12, "passed": 11, "failures": 0, "errors": 0, "skipped": 1}
+                for name in release_evidence.PLATFORMS]
+
+    def make_notes(self, assets=None, evidence=None, changelog=None):
+        return release.notes(self.assets() if assets is None else assets, "1.0.6", "16", "a" * 40,
+                             "frame-dev/Frame-Editor", "https://github.com/frame-dev/Frame-Editor/actions/runs/1",
+                             self.evidence() if evidence is None else evidence,
+                             "## Current development build (1.0.6)\n- New change\n## Frame Editor 1.0.5\n- Old change" if changelog is None else changelog)
+
     def test_notes_use_public_tag_instead_of_draft_asset_links(self):
         assets = self.assets()
         for asset in assets:
             asset["url"] = "https://github.com/frame-dev/Frame-Editor/releases/download/untagged-draft/" + asset["name"]
-        with patch.object(release.subprocess, "run") as git:
-            git.return_value.stdout = ""
-            body, sums = release.notes(assets, "1.0.0", "16", "a" * 40, "frame-dev/Frame-Editor", "https://github.com/frame-dev/Frame-Editor/actions/runs/1")
+        body, sums = self.make_notes(assets)
         self.assertNotIn("untagged-draft", body)
-        self.assertIn("/releases/download/v1.0.0-build.16/FrameEditor-Windows-x64.zip", body)
-        self.assertIn("/releases/download/v1.0.0-build.16/FrameEditor-Language-Extensions.zip", body)
+        self.assertIn("/releases/download/v1.0.6-build.16/FrameEditor-Windows-x64.zip", body)
+        self.assertIn("/releases/download/v1.0.6-build.16/FrameEditor-Language-Extensions.zip", body)
+        self.assertIn("| Windows | 12 | 11 | 1 | 0 |", body)
+        self.assertIn("| Size |", body)
+        self.assertIn("10 B", body)
+        self.assertIn("SHA256SUMS.txt", body)
+        self.assertIn("ROADMAP-1.0.6.md", body)
+        self.assertIn("New change", body)
+        self.assertNotIn("Old change", body)
+        self.assertEqual(len(self.assets()), len(sums.splitlines()))
+
+    def test_notes_reject_missing_mismatched_or_failed_native_evidence(self):
+        with self.assertRaisesRegex(ValueError, "Complete"):
+            self.make_notes(evidence=self.evidence()[:2])
+        for mutation in ({"sha": "b"*40}, {"run_id":"2"}, {"build":"17"}, {"failures":1}, {"passed":0}, {"cases":99}):
+            altered = self.evidence()
+            altered[0].update(mutation)
+            with self.assertRaises(ValueError):
+                self.make_notes(evidence=altered)
+        with self.assertRaisesRegex(ValueError, "Matching"):
+            self.make_notes(changelog="## Current development build (1.0.5)\n- Old change")
+
+    def test_evidence_collects_only_aggregate_counts_from_exact_checkout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reports = root / "target" / "surefire-reports"
+            reports.mkdir(parents=True)
+            report = reports / "TEST-fixture.xml"
+            report.write_text('<testsuite tests="2" failures="0" errors="0" skipped="1"><testcase name="private-name"/><testcase><skipped/></testcase>'
+                              '<system-out>private token</system-out></testsuite>', encoding="utf-8")
+            for group in ("extensions/fixture", "examples/fixture"):
+                folder = root / group / "target/surefire-reports"
+                folder.mkdir(parents=True)
+                (folder / "TEST-fixture.xml").write_text('<testsuite tests="1" failures="0" errors="0" skipped="0"><testcase/></testsuite>',encoding="utf-8")
+            with patch.object(release_evidence.subprocess, "run") as git:
+                git.return_value.stdout = "a"*40 + "\n"
+                row = release_evidence.collect(root,"Linux","a"*40,"16","1")
+                self.assertEqual(4,row["cases"])
+                self.assertEqual(3,row["passed"])
+                self.assertEqual(1,row["skipped"])
+                self.assertNotIn("private",str(row))
+                report.write_text('<testsuite tests="1" failures="1" errors="0" skipped="0"><testcase><failure/></testcase></testsuite>',encoding="utf-8")
+                with self.assertRaisesRegex(ValueError,"Failed tests"):
+                    release_evidence.collect(root,"Linux","a"*40,"16","1")
+                git.return_value.stdout = "b"*40
+                with self.assertRaisesRegex(ValueError,"does not match"):
+                    release_evidence.collect(root,"Linux","a"*40,"16","1")
 
     def test_missing_extension(self):
         missing = next(iter(release.extension_names()))

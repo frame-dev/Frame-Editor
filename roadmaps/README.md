@@ -13,6 +13,10 @@ General usage and API documentation: [docs](../docs/). Published releases: [GitH
 
 Development branches: `roadmap/1.0.6`, `roadmap/1.0.7`, `roadmap/1.0.8`. Each version's work and progress updates stay on the corresponding branch until all required checks and release acceptance are complete. Main remains the published baseline.
 
+## Development and acceptance workflow
+
+This applies to all future Frame Editor roadmaps. Work through numbered items in order, verify each change with focused local/native tests or the changed-area smoke workflow, record results, and synchronize the local checkout and version branch. Do not dispatch the complete GitHub matrix after each item. After the entire roadmap implementation and focused checks are finished, present an isolated local acceptance preview with a representative example workspace and the latest compatible official extensions. Only after explicit preview acceptance, dispatch the complete GitHub validation-only matrix for Windows, macOS and Linux on the accepted commit. Resolve any failures before release. Publishing a release or merging into main requires separate explicit release approval; never weaken the complete release gate.
+
 ## Version-specific evidence
 
 - [1.0.5 performance report](PERFORMANCE-1.0.5.md)

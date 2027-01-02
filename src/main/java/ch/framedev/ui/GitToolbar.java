@@ -7,6 +7,8 @@ import java.util.List;
 import static ch.framedev.config.InterfaceScale.px;
 
 /** Keeps the same controls/actions in the wide dock, and one bounded compact toolbar in side docks. */
+// Runtime-only Swing component; Frame persists data, not the live component graph.
+@SuppressWarnings("serial")
 final class GitToolbar extends JPanel {
     private final List<JComponent> wide;
     private final List<List<JComponent>> compact;

@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   prepare-release:
-    if: inputs.distribution == 'release'
+    if: inputs.distribution == 'release' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -57,7 +57,7 @@ jobs:
 
   package:
     needs: prepare-release
-    if: always() && (needs.prepare-release.result == 'success' || needs.prepare-release.result == 'skipped')
+    if: always() && (inputs.distribution != 'release' || github.ref == 'refs/heads/main') && (needs.prepare-release.result == 'success' || needs.prepare-release.result == 'skipped')
     permissions:
       contents: write
     strategy:
@@ -123,6 +123,31 @@ jobs:
           done
           if [[ "$RUNNER_OS" == "Windows" ]]; then bin="$(cygpath -w "$bin")"; fi
           printf '%s\n' "$bin" >> "$GITHUB_PATH"
+      - name: Resolve package build metadata
+        shell: bash
+        env:
+          DISTRIBUTION: ${{ inputs.distribution }}
+        run: |
+          build="$GITHUB_RUN_NUMBER"
+          if [[ "$DISTRIBUTION" == validate-* ]]; then
+            build=$(python scripts/release_metadata.py validation-build --build "$build")
+          fi
+          echo "FRAME_PACKAGE_BUILD=$build" >> "$GITHUB_ENV"
+          echo "Package metadata build: $build (workflow run: $GITHUB_RUN_NUMBER)"
+      - name: Fetch live official extension release metadata with runner authentication
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          metadata="$RUNNER_TEMP/frame-official-releases.json"
+          gh api 'repos/frame-dev/Frame-Editor/releases?per_page=100' > "$metadata"
+          python3 -c 'import json,sys; data=json.load(open(sys.argv[1])); assert isinstance(data,list) and data' "$metadata"
+          printf 'FRAME_TEST_OFFICIAL_RELEASES_JSON=%s\n' "$metadata" >> "$GITHUB_ENV"
+      - name: Stage pinned published legacy extension upgrade fixtures
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -B scripts/stage_legacy_extension_update.py
       - if: runner.os == 'Linux'
         env:
           FRAME_REQUIRE_NATIVE_KEYS: 'true'
@@ -131,9 +156,9 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y xvfb xauth zip g++ gdb cmake openbox x11-utils
           fi
-          xvfb-run -a -s '-screen 0 1440x1000x24' bash scripts/with-test-window-manager mvn -B -Pdesktop "-Dframe.build.number=${{ github.run_number }}" -Dframe.live.extension.activation=true -Dframe.live.managed.tools=true -Dframe.live.catalog=true -Dframe.live.xml=true install
+          xvfb-run -a -s '-screen 0 1440x1000x24' bash scripts/with-test-window-manager mvn -B -Pdesktop "-Dframe.build.number=${{ env.FRAME_PACKAGE_BUILD }}" -Dframe.live.extension.activation=true -Dframe.live.managed.tools=true -Dframe.live.catalog=true -Dframe.live.xml=true "-Dframe.live.update.dir=${{ env.FRAME_LEGACY_UPDATE_OLD }}" "-Dframe.live.update.next.dir=${{ env.FRAME_LEGACY_UPDATE_NEXT }}" -Dframe.test.local=true install
       - if: runner.os != 'Linux'
-        run: mvn -B -Pdesktop "-Dframe.build.number=${{ github.run_number }}" "-Dframe.live.extension.activation=true" "-Dframe.live.managed.tools=true" "-Dframe.live.xml=true" install
+        run: mvn -B -Pdesktop "-Dframe.build.number=${{ env.FRAME_PACKAGE_BUILD }}" "-Dframe.live.extension.activation=true" "-Dframe.live.managed.tools=true" "-Dframe.live.xml=true" "-Dframe.live.update.dir=${{ env.FRAME_LEGACY_UPDATE_OLD }}" "-Dframe.live.update.next.dir=${{ env.FRAME_LEGACY_UPDATE_NEXT }}" "-Dframe.test.local=true" install
       - name: Verify force-refresh against isolated dependency caches
         if: runner.os == 'Linux'
         run: python -B scripts/test_dependency_repair.py
@@ -151,6 +176,7 @@ jobs:
           python -B scripts/test_release_metadata.py
           python -B scripts/test_cleanup_release_drafts.py
           python -B scripts/test_ci_test_summary.py
+          python -B scripts/test_test_scheduling.py
       - name: Verify native archive integrity and contents
         run: python scripts/release_metadata.py verify
       - name: Build and verify optional extensions (Linux)
@@ -249,6 +275,28 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      - name: Record successful native release validation evidence
+        if: inputs.distribution == 'release' && success()
+        shell: bash
+        run: |
+          python -B scripts/release_evidence.py --root . --platform "$RUNNER_OS" \
+            --sha "$GITHUB_SHA" --build "$GITHUB_RUN_NUMBER" --run-id "$GITHUB_RUN_ID" \
+            --output "release-evidence/$RUNNER_OS.json"
+
+      - uses: actions/upload-artifact@v4
+        if: inputs.distribution == 'release' && success()
+        with:
+          name: release-evidence-${{ runner.os }}
+          path: release-evidence/*.json
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 1
+      - name: Summarize Maven timings without sensitive output
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: python -B scripts/ci_test_summary.py --root . --output "$GITHUB_STEP_SUMMARY" --timings
+
       - name: Summarize failed Maven tests without sensitive output
         if: failure()
         shell: bash
@@ -256,14 +304,20 @@ jobs:
 
   publish-release:
     needs: [prepare-release, package]
-    if: inputs.distribution == 'release' && success()
+    if: inputs.distribution == 'release' && github.ref == 'refs/heads/main' && success()
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-evidence-*
+          path: release-evidence
+          merge-multiple: true
       - name: Validate release assets and publish regular release
         shell: bash
         env:
@@ -275,7 +329,7 @@ jobs:
           test "$(gh api "repos/$GH_REPO" --jq .full_name)" = "$GH_REPO"
           test "$(gh release view "$TAG" --repo "$GH_REPO" --json isDraft --jq .isDraft)" = true
           gh release view "$TAG" --repo "$GH_REPO" --json assets > release-assets.json
-          python3 scripts/release_metadata.py notes --assets release-assets.json \
+          python3 scripts/release_metadata.py notes --assets release-assets.json --evidence release-evidence \
             --build "$GITHUB_RUN_NUMBER" --sha "$GITHUB_SHA" --repo "$GH_REPO" \
             --run-url "https://github.com/$GH_REPO/actions/runs/$GITHUB_RUN_ID" --output release-output
           gh release upload "$TAG" release-output/SHA256SUMS.txt --repo "$GH_REPO" --clobber

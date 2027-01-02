@@ -1,0 +1,1 @@
+Frame Editor's isolated acceptance workspace.

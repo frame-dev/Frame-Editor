@@ -15,6 +15,8 @@ import javax.swing.event.DocumentListener;
 import javax.swing.table.DefaultTableModel;
 
 /** Opt-in current-profile preferences. Shared YAML settings remain a separate edit transaction. */
+// Runtime-only Swing component; Frame persists data, not the live component graph.
+@SuppressWarnings("serial")
 final class ProfilePreferencesDialog extends JDialog {
     private record BooleanSetting(String key,String label) {}
     private static final List<BooleanSetting> SETTINGS=List.of(

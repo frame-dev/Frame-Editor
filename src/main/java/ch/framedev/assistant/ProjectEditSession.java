@@ -337,6 +337,7 @@ public final class ProjectEditSession implements AutoCloseable {
 
     @FunctionalInterface interface StagingDeleter { void delete(Path path) throws IOException; }
     private static final class StagingReplaced extends IOException {
+        private static final long serialVersionUID = 1L;
         StagingReplaced(){super("Isolated workspace was replaced; refusing cleanup");}
     }
 

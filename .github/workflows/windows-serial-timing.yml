@@ -1,0 +1,79 @@
+name: Windows same-runner serial timing
+on:
+  push:
+    branches: ['roadmap/1.0.6']
+    paths:
+      - 'scripts/compare_windows_serial.py'
+      - '.github/workflows/windows-serial-timing.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: frame-win-serial-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        order: [baseline-first, candidate-first]
+    runs-on: windows-latest
+    timeout-minutes: 18
+    env:
+      FRAME_REQUIRE_LSP_TESTS: 'true'
+      FRAME_TEST_MANAGED_PYTHON: 'true'
+      NPM_CONFIG_PREFER_OFFLINE: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+      - uses: actions/checkout@v4
+        with:
+          ref: f8ffae0f4dc29858c5996a7931b7bf25d501f6ff
+          path: baseline
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          cache-dependency-path: candidate/pom.xml
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.2.1'
+          cache-disabled: true
+      - name: Configure real language servers and Gradle
+        shell: bash
+        run: |
+          gradle_home="$(dirname "$(dirname "$(realpath "$(command -v gradle)")")")"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then gradle_home="$(cygpath -w "$gradle_home")"; fi
+          echo "GRADLE_HOME=$gradle_home" >> "$GITHUB_ENV"
+          prefix="$RUNNER_TEMP/frame-ci-lsp"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then prefix="$(cygpath -u "$prefix")"; fi
+          npm install --prefix "$prefix" --ignore-scripts --no-audit --no-fund \
+            pyright@1.1.414 typescript@5.9.3 typescript-language-server@6.1.0 \
+            vscode-langservers-extracted@4.10.0 intelephense@1.18.5 yaml-language-server@2.0.0
+          bin="$prefix/node_modules/.bin"
+          export PATH="$bin:$PATH"
+          for server in pyright-langserver typescript-language-server vscode-html-language-server vscode-css-language-server intelephense yaml-language-server; do
+            command -v "$server" || exit 1
+          done
+          if [[ "$RUNNER_OS" == "Windows" ]]; then bin="$(cygpath -w "$bin")"; fi
+          printf '%s\n' "$bin" >> "$GITHUB_PATH"
+      - name: Compare slow unchanged serial classes on the same host
+        shell: bash
+        env:
+          ORDER: ${{ matrix.order }}
+        run: python -B candidate/scripts/compare_windows_serial.py --baseline baseline --candidate candidate --order "$ORDER"
+      - name: Scope of this comparison
+        if: always()
+        shell: bash
+        run: echo "Diagnostic comparison only; no release or artifact upload." >> "$GITHUB_STEP_SUMMARY"

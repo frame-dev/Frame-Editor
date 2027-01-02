@@ -19,6 +19,11 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ProjectReloadTest {
     static final boolean WINDOWS=File.separatorChar=='\\';
+    private static long phase(String fixture,String name,long start) {
+        long now=System.nanoTime();
+        System.out.printf(Locale.ROOT,"FRAME_TEST_TIMING %s %s %.3fs%n",fixture,name,(now-start)/1_000_000_000.0);
+        return now;
+    }
     static <T> T edt(Callable<T> action)throws Exception {
         FutureTask<T> task=new FutureTask<>(action);SwingUtilities.invokeAndWait(task);return task.get(20,TimeUnit.SECONDS);
     }
@@ -127,6 +132,7 @@ class ProjectReloadTest {
         try(var resource=Yaml.openResource("reload-project.gradle")){Files.copy(resource,script);}
         for(Path selected:List.of(good,bad)){
             Path log=selected.resolve("result.txt");
+            long phaseStart=System.nanoTime();
             Process child=ch.framedev.config.Platform.process(List.of(gradle.toString(),"-p",selected.toString(),
                     "--offline","--no-daemon","--no-configuration-cache","--init-script",script.toString(),"frameReloadProjectDependencies"))
                     .directory(selected.toFile()).redirectErrorStream(true).redirectOutput(log.toFile()).start();
@@ -140,7 +146,7 @@ class ProjectReloadTest {
                     assertNotEquals(0,child.exitValue(),output);
                     assertTrue(output.contains("Some dependencies could not be resolved"),output);
                 }
-            }finally{if(child.isAlive())child.destroyForcibly();}
+            }finally{if(child.isAlive())child.destroyForcibly();phase("gradle-resolver",selected.equals(good)?"valid-module":"unresolved-module",phaseStart);}
         }
     }
 
@@ -151,6 +157,8 @@ class ProjectReloadTest {
         realDependency(root,true);
     }
     private void realDependency(Path fixture,boolean gradle)throws Exception{
+        String fixtureKind=gradle?"gradle-reload":"maven-reload";
+        long phaseStart=System.nanoTime();
         Assumptions.assumeTrue(BundledJdt.available(),"Real bundled JDT required");
         ch.framedev.config.Runners.executable(gradle?"gradle":"mvn");
         Path root=Files.createDirectories(fixture.resolve("project")).toRealPath();
@@ -173,6 +181,7 @@ class ProjectReloadTest {
             Boolean before=null;long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(120);
             while(before==null&&System.nanoTime()<deadline){before=method(doc,text);if(before==null)Thread.sleep(500);}
             assertNotNull(before,"Initial real project import must answer");assertFalse(before,"Dependency must not exist initially");
+            phaseStart=phase(fixtureKind,"initial-project-ready",phaseStart);
             // Simulate an external watcher missing a saved config event. The explicit Reload action
             // must deliver reindex itself, not accidentally pass because the watcher handled it.
             var sessionField=doc.getClass().getDeclaredField("session");sessionField.setAccessible(true);Object session=sessionField.get(doc);
@@ -184,11 +193,14 @@ class ProjectReloadTest {
             JMenuItem item=edt(()->menu(explorerMenu(e,descriptor),gradle?"Reload Gradle Project":"Reload Maven Project"));assertNotNull(item);
             edt(()->{item.doClick(0);assertSame(tab,e.current());assertTrue(tab.dirty);assertFalse(e.isShowing());return null;});
             await(()->edt(()->!e.terminals.automaticRunBusy()&&e.projectUpdateStatus.getToolTipText()!=null&&e.projectUpdateStatus.getToolTipText().contains("reindexing")),100);
+            phaseStart=phase(fixtureKind,"explicit-reload-finished",phaseStart);
             boolean found=false;deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(180);
             while(!found&&System.nanoTime()<deadline){found=Boolean.TRUE.equals(method(doc,text));if(!found)Thread.sleep(900);}
             assertTrue(found,"Actual JDT must discover newly declared dependency through explicit reload");
+            phaseStart=phase(fixtureKind,"dependency-completion-ready",phaseStart);
             assertEquals(disk,Files.readString(source));edt(()->{assertSame(doc,tab.server);assertTrue(tab.dirty);assertEquals(text,tab.area.getText());return null;});
             System.out.println((gradle?"GRADLE":"MAVEN")+" MENU RELOAD ACTUAL DEPENDENCY RESOLUTION AND JDT COMPLETION VERIFIED");
+            phase(fixtureKind,"dirty-buffer-and-disk-verified",phaseStart);
         }finally{edt(()->{e.dispose();return null;});LanguageServers.awaitShutdowns();}
     }
     private static Boolean method(LanguageServers.Document doc,String text)throws Exception{

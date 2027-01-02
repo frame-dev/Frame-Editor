@@ -185,7 +185,9 @@ final class InlineSuggestions {
                     ||Character.getType(c)==Character.FORMAT)){
             clear(PREVIEW_UNAVAILABLE);return false;
         }
-        if(!pending.area.showInlinePreview(request.caretOffset(),insertion)){clear(PREVIEW_UNAVAILABLE);return false;}
+        String id=OfficialExtensionUpdates.identity(pending.jar);
+        String provider="frame-codex".equals(id)?"Codex":"frame-copilot".equals(id)?"Copilot":"Inline suggestion";
+        if(!pending.area.showInlinePreview(request.caretOffset(),insertion,provider)){clear(PREVIEW_UNAVAILABLE);return false;}
         pending.insertion=insertion;
         // An untouched automatic popup may yield to the ready ghost. Explicit
         // or navigated suggestions keep priority; hold the ghost briefly, hidden.

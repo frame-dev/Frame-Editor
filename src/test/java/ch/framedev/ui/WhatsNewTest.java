@@ -42,12 +42,12 @@ class WhatsNewTest {
                             try{
                                 var body=find(dialog,JTextPane.class,"releaseNotesMarkdown");assertNotNull(body);assertTrue(body.isShowing());assertFalse(body.isEditable());
                                 String notes=body.getDocument().getText(0,body.getDocument().getLength());
-                                assertTrue(notes.contains("Editor and workbench"),notes);assertFalse(notes.contains("### Editor and workbench"));
-                                assertTrue(notes.contains("project-wide text search/replace"),notes);assertFalse(notes.contains("emergency recovery snapshots"),"Historical 1.0.4 notes must not be displayed for 1.0.5");
-                                assertTrue(StyleConstants.isBold(body.getStyledDocument().getCharacterElement(notes.indexOf("Editor and workbench")).getAttributes()));
+                                String heading=ExtensionMetadata.frameVersion().equals("1.0.6")?"Quality and performance":"Editor and workbench";assertTrue(notes.contains(heading),notes);assertFalse(notes.contains("### "+heading));
+                                assertTrue(notes.contains(ExtensionMetadata.frameVersion().equals("1.0.6")?"portable workbench profile":"project-wide text search/replace"),notes);assertFalse(notes.contains("emergency recovery snapshots"),"Historical notes must not be displayed for the current version");
+                                assertTrue(StyleConstants.isBold(body.getStyledDocument().getCharacterElement(notes.indexOf(heading)).getAttributes()));
                                 var version=find(dialog,JLabel.class,"releaseNotesVersion");assertNotNull(version);assertTrue(version.getText().contains(ExtensionMetadata.frameVersion()),version.getText());
                                 var scroll=find(dialog,JScrollPane.class,"releaseNotesScroll");assertNotNull(scroll);assertTrue(body.getScrollableTracksViewportWidth());
-                                body.select(notes.indexOf("Editor and workbench"),notes.indexOf("Editor and workbench")+6);assertEquals("Editor",body.getSelectedText());
+                                body.select(notes.indexOf(heading),notes.indexOf(heading)+6);assertEquals(heading.substring(0,6),body.getSelectedText());
                                 assertFalse(body.getEditorKit() instanceof javax.swing.text.html.HTMLEditorKit);
                                 assertEquals(editor.config.theme.color("foreground"),body.getForeground());
                             }catch(Throwable ex){failure.set(ex);}finally{dialog.dispose();}

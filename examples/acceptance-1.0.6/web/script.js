@@ -1,0 +1,1 @@
+let count=0; document.querySelector("#click").addEventListener("click",()=>{document.querySelector("#state").textContent="Clicked "+(++count)+" time(s)";});

@@ -55,13 +55,19 @@ class PublishedUpdateSmokeTest {
     var apply=new FutureTask<Void>(()->{
      var field=Editor.class.getDeclaredField("extensions");field.setAccessible(true);
      var host=(ExtensionHost)field.get(editor);
+     if(local)for(String language:languages){
+      String name="frame-"+language+"-lsp-1.0-SNAPSHOT.jar";
+      assertEquals("Enabled",host.extensionStatus(name),"Published old JAR must link and activate before replacement: "+name);
+      assertTrue(host.languageEnabled(language),"Old adapter must register its actual language: "+language);
+      assertEquals(oldHashes.get(name),ExtensionHost.digest(dir.resolve(name)));
+     }
      for(String language:languages){
       String name="frame-"+language+"-lsp-1.0-SNAPSHOT.jar",assetName="frame-"+language+"-lsp.jar";
       if(!local&&adopt&&language.equals("csharp")){
        host.applyOfficialUpdate(approved);continue;
       }
       if(!local){continue;}
-      Path staged=Files.copy(Path.of("new",assetName),dir.resolve("staged-"+language+".tmp"));
+      Path staged=Files.copy(Path.of(System.getProperty("frame.live.update.next.dir","new"),assetName),dir.resolve("staged-"+language+".tmp"));
       String hash=ExtensionHost.digest(staged);
       assertThrows(java.io.IOException.class,()->host.applyOfficialUpdate(new OfficialExtensionUpdates.Staged(new OfficialExtensionUpdates.Update(name,oldHashes.get(name),new OfficialExtensionUpdates.Asset(assetName,"a".repeat(64),java.net.URI.create("https://example.invalid/local"))),staged)));
       assertEquals(oldHashes.get(name),ExtensionHost.digest(dir.resolve(name)));

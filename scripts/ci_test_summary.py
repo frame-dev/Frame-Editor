@@ -58,10 +58,66 @@ def fail_summary(root):
     return "\n".join(lines)
 
 
+def timing_summary(root):
+    """Aggregate the fresh CI reports; never include inputs, output or paths."""
+    classes = {}
+    methods = []
+    passed = failed = errors = skipped = malformed = 0
+    for report in sorted(root.glob("**/target/surefire-reports/TEST-*.xml")):
+        if not report.resolve().is_relative_to(root.resolve()) or report.is_symlink():
+            continue
+        try:
+            if report.stat().st_size > 16 * 1024 * 1024:
+                malformed += 1
+                continue
+            document = ET.parse(report)
+        except (ET.ParseError, OSError):
+            malformed += 1
+            continue
+        for case in document.iter("testcase"):
+            if case.find("skipped") is not None:
+                skipped += 1
+                continue
+            if case.find("failure") is not None:
+                failed += 1
+            elif case.find("error") is not None:
+                errors += 1
+            else:
+                passed += 1
+            name = safe_qualified(case.get("classname"))
+            method = re.match(r"^[A-Za-z_$][A-Za-z0-9_$]*", case.get("name", ""))
+            method = method.group(0) if method and len(method.group(0)) <= 100 else "unknown"
+            duration = case.get("time", "")
+            if not re.fullmatch(r"\d{1,7}(?:\.\d{1,6})?", duration):
+                continue
+            seconds = float(duration)
+            count, elapsed = classes.get(name, (0, 0.0))
+            classes[name] = (count + 1, elapsed + seconds)
+            methods.append((seconds, name, method))
+    total = passed + failed + errors + skipped
+    lines = ["## Maven test timings (sanitized)", "",
+             f"Reported cases: {total}; passed {passed}; failed {failed}; errors {errors}; skipped {skipped}.",
+             "", "Summed testcase durations, not CI wall-clock time. Parameterized inputs and raw output omitted.", "",
+             "| Slowest classes | Timed cases | Seconds |", "| --- | ---: | ---: |"]
+    for name, (count, seconds) in sorted(classes.items(), key=lambda item: (-item[1][1], item[0]))[:15]:
+        lines.append(f"| `{name}` | {count} | {seconds:.3f} |")
+    lines.extend(["", "| Slowest test methods | Seconds |", "| --- | ---: |"])
+    for seconds, name, method in sorted(methods, key=lambda row: (-row[0], row[1], row[2]))[:15]:
+        lines.append(f"| `{name}.{method}` | {seconds:.3f} |")
+    if malformed:
+        lines.append(f"\n{malformed} unreadable or oversized test reports omitted.")
+    if not total:
+        lines.append("\nNo completed testcase reports found.")
+    lines.append("")
+    return "\n".join(lines)
+
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, default=Path("."))
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--timings", action="store_true")
     args = parser.parse_args()
     with args.output.open("a", encoding="utf-8") as output:
-        output.write(fail_summary(args.root))
+        output.write(timing_summary(args.root) if args.timings else fail_summary(args.root))

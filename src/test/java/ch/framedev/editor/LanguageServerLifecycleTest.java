@@ -25,6 +25,28 @@ class LanguageServerLifecycleTest {
         while(children.stream().anyMatch(LanguageServerLifecycleTest::alive) && System.nanoTime()<deadline) Thread.sleep(25);
     }
 
+    @Test void retirementWaitsForOwnedDescendant(@TempDir Path root) throws Exception {
+        Path log=root.resolve("launch.log");
+        Path file=Files.writeString(root.resolve("example.txt"),"example");
+        var args=new ArrayList<>(command(log).get("test"));
+        args.set(args.size()-1,"descendant");
+        ProcessHandle owned=null;
+        try {
+            try(var servers=new LanguageServers();
+                    var doc=servers.connect(file,root,"test",Map.of("test",args))) {
+                complete(doc,"unsaved");
+                long pid=Long.parseLong(Files.readString(root.resolve("launch.log.child")).strip());
+                owned=ProcessHandle.of(pid).orElseThrow();
+                assertTrue(owned.isAlive(),"Fixture starts an actual live descendant");
+            }
+            LanguageServers.awaitShutdowns();
+            assertNotNull(owned);
+            assertFalse(owned.isAlive(),"Retirement must not complete while an owned descendant is alive");
+        } finally {
+            if (owned != null && owned.isAlive()) owned.destroyForcibly();
+        }
+    }
+
     @Test void lastTabReleasesServerAndReopeningStillWorks(@TempDir Path folder) throws Exception {
         var children=new ArrayList<Long>();
         try(var servers=new LanguageServers()) {

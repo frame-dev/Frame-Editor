@@ -51,6 +51,115 @@ class LanguageServersTest {
             System.out.println("JDT LIBRARY METHOD SOURCE VERIFIED");
         }
     }
+    private static Path localAnnotationProcessor(Path root)throws Exception{
+        // Compile a tiny local, trusted, deterministic processor; never download an executable processor for this test.
+        Path processorSrc=Files.createDirectories(root.resolve("processor-src/fixture")),classes=Files.createDirectory(root.resolve("classes"));
+        Path processor=Files.writeString(processorSrc.resolve("Generate.java"),"""
+                package fixture;
+                import java.util.Set;
+                import javax.annotation.processing.*;
+                import javax.lang.model.*;
+                import javax.lang.model.element.*;
+                @SupportedAnnotationTypes("*")
+                @SupportedSourceVersion(SourceVersion.RELEASE_8)
+                public class Generate extends AbstractProcessor {
+                    private boolean done;
+                    public boolean process(Set<? extends TypeElement> annotations, RoundEnvironment round) {
+                        if (!done && !round.processingOver()) {
+                            done=true;
+                            try (java.io.Writer w=processingEnv.getFiler().createSourceFile("demo.Generated").openWriter()) {
+                                w.write("package demo; public class Generated { public static String value() { return \\\"ok\\\"; } }");
+                            } catch(java.io.IOException err){throw new RuntimeException(err);}
+                        }
+                        return false;
+                    }
+                }
+                """);
+        assertEquals(0,javax.tools.ToolProvider.getSystemJavaCompiler().run(null,null,null,"--release","8","-d",classes.toString(),processor.toString()));
+        Path repo=Files.createDirectories(root.resolve("repo/fixture/apt-demo/1.0"));
+        Path jar=repo.resolve("apt-demo-1.0.jar");
+        try(var out=new java.util.jar.JarOutputStream(Files.newOutputStream(jar))){
+            out.putNextEntry(new java.util.jar.JarEntry("fixture/Generate.class"));Files.copy(classes.resolve("fixture/Generate.class"),out);out.closeEntry();
+            out.putNextEntry(new java.util.jar.JarEntry("META-INF/services/javax.annotation.processing.Processor"));out.write("fixture.Generate".getBytes(java.nio.charset.StandardCharsets.UTF_8));out.closeEntry();
+        }
+        Files.writeString(repo.resolve("apt-demo-1.0.pom"),"<project><modelVersion>4.0.0</modelVersion><groupId>fixture</groupId><artifactId>apt-demo</artifactId><version>1.0</version></project>");
+        return jar;
+    }
+    @Test
+    void realJdtMavenAnnotationProcessing(@TempDir Path root)throws Exception{
+        requireServer(BundledJdt.available()||LanguageServers.findJdtHome().isPresent(),"JDT LS required");
+        localAnnotationProcessor(root);
+        Path project=Files.createDirectory(root.resolve("project")),src=Files.createDirectories(project.resolve("src/main/java/demo"));
+        String pom="""
+            <project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>
+            <groupId>fixture</groupId><artifactId>consumer</artifactId><version>1.0</version>
+            <properties><maven.compiler.source>17</maven.compiler.source><maven.compiler.target>17</maven.compiler.target></properties>
+            <repositories><repository><id>frame-local-test</id><url>%s</url></repository></repositories>
+            <build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId><version>3.14.1</version>
+            <configuration><annotationProcessorPaths><path><groupId>fixture</groupId><artifactId>apt-demo</artifactId><version>1.0</version></path></annotationProcessorPaths>
+            <annotationProcessors><annotationProcessor>fixture.Generate</annotationProcessor></annotationProcessors></configuration>
+            </plugin></plugins></build></project>
+            """.formatted(root.resolve("repo").toUri());
+        Files.writeString(project.resolve("pom.xml"),pom);
+        String source="package demo; class Main { String text=Generated.value(); }";
+        Path file=Files.writeString(src.resolve("Main.java"),source);
+        verifyAutomaticAnnotationProcessing(file,project,source);
+    }
+
+    @Test
+    void realJdtGradleAnnotationProcessing(@TempDir Path root)throws Exception{
+        requireServer(BundledJdt.available()||LanguageServers.findJdtHome().isPresent(),"JDT LS required");
+        requireExecutable("gradle");
+        localAnnotationProcessor(root);
+        Path project=Files.createDirectory(root.resolve("project")),src=Files.createDirectories(project.resolve("src/main/java/demo"));
+        Files.writeString(project.resolve("settings.gradle"),"rootProject.name = 'frame-apt-fixture'\n");
+        Files.writeString(project.resolve("build.gradle"),"plugins { id 'java' }\ndependencies { annotationProcessor files('../repo/fixture/apt-demo/1.0/apt-demo-1.0.jar') }\njava { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }");
+        String source="package demo; class Main { String text=Generated.value(); }";
+        Path file=Files.writeString(src.resolve("Main.java"),source);
+        assertTrue(GradleAnnotationPolicy.enabled(project.toUri().toString()));
+        verifyAutomaticAnnotationProcessing(file,project,source);
+    }
+    private static void verifyAutomaticAnnotationProcessing(Path file,Path project,String source)throws Exception{
+        try(var servers=new LanguageServers();var doc=servers.connect(file,project,"java",Map.of("java",List.of("jdtls")))){
+            // Start the real server and wait for automatic project import/processing.
+            doc.query(source,(svc,id)->svc.hover(new org.eclipse.lsp4j.HoverParams(id,new Position(0,source.indexOf("Generated"))))).get(60,TimeUnit.SECONDS);
+            long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
+            boolean generated=false;
+            while(!generated&&System.nanoTime()<deadline){
+                try(var paths=Files.walk(project)){generated=paths.anyMatch(path->path.getFileName().toString().equals("Generated.java"));}
+                if(!generated)Thread.sleep(200);
+            }
+            assertTrue(generated,"JDT annotation processing must generate code without explicit build");
+            assertEquals(LanguageServers.JavaInspection.SUCCEED,doc.inspectJavaWorkspace(source).get(100,TimeUnit.SECONDS),"Actual generated class must compile");
+        }
+        LanguageServers.awaitShutdowns();
+    }
+
+    @Test
+    void realJdtHonorsJava8And27ProjectTargets(@TempDir Path root)throws Exception{
+        var runtimes=ch.framedev.config.JdkHomes.projectRuntimes();
+        assumeTrue(runtimes.stream().anyMatch(m->"JavaSE-1.8".equals(m.get("name")))&&runtimes.stream().anyMatch(m->"JavaSE-27".equals(m.get("name"))),
+                "Real JDK 8 and 27 are needed for this optional cross-version fixture");
+        requireServer(BundledJdt.available()||LanguageServers.findJdtHome().isPresent(),"JDT LS required");
+        for(int version:new int[]{8,27}){
+            Path project=Files.createDirectory(root.resolve("java"+version)), src=Files.createDirectories(project.resolve("src/main/java/demo"));
+            Files.writeString(project.resolve("pom.xml"),"<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion><groupId>fixture</groupId><artifactId>java"+version+"</artifactId><version>1</version><properties><maven.compiler.release>"+version+"</maven.compiler.release><maven.compiler.source>"+version+"</maven.compiler.source><maven.compiler.target>"+version+"</maven.compiler.target></properties></project>");
+            String source="package demo; record Main(java.util.List<String> names) { static Main sample(){ return new Main(java.util.List.of(\"hello\")); } }";
+            Path file=Files.writeString(src.resolve("Main.java"),source);
+            try(var servers=new LanguageServers();var doc=servers.connect(file,project,"java",Map.of("java",List.of("jdtls")))){
+                String expected=version==8?"1.8":"27";String actual="";
+                for(int attempt=0;attempt<10&&!expected.equals(actual);attempt++){
+                    actual=doc.javaProjectLevel(source).get(30,TimeUnit.SECONDS);
+                    if(!expected.equals(actual))Thread.sleep(600);
+                }
+                assertEquals(expected,actual,"Actual JDT project compiler compliance");
+                var state=doc.inspectJavaWorkspace(source).get(100,TimeUnit.SECONDS);
+                assertEquals(version==8?LanguageServers.JavaInspection.WITH_ERROR:LanguageServers.JavaInspection.SUCCEED,state,"Actual Java target "+version);
+            }
+            LanguageServers.awaitShutdowns();
+        }
+    }
+
     @Test
     void realJdtRefreshesMavenDependency(@TempDir Path root) throws Exception { refreshDependency(root, false); }
 
@@ -105,6 +214,16 @@ class LanguageServersTest {
                 if (!found) Thread.sleep(1000);
             }
             assertTrue(found, "JDT must discover the dependency without restarting the workspace");
+            String chained=text.replace("refreshedM","refreshedMethod().subs");
+            int chainedCaret=chained.indexOf("subs")+4;
+            boolean chainFound=false;
+            for(int attempt=0;attempt<6&&!chainFound;attempt++){
+                var result=doc.query(chained,(svc,id)->svc.completion(new org.eclipse.lsp4j.CompletionParams(id,new Position(0,chainedCaret)))).get(48,TimeUnit.SECONDS);
+                var choices=result==null?List.<org.eclipse.lsp4j.CompletionItem>of():result.isLeft()?result.getLeft():result.getRight().getItems();
+                chainFound=choices!=null && choices.stream().anyMatch(item->item.getLabel().contains("substring"));
+                if(!chainFound)Thread.sleep(500);
+            }
+            assertTrue(chainFound,"Reloaded dependency method must preserve its return type for chained completion");
             System.out.println((gradle ? "GRADLE" : "MAVEN") + " DEPENDENCY LIVE REINDEX VERIFIED");
         }
     }
@@ -183,6 +302,231 @@ class LanguageServersTest {
                 assertTrue(found, "Real JDT LS did not suggest " + scenario[2]);
             }
         }
+    }
+
+    @Test
+    void realJdtPublishesCheckedExceptionsThroughFileAliases(@TempDir Path root) throws Exception {
+        requireServer(BundledJdt.available() || LanguageServers.findJdtHome().isPresent(), "JDT LS required");
+        Path src = Files.createDirectories(root.resolve("src/main/java/demo"));
+        Files.createDirectory(src.resolve("alias"));
+        Files.writeString(root.resolve("pom.xml"), """
+                <project xmlns="http://maven.apache.org/POM/4.0.0">
+                  <modelVersion>4.0.0</modelVersion><groupId>demo</groupId>
+                  <artifactId>checked-test</artifactId><version>1.0</version>
+                  <properties><maven.compiler.release>17</maven.compiler.release></properties>
+                </project>
+                """);
+        String valid = "package demo; import java.nio.file.*; class Main { void read() throws java.io.IOException { Files.readString(Path.of(\"x\")); } }";
+        String invalid = valid.replace(" throws java.io.IOException", "");
+        Path file = Files.writeString(src.resolve("Main.java"), valid);
+        Path alias = src.resolve("alias/../Main.java");
+        assertNotEquals(alias.toUri(), file.toUri(), "Fixture must send a distinct spelling of the same URI");
+        assertEquals(file.toRealPath(), alias.toRealPath());
+        var checked = new CountDownLatch(1);
+        var cleared = new CountDownLatch(1);
+        var repair = new java.util.concurrent.atomic.AtomicBoolean();
+        try (var servers = new LanguageServers(); var doc = servers.connect(alias, root, "java", Map.of("java", List.of("jdtls")))) {
+            assertNotNull(doc);
+            doc.listen(issues -> {
+                boolean exception = issues.stream().anyMatch(issue ->
+                        issue.getSeverity() == org.eclipse.lsp4j.DiagnosticSeverity.Error &&
+                        issue.getMessage().contains("IOException"));
+                if (exception) checked.countDown();
+                if (repair.get() && checked.getCount() == 0 && issues.stream().noneMatch(issue ->
+                        issue.getSeverity() == org.eclipse.lsp4j.DiagnosticSeverity.Error)) cleared.countDown();
+            });
+            doc.query(valid, (service,id) -> service.hover(new org.eclipse.lsp4j.HoverParams(id,
+                    new Position(0,valid.indexOf("readString")+3)))).get(55,TimeUnit.SECONDS);
+            doc.sync(invalid);
+            doc.query(invalid, (service,id) -> service.hover(new org.eclipse.lsp4j.HoverParams(id,
+                    new Position(0,invalid.indexOf("readString")+3)))).get(55,TimeUnit.SECONDS);
+            assertTrue(checked.await(35,TimeUnit.SECONDS), "Real checked-exception diagnostic must reach the edited alias buffer");
+            repair.set(true);
+            doc.sync(valid);
+            doc.query(valid, (service,id) -> service.hover(new org.eclipse.lsp4j.HoverParams(id,
+                    new Position(0,valid.indexOf("readString")+3)))).get(55,TimeUnit.SECONDS);
+            assertTrue(cleared.await(35,TimeUnit.SECONDS), "Adding throws must clear the actual diagnostic");
+            String partial = "package demo; class Main { void run() { String value = \"abc\"; value.subs } }";
+            boolean found = false;
+            for (int attempt=0;attempt<6 && !found;attempt++) {
+                var reply = doc.query(partial, (service,id) -> service.completion(new org.eclipse.lsp4j.CompletionParams(id,
+                        new Position(0,partial.indexOf("subs")+4)))).get(30,TimeUnit.SECONDS);
+                var items = reply == null ? List.<org.eclipse.lsp4j.CompletionItem>of() :
+                        reply.isLeft() ? reply.getLeft() : reply.getRight().getItems();
+                found = items != null && items.stream().anyMatch(item -> item.getLabel().contains("substring"));
+                if (!found) Thread.sleep(500);
+            }
+            assertTrue(found, "JDT completion still works through the alias after repairing the checked exception");
+            // Explicit completion at an empty member prefix must return the real
+            // field and method, even without any identifier typed after the dot.
+            String member = "package demo; class Main { int frameField; void frameMethod() {} void run() { this. } }";
+            boolean membersFound = false;
+            for (int attempt=0; attempt<6 && !membersFound; attempt++) {
+                var reply = new CompletableFuture<List<org.eclipse.lsp4j.CompletionItem>>();
+                doc.request(member,new Position(0,member.indexOf("this.")+5),true,reply::complete,reply::completeExceptionally);
+                var items = reply.get(30,TimeUnit.SECONDS);
+                membersFound = items.stream().anyMatch(item -> item.getLabel().contains("frameField") &&
+                        item.getKind() == org.eclipse.lsp4j.CompletionItemKind.Field) &&
+                    items.stream().anyMatch(item -> item.getLabel().contains("frameMethod") &&
+                        item.getKind() == org.eclipse.lsp4j.CompletionItemKind.Method);
+                if (!membersFound) Thread.sleep(500);
+            }
+            assertTrue(membersFound,"Explicit empty-prefix member completion must expose genuine field and method kinds");
+            String local = "package demo; class Main { void run() { int frameLocal=1; frameL } }";
+            boolean localFound = false;
+            for (int attempt=0; attempt<6 && !localFound; attempt++) {
+                var reply = new CompletableFuture<List<org.eclipse.lsp4j.CompletionItem>>();
+                doc.request(local,new Position(0,local.lastIndexOf("frameL")+6),true,reply::complete,reply::completeExceptionally);
+                localFound = reply.get(30,TimeUnit.SECONDS).stream().anyMatch(item -> item.getLabel().contains("frameLocal") &&
+                        item.getKind() == org.eclipse.lsp4j.CompletionItemKind.Variable);
+                if (!localFound) Thread.sleep(500);
+            }
+            assertTrue(localFound,"Explicit local-variable completion must expose the actual variable");
+            String chain = "package demo; import java.util.*; class Main { static class Test { List<String> strings = new ArrayList<>(); } void run() { var test = new Test(); test.strings. } }";
+            int chainCaret=chain.indexOf("test.strings.")+"test.strings.".length();
+            for (boolean explicit : List.of(false,true)) {
+                boolean methods=false;
+                for (int attempt=0;attempt<6 && !methods;attempt++) {
+                    var reply=new CompletableFuture<List<org.eclipse.lsp4j.CompletionItem>>();
+                    doc.request(chain,new Position(0,chainCaret),explicit,reply::complete,reply::completeExceptionally);
+                    var items=reply.get(30,TimeUnit.SECONDS);
+                    methods=List.of("add","get","size").stream().allMatch(name->items.stream().anyMatch(item->
+                            item.getLabel().startsWith(name) && item.getKind()==org.eclipse.lsp4j.CompletionItemKind.Method));
+                    if(!methods)Thread.sleep(500);
+                }
+                assertTrue(methods,"Nested List<String> field must offer add/get/size after dot, explicit="+explicit);
+            }
+            String deep="package demo; import java.util.*; class Main { void run() { Map<String,List<String>> data = new HashMap<>(); data.get(\"x\").get(0).subs } }";
+            var deepReply=new CompletableFuture<List<org.eclipse.lsp4j.CompletionItem>>();
+            doc.request(deep,new Position(0,deep.indexOf("subs")+4),true,deepReply::complete,deepReply::completeExceptionally);
+            assertTrue(deepReply.get(30,TimeUnit.SECONDS).stream().anyMatch(item->item.getLabel().contains("substring")),
+                    "Generic Map<String,List<String>> -> List<String> -> String member must retain its concrete type");
+            assertEquals(valid,Files.readString(file),"Unsaved changes must not modify the real file");
+        }
+        LanguageServers.awaitShutdowns();
+    }
+
+    @Test
+    void realJdtReportsSemanticErrorsAndOffersImportFixes(@TempDir Path root) throws Exception {
+        requireServer(BundledJdt.available() || LanguageServers.findJdtHome().isPresent(), "JDT LS required");
+        Path src=Files.createDirectories(root.resolve("src/demo"));
+        String good="package demo; class Main { void run() {} }";
+        String invalid="package demo; class Main { void run() { ArrayList<String> values; int count = \"text\"; int copy = missingName; } }";
+        Path file=Files.writeString(src.resolve("Main.java"),good);
+        var diagnostics=new java.util.concurrent.atomic.AtomicReference<List<org.eclipse.lsp4j.Diagnostic>>(List.of());
+        var received=new CountDownLatch(1);
+        try(var servers=new LanguageServers();var doc=servers.connect(file,root,"java",Map.of("java",List.of("jdtls")))){
+            doc.listen(items->{
+                var errors=items.stream().filter(item->item.getSeverity()==org.eclipse.lsp4j.DiagnosticSeverity.Error).toList();
+                if(errors.stream().anyMatch(item->item.getMessage().contains("ArrayList")) &&
+                        errors.stream().anyMatch(item->item.getMessage().contains("missingName")) &&
+                        errors.stream().anyMatch(item->item.getMessage().toLowerCase(Locale.ROOT).contains("type mismatch"))){
+                    diagnostics.set(errors);received.countDown();
+                }
+            });
+            doc.query(good,(svc,id)->svc.hover(new org.eclipse.lsp4j.HoverParams(id,new Position(0,good.indexOf("run"))))).get(55,TimeUnit.SECONDS);
+            doc.sync(invalid);
+            doc.query(invalid,(svc,id)->svc.hover(new org.eclipse.lsp4j.HoverParams(id,new Position(0,invalid.indexOf("ArrayList"))))).get(55,TimeUnit.SECONDS);
+            assertTrue(received.await(35,TimeUnit.SECONDS),"Missing import, incompatible type and undefined name must all appear as real errors");
+            var missing=diagnostics.get().stream().filter(item->item.getMessage().contains("ArrayList")).findFirst().orElseThrow();
+            var fixes=doc.query(invalid,(svc,id)->svc.codeAction(new org.eclipse.lsp4j.CodeActionParams(id,missing.getRange(),
+                    new org.eclipse.lsp4j.CodeActionContext(List.of(missing))))).get(30,TimeUnit.SECONDS);
+            assertNotNull(fixes);
+            var selected=fixes.stream().filter(item->item.isRight() && item.getRight().getTitle().contains("ArrayList")
+                    && item.getRight().getTitle().contains("java.util")).findFirst().orElseThrow();
+            var importAction=selected.getRight();
+            if(importAction.getEdit()==null && importAction.getData()!=null){
+                assertTrue(doc.supportsCodeActionResolve(),"JDT advertises lazy edit resolution");
+                var unresolved=importAction;
+                importAction=doc.query(invalid,(svc,id)->svc.resolveCodeAction(unresolved)).get(30,TimeUnit.SECONDS);
+            }
+            assertNotNull(importAction);
+            assertTrue(new com.google.gson.Gson().toJson(importAction).contains("import java.util.ArrayList;"),
+                    "JDT must resolve the selected actual import edit");
+            String partial="package demo; class Main { void run() { var list = new ArrayLis; } }";
+            var reply=new CompletableFuture<List<org.eclipse.lsp4j.CompletionItem>>();
+            doc.request(partial,new Position(0,partial.indexOf("ArrayLis")+"ArrayLis".length()),true,reply::complete,reply::completeExceptionally);
+            var candidate=reply.get(30,TimeUnit.SECONDS).stream().filter(item->item.getLabel().contains("ArrayList")).findFirst().orElseThrow();
+            var resolved=doc.query(partial,(svc,id)->svc.resolveCompletionItem(candidate)).get(30,TimeUnit.SECONDS);
+            var json=new com.google.gson.Gson();
+            assertTrue((json.toJson(candidate)+json.toJson(resolved)).contains("import java.util.ArrayList;"),
+                    "Java type completion must supply or resolve its actual import edit");
+        }
+        LanguageServers.awaitShutdowns();
+    }
+
+    @Test
+    void realJdtInspectsUnopenedProjectFiles(@TempDir Path root) throws Exception {
+        requireServer(BundledJdt.available() || LanguageServers.findJdtHome().isPresent(), "JDT LS required");
+        Files.writeString(root.resolve("pom.xml"),"""
+                <project xmlns="http://maven.apache.org/POM/4.0.0">
+                  <modelVersion>4.0.0</modelVersion><groupId>demo</groupId><artifactId>project-inspection</artifactId><version>1</version>
+                  <properties><maven.compiler.release>17</maven.compiler.release></properties>
+                </project>
+                """);
+        Path src=Files.createDirectories(root.resolve("src/main/java/demo"));
+        String folderSource="package demo; class Main { void run() {} }";
+        Path open=Files.writeString(src.resolve("Main.java"),folderSource);
+        Path broken=Files.writeString(src.resolve("Broken.java"),"package demo; class Broken { int wrong = \"text\"; }");
+        try(var servers=new LanguageServers();var doc=servers.connect(open,root,"java",Map.of("java",List.of("jdtls")))){
+            var result=doc.inspectJavaWorkspace(folderSource).get(100,TimeUnit.SECONDS);
+            assertNotNull(result,"JDT must reply to workspace inspection");
+            assertEquals(LanguageServers.JavaInspection.WITH_ERROR,result,"The actual workspace build must report errors");
+            long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(30);
+            boolean found=false;
+            while(!found && System.nanoTime()<end){
+                found=doc.workspaceProblems().getOrDefault(broken.toRealPath(),List.of()).stream().anyMatch(d->
+                    d.getSeverity()==org.eclipse.lsp4j.DiagnosticSeverity.Error && d.getMessage().toLowerCase(Locale.ROOT).contains("type mismatch"));
+                if(!found)Thread.sleep(200);
+            }
+            assertTrue(found,()->"JDT must report actual errors in unopened Broken.java; build="+result+" problems="+doc.workspaceProblems());
+            assertFalse(doc.workspaceProblems().containsKey(open.toRealPath()),"Open diagnostics must not be duplicated");
+            Files.writeString(broken,"package demo; class Broken { int wrong = 1; }");
+            servers.fileSaved(broken);
+            var repaired=doc.inspectJavaWorkspace(folderSource).get(100,TimeUnit.SECONDS);
+            assertNotNull(repaired);assertEquals(LanguageServers.JavaInspection.SUCCEED,repaired,"Repaired project must build without errors");
+            long clearEnd=System.nanoTime()+TimeUnit.SECONDS.toNanos(15);
+            while(doc.workspaceProblems().containsKey(broken.toRealPath()) && System.nanoTime()<clearEnd) Thread.sleep(100);
+            assertFalse(doc.workspaceProblems().containsKey(broken.toRealPath()),"Repaired unopened file must clear its stale error");
+        }
+        LanguageServers.awaitShutdowns();
+    }
+
+    @Test
+    void realJdtReturnsSignatureAndOrganizeImports(@TempDir Path root) throws Exception {
+        requireServer(BundledJdt.available() || LanguageServers.findJdtHome().isPresent(), "JDT LS required");
+        Path src=Files.createDirectories(root.resolve("src/demo"));
+        String source="package demo; import java.util.Set; import java.util.List; class Main { void run() { List<String> list = List.of(); list.get(0); } }";
+        Path file=Files.writeString(src.resolve("Main.java"),source);
+        try(var servers=new LanguageServers();var doc=servers.connect(file,root,"java",Map.of("java",List.of("jdtls")))){
+            var caret=new Position(0,source.indexOf("get(")+4);
+            boolean signatureFound=false;
+            for(int attempt=0;attempt<6 && !signatureFound;attempt++){
+                var help=doc.query(source,(svc,id)->svc.signatureHelp(new org.eclipse.lsp4j.SignatureHelpParams(id,caret))).get(30,TimeUnit.SECONDS);
+                signatureFound=help!=null && help.getSignatures()!=null && help.getSignatures().stream().anyMatch(sig->
+                        sig.getLabel().contains("get(") && sig.getLabel().contains("int"));
+                if(!signatureFound)Thread.sleep(500);
+            }
+            assertTrue(signatureFound,"JDT must return its actual List.get(int) signature");
+            var context=new org.eclipse.lsp4j.CodeActionContext(List.of());
+            context.setOnly(List.of("source.organizeImports"));
+            var actions=doc.query(source,(svc,id)->svc.codeAction(new org.eclipse.lsp4j.CodeActionParams(id,
+                    new org.eclipse.lsp4j.Range(caret,caret),context))).get(30,TimeUnit.SECONDS);
+            assertNotNull(actions);
+            var selected=actions.stream().filter(entry->entry.isRight() && entry.getRight().getKind()!=null &&
+                    entry.getRight().getKind().startsWith("source.organizeImports")).findFirst().orElseThrow().getRight();
+            if(selected.getEdit()==null && selected.getData()!=null){
+                assertTrue(doc.supportsCodeActionResolve());
+                var unresolved=selected;
+                selected=doc.query(source,(svc,id)->svc.resolveCodeAction(unresolved)).get(30,TimeUnit.SECONDS);
+            }
+            assertNotNull(selected);
+            assertTrue(selected.getEdit()!=null || (selected.getCommand()!=null &&
+                            "java.apply.workspaceEdit".equals(selected.getCommand().getCommand())),
+                    "Expected actual resolved organize-imports edit");
+            assertEquals(source,Files.readString(file),"Requests must not silently edit the file");
+        }
+        LanguageServers.awaitShutdowns();
     }
 
     @Test

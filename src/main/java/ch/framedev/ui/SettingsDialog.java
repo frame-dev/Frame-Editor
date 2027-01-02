@@ -19,6 +19,8 @@ import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 
 /** Searchable settings that edit a local draft and apply only after validation. */
+// Runtime-only Swing component; Frame persists data, not the live component graph.
+@SuppressWarnings("serial")
 final class SettingsDialog extends JDialog {
     private record SettingRow(String search, JPanel panel) {}
     private record Section(String name, String description, JScrollPane page, JPanel rows,
@@ -67,6 +69,7 @@ final class SettingsDialog extends JDialog {
         toggle("Line numbers", prefs, "lineNumbers");
         toggle("Code folding", prefs, "folding");
         toggle("Suggest as you type", prefs, "autoComplete");
+        toggle("Java: organize imports on explicit save", prefs, "javaOrganizeImportsOnSave");
         toggle("Ctrl + wheel zoom", prefs, "zoomWithCtrl");
 
         page("Appearance", "Colors, font, theme and visual aids.");

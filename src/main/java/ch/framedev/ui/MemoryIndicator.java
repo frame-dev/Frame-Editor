@@ -5,11 +5,17 @@ import static ch.framedev.config.InterfaceScale.px;
 import ch.framedev.config.MemorySettings;
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.HierarchyEvent;
+import java.awt.event.WindowStateListener;
 import java.io.IOException;
 
 /** Compact, non-invasive Frame JVM heap meter. Sampling does not induce garbage collection. */
+// Runtime-only Swing component; Frame persists data, not the live component graph.
+@SuppressWarnings("serial")
 final class MemoryIndicator extends JButton {
-    private final Timer timer = new Timer(1500, e -> refresh());
+    private final Timer timer = new Timer(1500, e -> sample());
+    private Frame frame;
+    private final WindowStateListener stateListener = event -> updateSampling();
 
     MemoryIndicator(Editor editor) {
         setName("frameMemoryIndicator");
@@ -18,17 +24,52 @@ final class MemoryIndicator extends JButton {
         setFont(new Font(Font.SANS_SERIF, Font.PLAIN, px(12)));
         getAccessibleContext().setAccessibleName("Frame Editor heap and memory settings");
         addActionListener(e -> showSettings(editor));
+        addHierarchyListener(event -> {
+            if ((event.getChangeFlags() & (HierarchyEvent.SHOWING_CHANGED
+                    | HierarchyEvent.PARENT_CHANGED | HierarchyEvent.DISPLAYABILITY_CHANGED)) != 0) {
+                bindFrame();
+                updateSampling();
+            }
+        });
         refresh();
+    }
+
+    private void bindFrame() {
+        Window window = isDisplayable() ? SwingUtilities.getWindowAncestor(this) : null;
+        Frame next = window instanceof Frame ancestor ? ancestor : null;
+        if (frame == next) return;
+        if (frame != null) frame.removeWindowStateListener(stateListener);
+        frame = next;
+        if (frame != null) frame.addWindowStateListener(stateListener);
+    }
+
+    private boolean samplingVisible() {
+        return isShowing() && (frame == null || (frame.getExtendedState() & Frame.ICONIFIED) == 0);
+    }
+
+    private void sample() {
+        if (samplingVisible()) refresh();
+        else timer.stop();
+    }
+
+    private void updateSampling() {
+        if (!samplingVisible()) timer.stop();
+        else if (!timer.isRunning()) {
+            refresh(); // The first visible value is current, not the last hidden sample.
+            timer.start();
+        }
     }
 
     @Override public void addNotify() {
         super.addNotify();
-        refresh();
-        timer.start();
+        bindFrame();
+        updateSampling();
     }
 
     @Override public void removeNotify() {
         timer.stop();
+        if (frame != null) frame.removeWindowStateListener(stateListener);
+        frame = null;
         super.removeNotify();
     }
 

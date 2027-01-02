@@ -3,14 +3,13 @@ package ch.framedev.editor;
 import ch.framedev.config.Completions.Vocabulary;
 
 import org.eclipse.lsp4j.CompletionItem;
-import org.eclipse.lsp4j.CompletionItemKind;
-import org.eclipse.lsp4j.InsertTextFormat;
+import org.eclipse.lsp4j.CompletionContext;
+import org.eclipse.lsp4j.CompletionTriggerKind;
 import org.eclipse.lsp4j.Position;
 import org.fife.ui.autocomplete.*;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.fife.ui.rsyntaxtextarea.TokenTypes;
 
-import java.awt.Component;
 import java.util.*;
 import java.util.regex.Pattern;
 
@@ -23,10 +22,29 @@ public final class CodeCompletion extends AutoCompletion {
     private InlineCompletionPopup inline;
     private long requestGeneration;
     private boolean priorityPopup;
+    private long explicitRequestTicket = -1;
+    record IncompleteSnapshot(String text,int caret,int start,long epoch) {}
+    private IncompleteSnapshot lastIncomplete;
+
+    static CompletionContext context(boolean explicit,Set<String> triggers,IncompleteSnapshot incomplete,
+                                     String snapshot,int caret,int start,long epoch){
+        if(explicit)return new CompletionContext(CompletionTriggerKind.Invoked);
+        if(incomplete!=null&&incomplete.epoch()==epoch&&epoch>=0&&incomplete.start()==start&&caret>incomplete.caret()
+                &&caret<=snapshot.length()&&incomplete.caret()<=incomplete.text().length()
+                &&snapshot.regionMatches(0,incomplete.text(),0,incomplete.caret())
+                &&snapshot.substring(caret).equals(incomplete.text().substring(incomplete.caret()))
+                &&snapshot.substring(incomplete.caret(),caret).codePoints().allMatch(Character::isJavaIdentifierPart))
+            return new CompletionContext(CompletionTriggerKind.TriggerForIncompleteCompletions);
+        if(caret>0&&caret==start&&caret<=snapshot.length()){
+            String last=snapshot.substring(caret-1,caret);
+            if(triggers.contains(last))return new CompletionContext(CompletionTriggerKind.TriggerCharacter,last);
+        }
+        return null;
+    }
     private final java.awt.event.KeyAdapter inputGuard = new java.awt.event.KeyAdapter() {
         @Override public void keyPressed(java.awt.event.KeyEvent e) {
             int key=e.getKeyCode();
-            if (key == java.awt.event.KeyEvent.VK_ESCAPE) invalidateRequest();
+            if (key == java.awt.event.KeyEvent.VK_ESCAPE){lastIncomplete=null;invalidateRequest();}
             if(isPopupVisible()&&(key==java.awt.event.KeyEvent.VK_UP||key==java.awt.event.KeyEvent.VK_DOWN
                     ||key==java.awt.event.KeyEvent.VK_PAGE_UP||key==java.awt.event.KeyEvent.VK_PAGE_DOWN
                     ||key==java.awt.event.KeyEvent.VK_LEFT||key==java.awt.event.KeyEvent.VK_RIGHT
@@ -49,11 +67,12 @@ public final class CodeCompletion extends AutoCompletion {
         invalidateRequest();
     };
     private final java.awt.event.FocusAdapter focusGuard = new java.awt.event.FocusAdapter() {
-        @Override public void focusLost(java.awt.event.FocusEvent event) { invalidateRequest(); }
+        @Override public void focusLost(java.awt.event.FocusEvent event) { lastIncomplete=null;invalidateRequest(); }
     };
 
     private void invalidateRequest() {
         requestGeneration++;
+        explicitRequestTicket=-1;
         if (server != null) server.cancelCompletion();
         if (inline != null) inline.invalidateDocumentation();
         ((Provider) getCompletionProvider()).serverItems = List.of();
@@ -131,10 +150,17 @@ public final class CodeCompletion extends AutoCompletion {
         component.addCaretListener(caretGuard);
         component.addFocusListener(focusGuard);
         if (component instanceof RSyntaxTextArea area) {
-            inline = new InlineCompletionPopup(area, getListCellRenderer(),
+            inline = new InlineCompletionPopup(area, rendererForCompletion(),
                     () -> getCompletionProvider().getCompletions(area), this::insertCompletion, this::documentation);
             inline.onInteraction(()->priorityPopup=true);
         }
+    }
+
+    // AutoCompletion exposes a raw renderer; its documented list values are Completion objects.
+    // Retain custom renderers supplied through the inherited setter as well as the default.
+    @SuppressWarnings("unchecked")
+    ListCellRenderer<? super Completion> rendererForCompletion() {
+        return (ListCellRenderer<? super Completion>) getListCellRenderer();
     }
 
     private java.util.concurrent.CompletableFuture<String> documentation(Completion completion) {
@@ -176,7 +202,7 @@ public final class CodeCompletion extends AutoCompletion {
             LanguageServers.Document server) {
         if (snippet != null) { snippet.close(); snippet = null; }
         if (this.server != null && this.server != server) this.server.close();
-        invalidateRequest();
+        lastIncomplete=null;invalidateRequest();
         this.server = server;
         Provider provider = (Provider) getCompletionProvider();
         provider.vocabulary = vocabulary;
@@ -219,6 +245,10 @@ public final class CodeCompletion extends AutoCompletion {
     public void showSuggestions() { showSuggestions(true); }
     private void showSuggestions(boolean explicit) {
         if (!(getTextComponent() instanceof RSyntaxTextArea area) || !area.isShowing()) return;
+        // A timer already queued by typing must not cancel or replace the
+        // explicit result for this unchanged snapshot, even if no popup
+        // exists yet. A real edit/caret change invalidates the ticket.
+        if (!explicit && explicitRequestTicket == requestGeneration) return;
         if(explicit)priorityPopup=true;
         else if(!isPopupVisible())priorityPopup=false;
         if(!explicit&&!priorityPopup&&area instanceof ch.framedev.syntax.CodeArea code&&code.inlinePreviewVisible())return;
@@ -237,21 +267,31 @@ public final class CodeCompletion extends AutoCompletion {
                 new Position(
                         area.getCaretLineNumber(), caret - area.getLineStartOffsetOfCurrentLine());
         long ticket = ++requestGeneration;
+        explicitRequestTicket = explicit ? ticket : -1;
         var requestedServer = server;
         status.accept("Language server: requesting suggestions...");
-        requestedServer.request(
+        int requestStart=caret-provider.getAlreadyEnteredText(area).length();
+        CompletionContext trigger=context(explicit,requestedServer.completionTriggers(),requestedServer.smartCompletionContexts()?lastIncomplete:null,snapshot,caret,requestStart,requestedServer.connectionGeneration());
+        requestedServer.requestDetailed(
                 snapshot,
                 position,
-                items -> {
+                trigger,
+                reply -> {
+                    var items=reply.items();
                     if (ticket != requestGeneration || requestedServer != server || requestedServer.connectionGeneration() < 0
                             || caret != area.getCaretPosition()
-                            || !snapshot.equals(area.getText())) return;
-                    if (items.isEmpty()) { status.accept("Language server: no matching suggestions"); return; }
+                            || !snapshot.equals(area.getText())) {
+                        if (ticket == requestGeneration) explicitRequestTicket = -1;
+                        return;
+                    }
+                    lastIncomplete=requestedServer.smartCompletionContexts()&&reply.incomplete()?new IncompleteSnapshot(snapshot,caret,requestStart,requestedServer.connectionGeneration()):null;
+                    if (items.isEmpty()) { explicitRequestTicket = -1; status.accept("Language server: no matching suggestions"); return; }
+                    if (explicit) priorityPopup = true;
                     provider.serverItems = items;
                     provider.serverEpoch = requestedServer.connectionGeneration();
                     provider.snapshot = snapshot;
                     provider.serverCaret = caret;
-                    status.accept("Language server: " + items.size() + " suggestions");
+                    status.accept("Language server: " + items.size() + " suggestions" + (reply.incomplete()?" (type to narrow)":""));
                     provider.serverStart = caret - provider.getAlreadyEnteredText(area).length();
                     provider.serverPosition = position;
                     // Cache a valid explicit response even if the OS window is
@@ -266,6 +306,7 @@ public final class CodeCompletion extends AutoCompletion {
                         setHideOnNoText(true);
                     }
                 }, error -> {
+                    if (ticket == requestGeneration) explicitRequestTicket = -1;
                     if (ticket == requestGeneration && area.isFocusOwner() && caret == area.getCaretPosition())
                         status.accept("Language server not ready: " + (error.getCause() == null ? error.getMessage() : error.getCause().getMessage()));
                 });
@@ -551,6 +592,9 @@ public final class CodeCompletion extends AutoCompletion {
             // Preserve matches anywhere in a large server response, but sort only a bounded
             // number of eligible suggestions on the event thread.
             var ordered = new ArrayList<CompletionItem>();
+            // Reuse line offsets for structured-language edit ranges within this exact response.
+            // Direct label matches need no index, and nothing survives a popup refresh.
+            LspEdits.LineIndex lineIndex=null;
             for (var item : serverItems) {
                 if (item == null) continue;
                 String label = item.getLabel();
@@ -564,7 +608,8 @@ public final class CodeCompletion extends AutoCompletion {
                         var edit=item.getTextEdit();
                         if(edit!=null){
                             var range=edit.isLeft()?edit.getLeft().getRange():edit.getRight().getInsert();
-                            int from=LspEdits.offset(snapshot,range.getStart()),to=LspEdits.offset(snapshot,range.getEnd());
+                            if(lineIndex==null)lineIndex=new LspEdits.LineIndex(snapshot);
+                            int from=lineIndex.offset(range.getStart()),to=lineIndex.offset(range.getEnd());
                             if(from<=start&&serverCaret<=to&&serverCaret-from<=256)replacedPrefix=snapshot.substring(from,serverCaret);
                         }
                     }catch(RuntimeException ignored){}

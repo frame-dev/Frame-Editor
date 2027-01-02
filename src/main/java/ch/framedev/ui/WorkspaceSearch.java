@@ -75,11 +75,16 @@ final class WorkspaceSearch {
         options.pattern();globs(options.includes());globs(options.excludes());
     }
     private static boolean allowed(Path relative,List<Glob> include,List<Glob> exclude){
+        if(excluded(relative,exclude))return false;
+        return include.isEmpty()||include.stream().anyMatch(glob->glob.matches(relative));
+    }
+
+    private static boolean excluded(Path relative,List<Glob> exclude){
         for(Path part=relative;part!=null;part=part.getParent()){
             Path current=part;
-            if(exclude.stream().anyMatch(glob->glob.matches(current)))return false;
+            if(exclude.stream().anyMatch(glob->glob.matches(current)))return true;
         }
-        return include.isEmpty()||include.stream().anyMatch(glob->glob.matches(relative));
+        return false;
     }
 
     static Summary scan(Path root,Options options,Map<Path,OpenSnapshot> open,BooleanSupplier cancelled,
@@ -90,7 +95,7 @@ final class WorkspaceSearch {
         var include=globs(options.includes());var exclude=globs(options.excludes());
         int[] count=new int[6]; // visited, searched, skipped, files, matches, retained characters
         boolean[] limited={false};
-        ProjectFiles.Walk walk=ProjectFiles.walk(root,cancelled,(path,attrs)->{
+        ProjectFiles.Walk walk=ProjectFiles.walk(root,cancelled,path->excluded(scope.relativize(path),exclude),(path,attrs)->{
             if(cancelled.getAsBoolean())return false;
             if(count[0]>=options.maxFiles()){limited[0]=true;return false;}
             count[0]++;
@@ -153,7 +158,9 @@ final class WorkspaceSearch {
         return new Disk(new DocumentTab.LoadedFile(path,normalized,after.lastModifiedTime().toMillis(),digest,newline,bom),version,mixed);
     }
 
-    private static final class Abort extends RuntimeException{}
+    private static final class Abort extends RuntimeException{
+        private static final long serialVersionUID = 1L;
+    }
     private static final class Budget {
         final BooleanSupplier cancelled;final long deadline=System.nanoTime()+1_500_000_000L;int calls;
         Budget(BooleanSupplier cancelled){this.cancelled=cancelled;}

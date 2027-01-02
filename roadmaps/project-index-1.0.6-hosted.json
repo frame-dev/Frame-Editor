@@ -1,0 +1,89 @@
+{
+  "run": 53214752015,
+  "platforms": [
+    {
+      "platform": "Ubuntu",
+      "focused_tests": 24,
+      "failures": 0,
+      "errors": 0,
+      "skips": 0,
+      "baseline": {
+        "lexical_median_ms": 20.71,
+        "lexical_symbols": 7500,
+        "matches": 100,
+        "reused": 0,
+        "search_median_ms": 47.83,
+        "visited": 3100
+      },
+      "candidate": {
+        "lexical_median_ms": 3.75,
+        "lexical_symbols": 7500,
+        "matches": 100,
+        "reused": 400,
+        "search_median_ms": 30.28,
+        "visited": 100
+      }
+    },
+    {
+      "platform": "Windows",
+      "focused_tests": 24,
+      "failures": 0,
+      "errors": 0,
+      "skips": 0,
+      "baseline": {
+        "lexical_median_ms": 19.69,
+        "lexical_symbols": 7500,
+        "matches": 100,
+        "reused": 0,
+        "search_median_ms": 95.56,
+        "visited": 3100
+      },
+      "candidate": {
+        "lexical_median_ms": 5.84,
+        "lexical_symbols": 7500,
+        "matches": 100,
+        "reused": 400,
+        "search_median_ms": 71,
+        "visited": 100
+      }
+    },
+    {
+      "platform": "macOS",
+      "focused_tests": 24,
+      "failures": 0,
+      "errors": 0,
+      "skips": 0,
+      "baseline": {
+        "lexical_median_ms": 16.6,
+        "lexical_symbols": 7500,
+        "matches": 100,
+        "reused": 0,
+        "search_median_ms": 57.08,
+        "visited": 3100
+      },
+      "candidate": {
+        "lexical_median_ms": 3.64,
+        "lexical_symbols": 7500,
+        "matches": 100,
+        "reused": 400,
+        "search_median_ms": 21.65,
+        "visited": 100
+      }
+    }
+  ],
+  "guard_runs": [
+    {
+      "run": 53214751881,
+      "tests": 48,
+      "failures": 0,
+      "skips": 0,
+      "probe_jvms": 24
+    },
+    {
+      "run": 53214751798,
+      "tests": 15,
+      "failures": 0,
+      "skips": 0
+    }
+  ]
+}

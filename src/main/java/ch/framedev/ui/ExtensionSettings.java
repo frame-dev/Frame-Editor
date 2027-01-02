@@ -57,6 +57,49 @@ final class ExtensionSettings {
         Sessions.write(path, bytes.toString(StandardCharsets.ISO_8859_1));
     }
 
+    static boolean canTransfer(ExtensionSetting<?> field){
+        return ch.framedev.config.PortableProfile.portableExtensionId(field.id())
+                && !ch.framedev.config.PortableProfile.sensitiveName(field.label())
+                && (field.kind()==ExtensionSetting.Kind.BOOLEAN||field.kind()==ExtensionSetting.Kind.INTEGER);
+    }
+    static synchronized Map<String,Object> capturePortable(Owner owner) throws IOException{
+        var values=new LinkedHashMap<String,Object>();
+        var saved=load(file(owner.id()));
+        for(var field:owner.schema())if(canTransfer(field)){
+            String raw=saved.getProperty(field.id());
+            Object value=field.defaultValue();
+            if(raw!=null)try{value=field.parse(raw);}catch(IllegalArgumentException obsolete){/* Older schema uses default. */}
+            values.put(field.id(),value);
+        }
+        return Map.copyOf(values);
+    }
+    static Map<String,ExtensionSetting<?>> validatePortable(Owner owner,Map<String,Object> values){
+        var fields=new LinkedHashMap<String,ExtensionSetting<?>>();
+        for(var entry:values.entrySet()){
+            var field=owner.schema().stream().filter(f->f.id().equals(entry.getKey())&&canTransfer(f)).findFirst()
+                    .orElseThrow(()->new IllegalArgumentException("Extension setting is missing or not portable."));
+            var value=entry.getValue();
+            if((field.kind()==ExtensionSetting.Kind.BOOLEAN&&!(value instanceof Boolean))||
+                    (field.kind()==ExtensionSetting.Kind.INTEGER&&!(value instanceof Integer)))
+                throw new IllegalArgumentException("Extension setting type differs.");
+            field.parse(value.toString());fields.put(field.id(),field);
+        }
+        return fields;
+    }
+    /** One explicitly reviewed owner at a time; untouched settings are preserved. Does not activate anything. */
+    static synchronized void applyPortable(Owner owner,Map<String,Object> values,Map<String,Object> expected)throws IOException{
+        var fields=validatePortable(owner,values);
+        var path=file(owner.id());var saved=load(path);
+        for(var field:fields.values()){
+            String raw=saved.getProperty(field.id());
+            Object current=raw==null?field.defaultValue():field.parse(raw);
+            if(!Objects.equals(current,expected.get(field.id())))throw new IOException("Extension settings changed; review again.");
+        }
+        for(var field:fields.values())saved.setProperty(field.id(),field.parse(values.get(field.id()).toString()).toString());
+        var bytes=new ByteArrayOutputStream();saved.store(bytes,"Frame extension settings");
+        if(bytes.size()>LIMIT)throw new IOException("Extension settings too large");
+        Sessions.write(path,bytes.toString(StandardCharsets.ISO_8859_1));
+    }
     static void show(Window parent, Owner owner, BooleanSupplier active) throws IOException {
         var dialog = new JDialog(parent, owner.name()+" - Extension settings", Dialog.ModalityType.APPLICATION_MODAL);
         var form = new JPanel(new GridBagLayout());

@@ -83,6 +83,7 @@ public record Yaml(Map<String, Object> data) {
      * Introduce the built-in Properties server once in an existing profile, without
      * rewriting comments or overriding a custom command. Subsequent removal stays removed.
      */
+    @SuppressWarnings("try") // The lock must remain held for the whole migration, not referenced in its body.
     static synchronized void installPropertiesServerDefault(Path home) throws IOException {
         Path marker=home.resolve(".properties-server-v1");
         if(Files.exists(marker))return;
