@@ -42,12 +42,14 @@ final class ExtensionHost implements AutoCloseable {
     private final Map<String,Map<String,List<String>>> npmInstallers = new LinkedHashMap<>();
     private final Map<String,Map<String,List<ExtensionContext.ManagedArtifact>>> nativeInstallers = new LinkedHashMap<>();
     record FormatterEntry(String language, String title, ExtensionContext.Formatter formatter) {}
-    record RunnerEntry(String id,String language,String title,Set<ProjectRunner.Mode> modes,ProjectRunner runner) {
+    record RunnerEntry(String id,String language,String title,Set<ProjectRunner.Mode> modes,ProjectRunner runner,boolean testOnly) {
         @Override public String toString(){return title;}
     }
     private final Map<String,List<RunnerEntry>> runners = new LinkedHashMap<>();
-    List<RunnerEntry> allRunners(){return runners.values().stream().flatMap(List::stream).toList();}
-    List<RunnerEntry> runners(String language){return runners.values().stream().flatMap(List::stream).filter(r->r.language().equalsIgnoreCase(language)).toList();}
+    List<RunnerEntry> allLaunchers(){return runners.values().stream().flatMap(List::stream).toList();}
+    List<RunnerEntry> allRunners(){return allLaunchers().stream().filter(r->!r.testOnly()).toList();}
+    List<RunnerEntry> runners(String language){return allRunners().stream().filter(r->r.language().equalsIgnoreCase(language)).toList();}
+    List<RunnerEntry> testRunners(String language){return allLaunchers().stream().filter(r->r.testOnly()&&r.language().equalsIgnoreCase(language)).toList();}
     private final Map<String,List<ExtensionSettings.Owner>> settingOwners = new LinkedHashMap<>();
     private final Map<String,List<ExtensionContext.SnippetContribution>> snippetOwners=new LinkedHashMap<>();
     private final Map<String,java.util.function.BooleanSupplier> contextualActions=new LinkedHashMap<>();
@@ -85,6 +87,37 @@ final class ExtensionHost implements AutoCloseable {
         if(content==null||content.isEmpty()||content.length()>65_536||content.indexOf(0)>=0)
             throw new IllegalArgumentException("Invalid contribution text");
     }
+    private ExtensionContext.LanguageSupport languageSupport(ch.framedev.editor.DocumentTab tab){
+        var advertised=EnumSet.noneOf(ExtensionContext.LanguageFeature.class);
+        var local=EnumSet.noneOf(ExtensionContext.LanguageFeature.class);
+        var contributed=EnumSet.noneOf(ExtensionContext.LanguageFeature.class);
+        var server=tab.server;
+        if(server!=null)for(var feature:server.advertisedOperations())
+            advertised.add(ExtensionContext.LanguageFeature.valueOf(feature.name().equals("CODE_ACTION")?"CODE_ACTIONS":feature.name()));
+        boolean writable=!tab.readOnly()&&tab.area.isEditable();
+        local.add(ExtensionContext.LanguageFeature.DOCUMENT_SYMBOLS); // Existing lexical outline fallback.
+        if(writable){local.add(ExtensionContext.LanguageFeature.COMPLETION);local.add(ExtensionContext.LanguageFeature.FORMATTING);}
+        if(editor.selectedProjectDirectory()!=null){
+            local.add(ExtensionContext.LanguageFeature.WORKSPACE_SYMBOLS);
+            local.add(ExtensionContext.LanguageFeature.TEST_EXPLORER);
+        }
+        boolean diagnostics=server!=null&&server.diagnosticsObserved(tab.area.getText());
+        if(diagnostics)local.add(ExtensionContext.LanguageFeature.DIAGNOSTICS);
+        String lang=languageId(tab.language);
+        if(writable&&!formatters(tab.language).isEmpty())contributed.add(ExtensionContext.LanguageFeature.FORMATTING);
+        if(writable&&tab.path!=null){
+            for(var runner:runners(lang))for(var mode:runner.modes())contributed.add(ExtensionContext.LanguageFeature.valueOf(mode.name()));
+            if(ExtensionWork.within(editor.selectedProjectDirectory(),tab.path)&&!testRunners(lang).isEmpty())
+                contributed.add(ExtensionContext.LanguageFeature.TEST_RUN);
+            if(tab==editor.current()){
+                if(editor.actions.get("run").isEnabled())local.add(ExtensionContext.LanguageFeature.RUN);
+                if(PaletteCatalog.available(editor,"build"))local.add(ExtensionContext.LanguageFeature.BUILD);
+                if(editor.actions.get("debug").isEnabled()&&"text/java".equals(tab.area.getSyntaxEditingStyle()))local.add(ExtensionContext.LanguageFeature.DEBUG);
+            }
+        }
+        return new ExtensionContext.LanguageSupport(tab.language,Optional.ofNullable(server).map(s->s.serverName()),
+                server!=null&&server.connectionGeneration()>=0,advertised,local,contributed,diagnostics);
+    }
     private record ConfigurationEntry(String id,String ownerName,String title,ExtensionContext.ConfigurationFactory factory) {}
     private record ConfigurationKey(String jar,String id) {}
     private record ConfigurationWindow(JDialog dialog,ExtensionContext.ConfigurationPage page) {}
@@ -100,7 +133,7 @@ final class ExtensionHost implements AutoCloseable {
     private final Map<String,List<java.util.function.BiConsumer<ExtensionContext.DocumentEventType,ch.framedev.editor.DocumentTab>>> documentEvents=new LinkedHashMap<>();
     private final Map<ch.framedev.editor.DocumentTab,Long> pendingChanges=new IdentityHashMap<>();
     private void invalidateWork(){
-        workGeneration++;pendingChanges.clear();presentation.scopeChanged();
+        workGeneration++;pendingChanges.clear();presentation.scopeChanged();editor.projectRunners.invalidateTestScope();
         for(var entry:loaded.values())entry.lifetime().cancelTasks();
         refreshContextActions();
     }
@@ -517,6 +550,46 @@ final class ExtensionHost implements AutoCloseable {
                         return scope!=null&&!lifetime.initializing&&scope.generation()==workGeneration
                                 &&Objects.equals(activeProfileOrDefault(),scope.profile())&&Objects.equals(editor.selectedProjectDirectory(),scope.project());
                     }
+                    private ch.framedev.editor.DocumentTab currentLanguageDocument(WorkspaceSnapshot scope,DocumentSnapshot document){
+                        if(!presentationScope(scope)||document==null)return null;
+                        var tab=editor.documents.values().stream().filter(d->Objects.equals(documentIds.get(d),document.id())).findFirst().orElse(null);
+                        if(tab==null||tab.revision!=document.revision()||!Objects.equals(Optional.ofNullable(tab.path),document.path())
+                                ||!Objects.equals(tab.language,document.language())
+                                ||scope.project()!=null&&tab.path!=null&&!ExtensionWork.within(scope.project(),tab.path)
+                                ||!tab.area.getText().equals(document.text()))return null;
+                        return tab;
+                    }
+                    public Optional<LanguageSupport> languageSupport(WorkspaceSnapshot scope,DocumentSnapshot document){
+                        requireUi();var tab=currentLanguageDocument(scope,document);
+                        return Optional.ofNullable(tab).map(ExtensionHost.this::languageSupport);
+                    }
+                    public boolean invokeLanguageFeature(WorkspaceSnapshot scope,DocumentSnapshot document,LanguageFeature feature){
+                        requireUi();Objects.requireNonNull(feature);
+                        var tab=currentLanguageDocument(scope,document);
+                        if(tab==null||tab!=editor.current())return false;
+                        var support=ExtensionHost.this.languageSupport(tab);
+                        if(!support.advertised().contains(feature)&&!support.local().contains(feature)&&!support.contributed().contains(feature))return false;
+                        if(Set.of(LanguageFeature.RENAME,LanguageFeature.FORMATTING,LanguageFeature.CODE_ACTIONS,LanguageFeature.RUN,LanguageFeature.BUILD,
+                                LanguageFeature.DEBUG,LanguageFeature.TEST_RUN).contains(feature)&&(tab.readOnly()||!tab.area.isEditable()))return false;
+                        if(feature==LanguageFeature.TEST_RUN){
+                            var entries=testRunners(languageId(tab.language));if(entries.isEmpty())return false;
+                            var chosen=entries.size()==1?entries.getFirst():JOptionPane.showInputDialog(editor,"Choose test runner","Run tests",
+                                    JOptionPane.QUESTION_MESSAGE,null,entries.toArray(),entries.getFirst());
+                            if(!(chosen instanceof RunnerEntry entry)||currentLanguageDocument(scope,document)!=tab||editor.current()!=tab)return false;
+                            return editor.projectRunners.startTest(tab,entry);
+                        }
+                        String actionId=switch(feature){
+                            case COMPLETION->"complete";case DEFINITION->"definition";case DECLARATION->"declaration";
+                            case TYPE_DEFINITION->"typeDefinition";case IMPLEMENTATION->"implementation";case REFERENCES->"references";
+                            case DOCUMENT_SYMBOLS->"structure";case WORKSPACE_SYMBOLS->"workspaceSymbols";case DIAGNOSTICS->"problems";
+                            case FORMATTING->support.advertised().contains(feature)&&tab.path!=null?"formatLanguageServer":"formatWith";
+                            case CODE_ACTIONS->"quickFix";case RENAME->"renameSymbol";case RUN->"run";case BUILD->"build";
+                            case DEBUG->"debug";case TEST_EXPLORER->"testExplorer";case TEST_RUN->throw new AssertionError();
+                        };
+                        var action=editor.actions.get(actionId);
+                        if(action==null||!action.isEnabled()||!PaletteCatalog.available(editor,actionId))return false;
+                        action.actionPerformed(null);return true;
+                    }
                     public void registerTreeView(String id,String title){
                         requireUi();if(!lifetime.initializing)throw new IllegalStateException("Register tree views during activation");
                         presentationOwner().registerTree(id,title);
@@ -887,13 +960,21 @@ final class ExtensionHost implements AutoCloseable {
                         stagedProvisioners.add(new ProvisionTask(key,title,callback));
                     }
                     public void registerProjectRunner(String language,String title,Set<ProjectRunner.Mode> modes,ProjectRunner runner){
+                        addRunner(plugin.id()+":"+language.toLowerCase(Locale.ROOT)+":"+title,language,title,modes,runner,false);
+                    }
+                    public void registerProjectTestRunner(String id,String language,String title,ProjectRunner runner){
+                        requireUi();key(id);validateContribution(title,"test");
+                        var entry=addRunner(plugin.id()+":test:"+id,language,title,Set.of(ProjectRunner.Mode.RUN),runner,true);
+                        registerContextAction("test."+id,"Run tests: "+title,new ActionContext(Set.of(language),true,true,true,false),
+                                Set.of(ActionPlacement.MENU),null,()->editor.projectRunners.startTest(editor.current(),entry));
+                    }
+                    private RunnerEntry addRunner(String runnerId,String language,String title,Set<ProjectRunner.Mode> modes,ProjectRunner runner,boolean testOnly){
                         lifetime.check();
                         if(!lifetime.initializing||!language.matches("[a-zA-Z0-9_-]+")||title.isBlank()||modes.isEmpty()||runner==null)
                             throw new IllegalArgumentException("Invalid project runner");
-                        String runnerId=plugin.id()+":"+language.toLowerCase(java.util.Locale.ROOT)+":"+title;
                         if(stagedRunners.stream().anyMatch(r->r.id().equals(runnerId)))throw new IllegalArgumentException("Duplicate project runner "+title);
                         var descriptor=Objects.requireNonNull(runner.descriptor());
-                        stagedRunners.add(new RunnerEntry(runnerId,language,title,Set.copyOf(modes),new ProjectRunner(){
+                        var entry=new RunnerEntry(runnerId,language,title,Set.copyOf(modes),new ProjectRunner(){
                             public Descriptor descriptor(){return descriptor;}
                             public Plan prepare(Request request,Tools tools)throws Exception{
                                 lifetime.check();
@@ -916,7 +997,7 @@ final class ExtensionHost implements AutoCloseable {
                                 try{return List.copyOf(runner.onEvent(event));}
                                 catch(LinkageError|ServiceConfigurationError|AssertionError ex){rethrowFatal(ex);throw new IOException("Extension runner callback failed: "+failureMessage(ex),ex);}
                             }
-                        }));
+                        },testOnly);stagedRunners.add(entry);return entry;
                     }
                     public void registerFormatter(String language,String title,ExtensionContext.Formatter formatter) {
                         lifetime.check();

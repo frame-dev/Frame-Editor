@@ -809,6 +809,8 @@ public class Editor extends JFrame {
     }
 
     java.util.List<ExtensionHost.RunnerEntry> allExtensionRunners(){return extensions.allRunners();}
+    java.util.List<ExtensionHost.RunnerEntry> allExtensionLaunchers(){return extensions.allLaunchers();}
+    java.util.List<ExtensionHost.RunnerEntry> extensionTestRunners(String language){return extensions.testRunners(language);}
     java.util.List<ExtensionHost.RunnerEntry> extensionRunners(String language){return extensions.runners(language);}
     private void runFile() {
         var d = current();

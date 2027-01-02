@@ -276,11 +276,12 @@ public final class CodeCompletion extends AutoCompletion {
         else if(!isPopupVisible())priorityPopup=false;
         if(!explicit&&!priorityPopup&&area instanceof ch.framedev.syntax.CodeArea code&&code.inlinePreviewVisible())return;
         var provider = (Provider) getCompletionProvider();
+        provider.hasServer=server!=null&&server.available()&&(server.connectionGeneration()<0||server.supports(LanguageServers.SemanticOperation.COMPLETION));
         if (!isPopupVisible()) {
             provider.serverItems = List.of();
             if (area.isFocusOwner()) displaySuggestions(area);
         }
-        if (server == null || !server.available() || area.getDocument().getLength() > 1_000_000) {
+        if (!provider.hasServer || area.getDocument().getLength() > 1_000_000) {
             if (server != null && !server.available()) status.accept("Language server unavailable; see Code > Language server manager");
             return;
         }

@@ -246,6 +246,7 @@ final class CodeTools {
         a.register("renameSymbol", "Rename symbol across project", this::rename);
         a.register("format", "Format document", this::format);
         a.register("formatWith", "Format document with...", () -> format(true));
+        a.register("formatLanguageServer","Format with language server",this::formatLanguageServer);
         a.register("quickFix", "Quick fixes and imports…", this::fix);
         a.register("parameterInfo", "Java: Parameter information", this::parameterInfo);
         a.register("javaSymbolDocumentation", "Java: Symbol documentation", this::javaSymbolDocumentation);
@@ -882,6 +883,21 @@ final class CodeTools {
                 } catch (Exception ex) { e.error(ex); }
             }, SwingUtilities::invokeLater);
         } catch (Exception ex) { e.error(ex); }
+    }
+
+    /** Explicit formatting route for a ready server that actually advertised document formatting. */
+    void formatLanguageServer(){
+        var d=e.current();
+        if(d==null||d.readOnly()||d.path==null||d.server==null||!d.server.supports(ch.framedev.editor.LanguageServers.SemanticOperation.FORMATTING))return;
+        var profile=e.profileName();var path=d.path;String before=d.area.getText();var options=new FormattingOptions(d.area.getTabSize(),d.area.getTabsEmulated());
+        request(d,(service,id)->service.formatting(new DocumentFormattingParams(id,options)),edits->{
+            if(!Objects.equals(profile,e.profileName())||d!=e.current()||!Objects.equals(path,d.path)||d.readOnly()||edits.size()>4096)return;
+            long size=0;
+            for(var edit:edits){if(edit==null||edit.getNewText()==null)return;size+=edit.getNewText().length();if(size>4_000_000)return;}
+            // Validate the full batch before any change; apply as one undoable buffer edit.
+            String after=WorkspaceRefactor.applyText(before,edits);if(after.equals(before)){e.status.setText("Already formatted");return;}
+            replace(d,List.of(new Replacement(0,before.length(),after)));e.status.setText("Formatted with language server; save explicitly when ready");
+        });
     }
 
     void format() { format(false); }

@@ -54,6 +54,7 @@ focusBreadcrumbs|Focus file breadcrumbs|Move keyboard focus to file breadcrumbs|
 renameSymbol|Rename symbol across project|Preview and review semantic rename edits|refactor rename identifier
 format|Format document|Format the active writable buffer|beautify pretty print reformat
 formatWith|Format document with|Choose a registered formatter where available|choose formatter
+formatLanguageServer|Format with language server|Format using the connected server's advertised document formatting|lsp format
 quickFix|Quick fixes and imports|Request available language-server fixes for the caret or selection|code action fix problem
 parameterInfo|Java: Parameter information|Show Java method signature and parameter hints|signature help
 javaSymbolDocumentation|Java: Symbol documentation|Show documentation for the Java symbol|hover documentation
@@ -157,6 +158,7 @@ whatsNew|What's new|Read release notes and version changes|changelog
             case "cut" -> writable&&d.area.getSelectionStart()!=d.area.getSelectionEnd();
             case "selectAll","find","syntax","close","goLine","structure","focusEditor","pinTab" -> document;
             case "clearCarets" -> writable&&d.area instanceof ch.framedev.syntax.CodeArea code&&code.multiple();
+            case "formatLanguageServer" -> writable&&d.path!=null&&semantic(d,SemanticOperation.FORMATTING);
             case "definition" -> semantic(d,SemanticOperation.DEFINITION);
             case "declaration" -> semantic(d,SemanticOperation.DECLARATION);
             case "typeDefinition" -> semantic(d,SemanticOperation.TYPE_DEFINITION);

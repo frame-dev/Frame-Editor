@@ -22,6 +22,26 @@ public interface ExtensionContext {
     default void registerSyntax(String yaml) {
         throw new UnsupportedOperationException("This Frame version does not support extension syntax definitions");
     }
+    /** Feature identifiers describe actually advertised, local, or contributed integration paths. */
+    enum LanguageFeature { COMPLETION, DEFINITION, DECLARATION, TYPE_DEFINITION, IMPLEMENTATION, REFERENCES,
+        DOCUMENT_SYMBOLS, WORKSPACE_SYMBOLS, DIAGNOSTICS, FORMATTING, CODE_ACTIONS, RENAME,
+        RUN, BUILD, DEBUG, TEST_RUN, TEST_EXPLORER }
+    /** The ready server's initialization capabilities, host-local paths and enabled contributions are separate.
+     * Diagnostics are only observed for this exact current server/document version; pull diagnostics are not claimed. */
+    record LanguageSupport(String language,Optional<String> serverName,boolean serverReady,
+                           java.util.Set<LanguageFeature> advertised,java.util.Set<LanguageFeature> local,
+                           java.util.Set<LanguageFeature> contributed,boolean diagnosticsObserved){
+        public LanguageSupport{java.util.Objects.requireNonNull(language);java.util.Objects.requireNonNull(serverName);
+            advertised=java.util.Set.copyOf(advertised);local=java.util.Set.copyOf(local);contributed=java.util.Set.copyOf(contributed);}
+    }
+    /** EDT: inspect a still-open exact current document in the supplied workspace generation. */
+    default Optional<LanguageSupport> languageSupport(WorkspaceSnapshot scope,DocumentSnapshot document){return Optional.empty();}
+    /** EDT explicit user action: invoke a supported existing editor feature only if scope/document still match.
+     * Existing reviews, runtime validation, user selection and cancellation remain authoritative. */
+    default boolean invokeLanguageFeature(WorkspaceSnapshot scope,DocumentSnapshot document,LanguageFeature feature){
+        throw new UnsupportedOperationException("Language feature dispatch unavailable");
+    }
+
     /** Register a standard stdio LSP server command for a language ID. */
     void registerLanguageServer(String language, java.util.List<String> command);
     /** Register an optional stdio server and its npm packages. Trusted enabled extensions may provision Frame-local packages automatically. */
@@ -296,6 +316,13 @@ public interface ExtensionContext {
      * immutable process plans on a background thread. */
     default void registerProjectRunner(String language,String title,java.util.Set<ProjectRunner.Mode> modes,
                                        ProjectRunner runner) { throw new UnsupportedOperationException("Project runners are not supported by this Frame version"); }
+
+    /** Register an explicit language-scoped test command using host-owned runner planning/lifecycle.
+     * The runner receives Mode.RUN for execution of the test task; no test case discovery or result counts are implied.
+     * A test runner is not registered as an ordinary Run or Build adapter. */
+    default void registerProjectTestRunner(String id,String language,String title,ProjectRunner runner){
+        throw new UnsupportedOperationException("Project test runner contributions unavailable");
+    }
 
     /** A formatter transforms text off the Swing thread; no editor UI access from the callback. */
     @FunctionalInterface interface Formatter {

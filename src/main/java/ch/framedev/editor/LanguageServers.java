@@ -273,7 +273,7 @@ public final class LanguageServers implements AutoCloseable {
     }
 
     /** Read-only palette eligibility based on the current transport's advertised server support. */
-    public enum SemanticOperation { DEFINITION, DECLARATION, TYPE_DEFINITION, IMPLEMENTATION, REFERENCES, RENAME, CODE_ACTION }
+    public enum SemanticOperation { DEFINITION, DECLARATION, TYPE_DEFINITION, IMPLEMENTATION, REFERENCES, RENAME, CODE_ACTION, COMPLETION, DOCUMENT_SYMBOLS, WORKSPACE_SYMBOLS, FORMATTING }
     private static boolean advertised(org.eclipse.lsp4j.jsonrpc.messages.Either<Boolean,?> capability){
         return capability!=null&&(capability.isRight()?capability.getRight()!=null:Boolean.TRUE.equals(capability.getLeft()));
     }
@@ -286,6 +286,10 @@ public final class LanguageServers implements AutoCloseable {
         if(advertised(caps.getReferencesProvider()))result.add(SemanticOperation.REFERENCES);
         if(advertised(caps.getRenameProvider()))result.add(SemanticOperation.RENAME);
         if(advertised(caps.getCodeActionProvider()))result.add(SemanticOperation.CODE_ACTION);
+        if(caps.getCompletionProvider()!=null)result.add(SemanticOperation.COMPLETION);
+        if(advertised(caps.getDocumentSymbolProvider()))result.add(SemanticOperation.DOCUMENT_SYMBOLS);
+        if(advertised(caps.getWorkspaceSymbolProvider()))result.add(SemanticOperation.WORKSPACE_SYMBOLS);
+        if(advertised(caps.getDocumentFormattingProvider()))result.add(SemanticOperation.FORMATTING);
         return Set.copyOf(result);
     }
 
@@ -296,6 +300,8 @@ public final class LanguageServers implements AutoCloseable {
         private final Path path;
         private volatile int generation, version;
         private volatile long transportGeneration = -1;
+        private volatile long observedDiagnosticGeneration=-1;
+        private volatile int observedDiagnosticVersion=-1;
         private Position end;
         private volatile String snapshot;
         private volatile String latestText;
@@ -328,6 +334,15 @@ public final class LanguageServers implements AutoCloseable {
         public boolean supports(SemanticOperation operation){
             var connection=session.connection;
             return available()&&connection!=null&&connection.ready&&connection.semanticOperations.contains(operation);
+        }
+        /** The current transport's immutable, explicitly advertised initialization capabilities. */
+        public Set<SemanticOperation> advertisedOperations(){
+            var connection=session.connection;
+            return available()&&connection!=null&&connection.ready?connection.semanticOperations:Set.of();
+        }
+        /** A push diagnostic notification (possibly empty) was accepted for this exact current version. */
+        public boolean diagnosticsObserved(String text){
+            return observedDiagnosticGeneration==connectionGeneration()&&observedDiagnosticVersion==documentVersion()&&diagnosticsMatch(text);
         }
         boolean smartCompletionContexts(){return session.jdt();}
         Set<String> completionTriggers(){
@@ -541,6 +556,7 @@ public final class LanguageServers implements AutoCloseable {
                 var current = session.connection;
                 if (current == null) return CompletableFuture.failedFuture(session.unavailable());
                 epoch.set(current.generation);
+                if(!current.semanticOperations.contains(SemanticOperation.COMPLETION))return CompletableFuture.completedFuture(null);
                 var params = new CompletionParams(id, position);
                 if(context!=null)params.setContext(context);
                 return service.completion(params);
@@ -1296,8 +1312,10 @@ public final class LanguageServers implements AutoCloseable {
                 if (isCurrent(active) && !doc.closed && doc.diagnostics != null
                         && doc.transportGeneration == active.generation
                         && Objects.equals(doc.snapshot,doc.latestText)
-                        && (params.getVersion() == null || params.getVersion() == doc.version))
+                        && (params.getVersion() == null || params.getVersion() == doc.version)){
+                    doc.observedDiagnosticGeneration=active.generation;doc.observedDiagnosticVersion=doc.version;
                     doc.diagnostics.accept(params.getDiagnostics());
+                }
             });
         }
 

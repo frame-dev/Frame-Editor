@@ -263,7 +263,9 @@ final class OutlineView extends JPanel {
         if(prefix>MAX_CHARS)prefix=rows.getElement(rows.getElementIndex(MAX_CHARS)).getStartOffset();
         // Copy only the bounded lexical prefix if no server needs the whole snapshot.
         // A server request and the local parser share one captured editor revision.
-        String full=d.server!=null?d.area.getText():null;
+        var server=d.server;
+        boolean semantic=server!=null&&(server.connectionGeneration()<0||server.supports(ch.framedev.editor.LanguageServers.SemanticOperation.DOCUMENT_SYMBOLS));
+        String full=semantic?d.area.getText():null;
         String text;
         try{text=full==null?buffer.getText(0,prefix):full.substring(0,prefix);}
         catch(javax.swing.text.BadLocationException impossible){rebuild();return;}
@@ -271,7 +273,7 @@ final class OutlineView extends JPanel {
         boolean clipped=prefix<length;
         // Exact text and language even when a caller changes a document without a revision increment.
         // LSP requests remain live; only standalone lexical fallback is reusable.
-        var key=d.server==null&&text.length()<=CACHE_CHARS?new LexicalKey(language,text):null;
+        var key=!semantic&&text.length()<=CACHE_CHARS?new LexicalKey(language,text):null;
         var cached=key==null?null:lexicalCache.get(key);
         if(cached!=null){
             publishLocal(cached.result(),clipped,cached.symbols());
@@ -292,8 +294,9 @@ final class OutlineView extends JPanel {
                 });
             });
         }
-        if(d.server==null)return;
-        var pending=d.server.query(full,(service,id)->service.documentSymbol(new DocumentSymbolParams(id)));
+        if(!semantic)return;
+        var pending=server.query(full,(service,id)->server.supports(ch.framedev.editor.LanguageServers.SemanticOperation.DOCUMENT_SYMBOLS)
+                ?service.documentSymbol(new DocumentSymbolParams(id)):java.util.concurrent.CompletableFuture.completedFuture(List.of()));
         symbolsRequest=pending;
         pending.whenComplete((response,error)->SwingUtilities.invokeLater(()->{
             if(symbolsRequest==pending)symbolsRequest=null;

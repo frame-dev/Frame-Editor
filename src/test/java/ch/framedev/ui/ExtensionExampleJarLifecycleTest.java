@@ -630,6 +630,140 @@ class ExtensionExampleJarLifecycleTest {
         }
         return null;
     }
+    @Test void realLanguageContributionReportsServerCapabilitiesAndRunsOwnedTests(@TempDir Path work)throws Exception{
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        Path python;
+        try{python=ch.framedev.config.Runners.executable("python3");}
+        catch(java.io.IOException ex){python=ch.framedev.config.Runners.executable("python");}
+        Path server=Files.writeString(work.resolve("fixture-lsp.py"),"""
+                import sys,json,pathlib
+                def send(value):
+                    data=json.dumps(value).encode()
+                    sys.stdout.buffer.write(b'Content-Length: '+str(len(data)).encode()+b'\\r\\n\\r\\n'+data)
+                    sys.stdout.buffer.flush()
+                text=''
+                while True:
+                    header=sys.stdin.buffer.readline()
+                    if not header:break
+                    size=int(header.split(b':')[1])
+                    while sys.stdin.buffer.readline().strip():pass
+                    req=json.loads(sys.stdin.buffer.read(size))
+                    method=req['method']
+                    with pathlib.Path(__file__).with_suffix('.rpc.log').open('a') as log:log.write(method+'\\n')
+                    params=req.get('params',{})
+                    result=None
+                    if method=='initialize':
+                        result={'capabilities':{'textDocumentSync':1,'completionProvider':{},'definitionProvider':True,'referencesProvider':True,'documentSymbolProvider':True,'workspaceSymbolProvider':True,'documentFormattingProvider':True,'codeActionProvider':False}}
+                    elif method in ('textDocument/didOpen','textDocument/didChange'):
+                        doc=params['textDocument']
+                        text=doc.get('text',params.get('contentChanges',[{}])[0].get('text',''))
+                        send({'jsonrpc':'2.0','method':'textDocument/publishDiagnostics','params':{'uri':doc['uri'],'version':doc['version'],'diagnostics':[{'range':{'start':{'line':0,'character':0},'end':{'line':0,'character':1}},'message':'fixture observed','severity':2}]}})
+                    elif method=='textDocument/formatting':
+                        result=[{'range':{'start':{'line':0,'character':0},'end':{'line':0,'character':len(text)}},'newText':'formatted'}]
+                    elif method=='textDocument/completion':
+                        result=[{'label':'fixtureCompletion'}]
+                    elif method in ('textDocument/definition','textDocument/references','textDocument/documentSymbol','workspace/symbol'):result=[]
+                    elif method=='exit':break
+                    if 'id' in req:send({'jsonrpc':'2.0','id':req['id'],'result':result})
+                """);
+        Path base=work.resolve("language/src/main"),sources=Files.createDirectories(base.resolve("java/fixture"));
+        Files.writeString(sources.resolve("LanguageProvider.java"),"""
+                package fixture;
+                import ch.framedev.extensions.*;
+                import java.util.*;
+                public class LanguageProvider implements FrameExtension {
+                    public static ExtensionContext context;
+                    public String id(){return "fixture.language";}
+                    public String name(){return "Language fixture";}
+                    public void activate(ExtensionContext c){
+                        context=c;
+                        c.registerSyntax("name: FixtureLang\\nextensions: [fxlang]\\nkeywords: [seed]\\n");
+                        c.registerLanguageServer("fixturelang",List.of(System.getProperty("frame.fixture.python"),System.getProperty("frame.fixture.server")));
+                        c.registerFormatter("fixturelang","Fixture formatter",(source,width)->source.toUpperCase());
+                        c.registerProjectTestRunner("fixture","fixturelang","Fixture tests",(request,tools)->
+                            new ProjectRunner.Plan(List.of(new ProjectRunner.Command(request.projectDirectory(),List.of(System.getProperty("frame.fixture.python"),"-c","from pathlib import Path; Path('test-ran.txt').write_text('executed')"),Map.of()))));
+                    }
+                }
+                """);
+        Files.writeString(Files.createDirectories(base.resolve("resources/META-INF/services")).resolve("ch.framedev.extensions.FrameExtension"),"fixture.LanguageProvider");
+        Path jar=compileModule(work,"language-provider",base,Files.createDirectories(Yaml.HOME.resolve("extensions")).resolve("language-example.jar"));
+        Path project=Files.createDirectory(work.resolve("project")),source=Files.writeString(project.resolve("source.fxlang"),"seed");
+        Path receipt=project.resolve("test-ran.txt");
+        var editorRef=new java.util.concurrent.atomic.AtomicReference<Editor>();
+        var cRef=new java.util.concurrent.atomic.AtomicReference<ch.framedev.extensions.ExtensionContext>();
+        var oldPython=System.getProperty("frame.fixture.python");var oldServer=System.getProperty("frame.fixture.server");
+        Path settings=Yaml.HOME.resolve("settings.yml");String originalSettings=Files.readString(settings);
+        try{
+            System.setProperty("frame.fixture.python",python.toString());System.setProperty("frame.fixture.server",server.toString());
+            Files.writeString(settings,originalSettings.replace("languageServers: false","languageServers: true"));
+            edt(()->{
+                var editor=new Editor(new String[0]);editorRef.set(editor);editor.setVisible(true);
+                var field=Editor.class.getDeclaredField("extensions");field.setAccessible(true);var host=(ExtensionHost)field.get(editor);
+                host.enableExtension(jar.getFileName().toString());assertEquals("Enabled",host.extensionStatus(jar.getFileName().toString()));
+                var loaded=ExtensionHost.class.getDeclaredField("loaded");loaded.setAccessible(true);
+                Object entry=((Map<?,?>)loaded.get(host)).get(jar.getFileName().toString());
+                var loader=entry.getClass().getDeclaredMethod("loader");loader.setAccessible(true);
+                var provider=Class.forName("fixture.LanguageProvider",true,(ClassLoader)loader.invoke(entry));
+                cRef.set((ch.framedev.extensions.ExtensionContext)provider.getField("context").get(null));
+                editor.folder(project);editor.open(source);
+                assertNotNull(editor.current().server);
+                editor.current().server.sync("seed");return null;
+            });
+            var deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+            while(!edt(()->{var c=cRef.get();var info=c.languageSupport(c.workspaceSnapshot(),c.activeDocument().orElseThrow()).orElseThrow();return info.serverReady()&&info.diagnosticsObserved();})
+                    &&System.nanoTime()<deadline)Thread.sleep(100);
+            edt(()->{
+                var c=cRef.get();var editor=editorRef.get();var scope=c.workspaceSnapshot();var doc=c.activeDocument().orElseThrow();
+                var info=c.languageSupport(scope,doc).orElseThrow();assertTrue(info.serverReady());assertTrue(info.diagnosticsObserved());
+                assertEquals(Set.of(ch.framedev.extensions.ExtensionContext.LanguageFeature.COMPLETION,ch.framedev.extensions.ExtensionContext.LanguageFeature.DEFINITION,
+                        ch.framedev.extensions.ExtensionContext.LanguageFeature.REFERENCES,ch.framedev.extensions.ExtensionContext.LanguageFeature.DOCUMENT_SYMBOLS,
+                        ch.framedev.extensions.ExtensionContext.LanguageFeature.WORKSPACE_SYMBOLS,ch.framedev.extensions.ExtensionContext.LanguageFeature.FORMATTING),info.advertised());
+                assertTrue(info.contributed().contains(ch.framedev.extensions.ExtensionContext.LanguageFeature.TEST_RUN));
+                assertTrue(info.contributed().contains(ch.framedev.extensions.ExtensionContext.LanguageFeature.FORMATTING));
+                assertFalse(info.contributed().contains(ch.framedev.extensions.ExtensionContext.LanguageFeature.RUN));
+                assertFalse(info.contributed().contains(ch.framedev.extensions.ExtensionContext.LanguageFeature.DEBUG));
+                assertFalse(c.invokeLanguageFeature(scope,doc,ch.framedev.extensions.ExtensionContext.LanguageFeature.CODE_ACTIONS));
+                assertFalse(c.invokeLanguageFeature(scope,doc,ch.framedev.extensions.ExtensionContext.LanguageFeature.DECLARATION));
+                assertTrue(c.invokeLanguageFeature(scope,doc,ch.framedev.extensions.ExtensionContext.LanguageFeature.COMPLETION));
+                assertTrue(c.invokeLanguageFeature(scope,doc,ch.framedev.extensions.ExtensionContext.LanguageFeature.DEFINITION));
+                assertTrue(c.invokeLanguageFeature(scope,doc,ch.framedev.extensions.ExtensionContext.LanguageFeature.REFERENCES));
+                assertTrue(c.invokeLanguageFeature(scope,doc,ch.framedev.extensions.ExtensionContext.LanguageFeature.DOCUMENT_SYMBOLS));
+                assertTrue(c.invokeLanguageFeature(scope,doc,ch.framedev.extensions.ExtensionContext.LanguageFeature.DIAGNOSTICS));
+                assertTrue(c.invokeLanguageFeature(scope,doc,ch.framedev.extensions.ExtensionContext.LanguageFeature.FORMATTING));return null;
+            });
+            deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(20);
+            while(!edt(()->"formatted".equals(editorRef.get().current().area.getText()))&&System.nanoTime()<deadline)Thread.sleep(50);
+            edt(()->{
+                var editor=editorRef.get();var c=cRef.get();
+                assertEquals("formatted",editor.current().area.getText());assertTrue(editor.current().dirty);
+                assertEquals("seed",Files.readString(source));
+                assertTrue(c.invokeLanguageFeature(c.workspaceSnapshot(),c.activeDocument().orElseThrow(),ch.framedev.extensions.ExtensionContext.LanguageFeature.TEST_RUN));
+                assertFalse(Files.exists(receipt),"Dirty buffers must not be implicitly saved or tests launched");
+                assertTrue(editor.save(editor.current(),false));
+                assertTrue(c.invokeLanguageFeature(c.workspaceSnapshot(),c.activeDocument().orElseThrow(),ch.framedev.extensions.ExtensionContext.LanguageFeature.TEST_RUN));
+                return null;
+            });
+            deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+            while(!Files.isRegularFile(receipt)&&System.nanoTime()<deadline)Thread.sleep(100);
+            assertEquals("executed",Files.readString(receipt));
+            String requests=Files.readString(work.resolve("fixture-lsp.rpc.log"));
+            for(String method:List.of("textDocument/completion","textDocument/definition","textDocument/references","textDocument/documentSymbol","textDocument/formatting"))assertTrue(requests.contains(method),method);
+            assertFalse(requests.contains("textDocument/codeAction"));assertFalse(requests.contains("textDocument/declaration"));
+            edt(()->{
+                var editor=editorRef.get();var c=cRef.get();var scope=c.workspaceSnapshot();var doc=c.activeDocument().orElseThrow();editor.current().area.append("!");
+                assertTrue(c.languageSupport(scope,doc).isEmpty());assertFalse(c.invokeLanguageFeature(scope,doc,ch.framedev.extensions.ExtensionContext.LanguageFeature.FORMATTING));
+                var field=Editor.class.getDeclaredField("extensions");field.setAccessible(true);var host=(ExtensionHost)field.get(editor);
+                host.uninstallExtension(jar.getFileName().toString());
+                assertFalse(editor.actions.containsKey("extension.fixture.language.test.fixture"));return null;
+            });
+        }finally{
+            if(editorRef.get()!=null)edt(()->{editorRef.get().dispose();return null;});
+            Files.writeString(settings,originalSettings);
+            if(oldPython==null)System.clearProperty("frame.fixture.python");else System.setProperty("frame.fixture.python",oldPython);
+            if(oldServer==null)System.clearProperty("frame.fixture.server");else System.setProperty("frame.fixture.server",oldServer);
+            ch.framedev.editor.LanguageServers.awaitShutdowns();
+        }
+    }
     private static <T> T edt(java.util.concurrent.Callable<T> action)throws Exception{
         var task=new FutureTask<>(action);SwingUtilities.invokeAndWait(task);return task.get();
     }

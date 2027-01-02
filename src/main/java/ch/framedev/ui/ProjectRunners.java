@@ -92,8 +92,25 @@ final class ProjectRunners {
             if(first&&!diagnostics.isEmpty())editor.notifyUser("Runner diagnostics","Build/run diagnostics are available.",false,"View diagnostics",()->{editor.terminals.panel("Runner diagnostics",diagnosticPanel);});});
     }
     void reconcile(){
-        var all=editor.allExtensionRunners();if(pending!=null&&!all.contains(pending.runner())){pending.events().disable();stopPending();}
+        var all=editor.allExtensionLaunchers();if(pending!=null&&!all.contains(pending.runner())){pending.events().disable();stopPending();}
         if(active!=null&&!all.contains(active.runner())){active.events().disable();editor.terminals.stopRunner(active.events());active=null;diagnostics.clear();editor.terminals.removeTool("Runner diagnostics");}
+    }
+    private boolean eligible(ExtensionHost.RunnerEntry entry,DocumentTab tab){
+        if(!entry.testOnly())return entries(tab).contains(entry);
+        return tab!=null&&!tab.readOnly()&&tab.path!=null&&tab.language!=null
+                &&ExtensionWork.within(editor.selectedProjectDirectory(),tab.path)
+                &&editor.extensionTestRunners(LanguagePacks.id(tab.language)).contains(entry);
+    }
+    void invalidateTestScope(){
+        if(pending!=null&&pending.runner().testOnly()){pending.events().disable();stopPending();}
+        if(active!=null&&active.runner().testOnly()){active.events().disable();editor.terminals.stopRunner(active.events());active=null;diagnostics.clear();editor.terminals.removeTool("Runner diagnostics");}
+    }
+    boolean startTest(DocumentTab tab,ExtensionHost.RunnerEntry entry){
+        if(!eligible(entry,tab))return false;
+        if(editor.documents.values().stream().anyMatch(d->d.dirty&&ExtensionWork.within(editor.selectedProjectDirectory(),d.path))){
+            editor.notifyUser("Save project files","Save dirty project buffers explicitly before running tests.",false);return true;
+        }
+        return start(ProjectRunner.Mode.RUN,tab,entry);
     }
     private List<ExtensionHost.RunnerEntry> entries(DocumentTab d){
         return d==null||d.readOnly()||d.path==null||d.language==null?List.of():editor.extensionRunners(LanguagePacks.id(d.language));
@@ -206,7 +223,7 @@ final class ProjectRunners {
     }
     boolean start(ProjectRunner.Mode mode,DocumentTab d){return start(mode,d,null);}
     private boolean start(ProjectRunner.Mode mode,DocumentTab d,ExtensionHost.RunnerEntry preferred){
-        var choices=entries(d).stream().filter(r->r.modes().contains(mode)).toList();
+        var choices=preferred!=null&&preferred.testOnly()&&eligible(preferred,d)?List.of(preferred):entries(d).stream().filter(r->r.modes().contains(mode)).toList();
         if(choices.isEmpty())return false;
         if(pending!=null||editor.terminals.automaticRunBusy()){
             editor.notifyUser("A command is already running","Stop it or wait until it finishes.",false);return true;
@@ -254,6 +271,7 @@ final class ProjectRunners {
                     }
                     public boolean cancelled(){return job.cancelled().get();}
                 });
+                if(selected.testOnly())for(var step:plan.commands())if(!step.directory().toRealPath().startsWith(root))throw new IOException("Test runner directory must stay inside the selected project");
                 if(!job.cancelled().get())stage=RunnerProcess.stage(plan);
             }catch(Exception ex){failure=ex;}
             Path prepared=stage;Exception error=failure;
@@ -262,13 +280,14 @@ final class ProjectRunners {
                 pending=null;
                 editor.actions.get("stopRun").setEnabled(false);
                 editor.debugger.updateControls();
-                if(job.cancelled().get()||!editor.isDisplayable()||!entries(d).contains(selected)||!sameProject(root)||d.dirty||!Objects.equals(file,d.path)){
+                if(job.cancelled().get()||!editor.isDisplayable()||!eligible(selected,d)||!sameProject(root)||d.dirty||!Objects.equals(file,d.path)
+                        ||selected.testOnly()&&editor.documents.values().stream().anyMatch(doc->doc.dirty&&ExtensionWork.within(root,doc.path))){
                     events.cancel();RunnerProcess.discardAsync(prepared);editor.status.setText("Runner preparation cancelled");return;
                 }
                 if(error!=null){events.fail(Objects.toString(error.getMessage(),error.toString()));editor.notifyUser(selected.title()+" failed",RecoveryMessage.describe(error),true,"Run configurations",()->{var action=editor.actions.get("runConfig");if(action!=null&&action.isEnabled())action.actionPerformed(null);});return;}
                 if(prepared==null){events.cancel();return;}
                 if(editor.terminals.automaticRunBusy()){events.fail("Another command is running");RunnerProcess.discardAsync(prepared);editor.notifyUser("Runner not started","Another command is running.",false);return;}
-                String title=mode==ProjectRunner.Mode.DEBUG?DEBUG_TITLE+selected.title():mode+" - "+selected.title();
+                String title=selected.testOnly()?"Tests - "+selected.title():mode==ProjectRunner.Mode.DEBUG?DEBUG_TITLE+selected.title():mode+" - "+selected.title();
                 active=new Active(selected,events);editor.terminals.executeRunner(root,title,prepared,Map.of(),events);
             });
         });
