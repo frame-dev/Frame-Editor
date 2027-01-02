@@ -15,10 +15,12 @@ public record PortableProfile(String name, ProfilePreferences preferences, Map<S
     public static final int LIMIT=512*1024;
     public PortableProfile(String name,ProfilePreferences preferences){this(name,preferences,Map.of());}
     public PortableProfile {
-        if(name==null||name.isBlank()||name.length()>80||name.chars().anyMatch(Character::isISOControl))
+        if(!portableProfileName(name))
             throw new IllegalArgumentException("Enter a profile name (1-80 characters).");
         name=name.strip();
         Objects.requireNonNull(preferences,"preferences");
+        if(preferences.settings().get("theme") instanceof String theme && !portableLabel(theme,160))
+            throw new IllegalArgumentException("Invalid portable theme name.");
         Objects.requireNonNull(extensionSettings,"extensionSettings");
         if(extensionSettings.size()>64)throw new IllegalArgumentException("Too many extension owners.");
         var safe=new LinkedHashMap<String,Map<String,Object>>();
@@ -37,10 +39,18 @@ public record PortableProfile(String name, ProfilePreferences preferences, Map<S
         if(preferences.shortcuts()!=null)for(String shortcut:preferences.shortcuts().values())
             if(Platform.shortcut(shortcut)==null)throw new IllegalArgumentException("Invalid portable shortcut.");
     }
+    private static boolean portableLabel(String label,int limit){
+        return label!=null&&!label.isBlank()&&label.length()<=limit
+                &&label.chars().noneMatch(c->Character.isISOControl(c)||c=='<'||c=='>'||c=='/'||c=='\\');
+    }
+    public static boolean portableProfileName(String name){return portableLabel(name,80);}
     public static boolean portableExtensionId(String id){
         if(id==null||!id.matches("[A-Za-z0-9_-][A-Za-z0-9_.-]{0,79}")||id.contains(".."))return false;
-        String lower=id.toLowerCase(Locale.ROOT);
-        return !lower.matches(".*(token|password|secret|credential|auth|session|account|apikey|accesskey|privatekey|path|directory|endpoint|url|hostname|portnumber|pincode).*");
+        return !sensitiveName(id);
+    }
+    public static boolean sensitiveName(String label){
+        String lower=Objects.requireNonNullElse(label,"").toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]","");
+        return lower.matches(".*(token|password|passphrase|secret|credential|auth|session|account|apikey|accesskey|privatekey|path|directory|endpoint|url|hostname|portnumber|pincode|chat|cookie|bearer).*");
     }
     public String json(){
         var root=new JsonObject();
@@ -62,6 +72,7 @@ public record PortableProfile(String name, ProfilePreferences preferences, Map<S
     public void writeNew(Path destination)throws IOException{
         String text=json();
         if(text.getBytes(StandardCharsets.UTF_8).length>LIMIT)throw new IOException("Portable profile exceeds size limit.");
+        if(Files.exists(destination,LinkOption.NOFOLLOW_LINKS))throw new IOException("Choose an unused profile export filename.");
         var version=TextFileIO.version(destination);
         if(version.exists())throw new IOException("Choose an unused profile export filename.");
         TextFileIO.write(destination,text,version);

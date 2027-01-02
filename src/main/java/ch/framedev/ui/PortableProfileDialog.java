@@ -72,6 +72,7 @@ final class PortableProfileDialog {
         var name=new JTextField(data.name()+" (Imported)",24);
         if(JOptionPane.showConfirmDialog(parent,new Object[]{previewPane(data),"New profile name",name},
                 "Review portable profile import",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;
+        if(!PortableProfile.portableProfileName(name.getText()))throw new IllegalArgumentException("Use a plain profile name, without paths or markup.");
         profiles.importPreferences(name.getText(),data.preferences());
         editor.notifyUser("Portable profile imported","New inactive profile created. Select it when ready.",false);
     }
@@ -79,11 +80,7 @@ final class PortableProfileDialog {
         var chooser=new JFileChooser();chooser.setDialogTitle("Open profile to review extension preferences");
         if(chooser.showOpenDialog(parent)!=JFileChooser.APPROVE_OPTION)return;
         var data=PortableProfile.read(chooser.getSelectedFile().toPath());
-        var compatible=new LinkedHashMap<String,ExtensionSettings.Owner>();
-        for(var owner:owners.get())if(data.extensionSettings().containsKey(owner.id())){
-            try{ExtensionSettings.validatePortable(owner,data.extensionSettings().get(owner.id()));compatible.put(owner.id(),owner);}
-            catch(IllegalArgumentException unavailable){/* Incompatible schemas are not selectable. */}
-        }
+        var compatible=compatibleOwners(data,owners.get());
         if(compatible.isEmpty()){
             JOptionPane.showMessageDialog(parent,"No already-enabled extension has compatible portable settings. Nothing was changed.","Portable extension preferences",JOptionPane.INFORMATION_MESSAGE);
             return;
@@ -96,9 +93,21 @@ final class PortableProfileDialog {
         values.forEach((id,value)->text.append(id+": "+expected.get(id)+" → "+value+"\n"));
         text.setEditable(false);text.setRows(9);text.setColumns(46);
         if(JOptionPane.showConfirmDialog(parent,new JScrollPane(text),"Apply extension preferences",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;
-        if(!owners.get().contains(owner))throw new IOException("Extension changed or was disabled; review again.");
-        ExtensionSettings.applyPortable(owner,values,expected);
+        applyReviewedExtension(owner,values,expected,owners);
         editor.notifyUser("Extension preferences applied","Only the reviewed compatible settings were changed.",false);
+    }
+    static Map<String,ExtensionSettings.Owner> compatibleOwners(PortableProfile data,java.util.List<ExtensionSettings.Owner> enabled){
+        var compatible=new LinkedHashMap<String,ExtensionSettings.Owner>();
+        for(var owner:enabled)if(data.extensionSettings().containsKey(owner.id())){
+            try{ExtensionSettings.validatePortable(owner,data.extensionSettings().get(owner.id()));compatible.put(owner.id(),owner);}
+            catch(IllegalArgumentException unavailable){/* Incompatible schemas are not selectable. */}
+        }
+        return Collections.unmodifiableMap(compatible);
+    }
+    static void applyReviewedExtension(ExtensionSettings.Owner owner,Map<String,Object> values,Map<String,Object> expected,
+                                       java.util.function.Supplier<java.util.List<ExtensionSettings.Owner>> enabled)throws IOException{
+        if(!enabled.get().contains(owner))throw new IOException("Extension changed or was disabled; review again.");
+        ExtensionSettings.applyPortable(owner,values,expected);
     }
     static void validate(Editor editor,PortableProfile data)throws IOException{
         new Config(editor.actions.keySet(),false).withProfilePreferences(editor.actions.keySet(),data.preferences());

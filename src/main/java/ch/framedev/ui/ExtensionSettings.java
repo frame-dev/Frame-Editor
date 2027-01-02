@@ -59,11 +59,18 @@ final class ExtensionSettings {
 
     static boolean canTransfer(ExtensionSetting<?> field){
         return ch.framedev.config.PortableProfile.portableExtensionId(field.id())
+                && !ch.framedev.config.PortableProfile.sensitiveName(field.label())
                 && (field.kind()==ExtensionSetting.Kind.BOOLEAN||field.kind()==ExtensionSetting.Kind.INTEGER);
     }
     static synchronized Map<String,Object> capturePortable(Owner owner) throws IOException{
         var values=new LinkedHashMap<String,Object>();
-        for(var field:owner.schema())if(canTransfer(field))values.put(field.id(),read(owner.id(),field));
+        var saved=load(file(owner.id()));
+        for(var field:owner.schema())if(canTransfer(field)){
+            String raw=saved.getProperty(field.id());
+            Object value=field.defaultValue();
+            if(raw!=null)try{value=field.parse(raw);}catch(IllegalArgumentException obsolete){/* Older schema uses default. */}
+            values.put(field.id(),value);
+        }
         return Map.copyOf(values);
     }
     static Map<String,ExtensionSetting<?>> validatePortable(Owner owner,Map<String,Object> values){

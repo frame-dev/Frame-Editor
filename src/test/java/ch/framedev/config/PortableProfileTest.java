@@ -34,4 +34,25 @@ class PortableProfileTest {
         assertThrows(IllegalArgumentException.class,()->new PortableProfile("Dev",ProfilePreferences.EMPTY,Map.of("demo.owner",Map.of("text","private"))));
         assertThrows(IOException.class,()->PortableProfile.parse(p.json().replace("\"count\": 4","\"count\": 4.5")));
     }
+    @Test void rejectsPrivateDataAndUntrustedNamesByDefault()throws Exception{
+        String json=new PortableProfile("Dev",ProfilePreferences.EMPTY).json();
+        for(String key:new String[]{"credentials","tokens","privateChats","accountSessions","executablePaths","trustApprovals","enabledExtensions"})
+            assertThrows(IOException.class,()->PortableProfile.parse(json.replace("\"name\": \"Dev\"","\"name\": \"Dev\", \""+key+"\": {}")),key);
+        for(String illegal:new String[]{"<html>bad","C:/private","folder\\secret"})
+            assertThrows(IllegalArgumentException.class,()->new PortableProfile(illegal,ProfilePreferences.EMPTY));
+        assertThrows(IllegalArgumentException.class,()->new PortableProfile("Dev",new ProfilePreferences(Map.of("theme","/home/private/theme.yml"),null)));
+        assertThrows(IllegalArgumentException.class,()->new PortableProfile("Dev",ProfilePreferences.EMPTY,Map.of("demo.owner",Map.of("privateChatCount",1))));
+        assertFalse(PortableProfile.portableExtensionId("api-key"));
+        assertTrue(PortableProfile.portableExtensionId("logFileEvents"));
+    }
+    @Test void neverReadsOrOverwritesSymbolicLink(@TempDir Path root)throws Exception{
+        var target=Files.writeString(root.resolve("target.json"),"private existing data");
+        var alias=root.resolve("alias.json");
+        try{Files.createSymbolicLink(alias,target);}catch(IOException|UnsupportedOperationException|SecurityException unavailable){
+            org.junit.jupiter.api.Assumptions.assumeTrue(false,"Symbolic links unavailable");
+        }
+        assertThrows(IOException.class,()->PortableProfile.read(alias));
+        assertThrows(IOException.class,()->new PortableProfile("Dev",ProfilePreferences.EMPTY).writeNew(alias));
+        assertEquals("private existing data",Files.readString(target));
+    }
 }
