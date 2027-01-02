@@ -4,18 +4,18 @@
 
 **[Download the latest stable release](https://github.com/frame-dev/Frame-Editor/releases/latest)** · [All releases](https://github.com/frame-dev/Frame-Editor/releases)
 
-## Latest stable release: 1.0.5 (Build 31)
+## Latest stable release: 1.0.6 (Build 53)
 
-Published on January 1, 2027. Download the native package for your platform; it includes a Java runtime, compiler and debugger. No separate Java installation is needed to start a native bundle. Language-specific external SDKs may still be required.
+Published on January 2, 2027. Download the native package for your platform; it includes a Java runtime, compiler and debugger. No separate Java installation is needed to start a native bundle. Language-specific external SDKs may still be required.
 
 | Platform | Download | Start |
 | --- | --- | --- |
-| Windows x64 | [ZIP](https://github.com/frame-dev/Frame-Editor/releases/download/v1.0.5-build.31/FrameEditor-Windows-x64.zip) | Extract and launch `FrameEditor.exe`. |
-| macOS ARM64 | [ZIP](https://github.com/frame-dev/Frame-Editor/releases/download/v1.0.5-build.31/FrameEditor-macOS-arm64.zip) | Extract and open `Frame Editor.app`. Signed, not Apple-notarized. |
-| Linux x64 | [TAR.GZ](https://github.com/frame-dev/Frame-Editor/releases/download/v1.0.5-build.31/FrameEditor-Linux-x86_64.tar.gz) / [ZIP](https://github.com/frame-dev/Frame-Editor/releases/download/v1.0.5-build.31/FrameEditor-Linux-x86_64.zip) | Extract and run `FrameEditor/bin/FrameEditor`. |
-| Optional extensions | [All 20 official extensions](https://github.com/frame-dev/Frame-Editor/releases/download/v1.0.5-build.31/FrameEditor-Language-Extensions.zip) | Use the Extension Browser, or install individual JARs manually. |
+| Windows x64 | [ZIP](https://github.com/frame-dev/Frame-Editor/releases/download/v1.0.6-build.53/FrameEditor-Windows-x64.zip) | Extract and launch `FrameEditor.exe`. |
+| macOS ARM64 | [ZIP](https://github.com/frame-dev/Frame-Editor/releases/download/v1.0.6-build.53/FrameEditor-macOS-arm64.zip) | Extract and open `Frame Editor.app`. Signed, not Apple-notarized. |
+| Linux x64 | [TAR.GZ](https://github.com/frame-dev/Frame-Editor/releases/download/v1.0.6-build.53/FrameEditor-Linux-x86_64.tar.gz) / [ZIP](https://github.com/frame-dev/Frame-Editor/releases/download/v1.0.6-build.53/FrameEditor-Linux-x86_64.zip) | Extract and run `FrameEditor/bin/FrameEditor`. |
+| Optional extensions | [All 20 official extensions](https://github.com/frame-dev/Frame-Editor/releases/download/v1.0.6-build.53/FrameEditor-Language-Extensions.zip) | Use the Extension Browser, or install individual JARs manually. |
 
-[Release notes and individual assets](https://github.com/frame-dev/Frame-Editor/releases/tag/v1.0.5-build.31) · [SHA-256 checksums](https://github.com/frame-dev/Frame-Editor/releases/download/v1.0.5-build.31/SHA256SUMS.txt) · [Extension compatibility index](https://github.com/frame-dev/Frame-Editor/releases/download/v1.0.5-build.31/FrameEditor-Extensions.json)
+[Release notes and individual assets](https://github.com/frame-dev/Frame-Editor/releases/tag/v1.0.6-build.53) · [SHA-256 checksums](https://github.com/frame-dev/Frame-Editor/releases/download/v1.0.6-build.53/SHA256SUMS.txt) · [Extension compatibility index](https://github.com/frame-dev/Frame-Editor/releases/download/v1.0.6-build.53/FrameEditor-Extensions.json)
 
 ## Build from source
 
@@ -41,6 +41,15 @@ Frame Editor **1.0.5 (Build 31)**. These screenshots show the actual Windows wor
 
 ![Frame Editor workbench showing Markdown source and its rendered preview side by side, including code, a table and task list](docs/screenshots/editor-markdown-light.png)
 
+### New in 1.0.6
+
+- More responsive indexing, managed language-server recovery, precise validation, and safer project workflows.
+- Improved JDT LS Java completion, diagnostics, Quick Fixes, organize imports on save or explicit paste, and configured Maven/Gradle annotation processing. Real dependency reloading and legacy settings migration verified on Windows, macOS and Arch Hyprland.
+- Visible language-tool download progress, compact RubyGems paths on Windows, Swift SDK provisioning and native C#/Swift project discovery.
+- Improved multi-line Codex suggestions, live preview recovery, portable profile import/export and rollback, theme contrast, keyboard accessibility, and reachable Extension Manager controls in narrow windows.
+- Native release validation: [Build 53](https://github.com/frame-dev/Frame-Editor/actions/runs/53281948382) passed on Windows, macOS and Ubuntu: 1,580 Maven cases, 1,540 passed, 40 conditional skips, zero failures/errors. All native package checks passed; the 26 published payload digests match the checksum manifest (27 assets including the manifest).
+
+See the [1.0.6 roadmap](roadmaps/ROADMAP-1.0.6.md), [release notes](https://github.com/frame-dev/Frame-Editor/releases/tag/v1.0.6-build.53), and [version roadmap overview](roadmaps/README.md). Performance remains workload-dependent; previous screenshots below are retained as labeled release history.
 ### New in 1.0.5
 
 - Modern theme-aware tool windows, menus, settings and editor controls; both sides support independent stacked groups and ordinary tabs, with remembered placement and group dimensions.
@@ -56,7 +65,7 @@ Frame Editor **1.0.5 (Build 31)**. These screenshots show the actual Windows wor
 - Improved Codex 1.4.0 and Copilot 1.3.0 chat, local history, context/model selection and explicit reviewed edits; updated C# 1.2.1 and public API v1 compatibility.
 - Measured platform-specific startup optimizations, resource lifecycle and recovery; preserved existing workflows and safe search/replace behavior.
 
-### Release validation
+### 1.0.5 release validation
 
 [Build 31](https://github.com/frame-dev/Frame-Editor/actions/runs/53083458297) completed all Windows, macOS and Ubuntu release jobs successfully. The Maven summaries report 1,349 test cases across the native matrix, reusable unit phase, extension modules and example projects: 1,311 passed, 38 conditional skips, zero failures or errors. Additional managed LSP, native package and checksum checks passed. All 27 release assets are published; the 26 payload digests match the checksum manifest itself.
 

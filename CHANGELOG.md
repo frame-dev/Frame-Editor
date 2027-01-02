@@ -1,6 +1,8 @@
 # Changelog
 
-## Current development build (1.0.6)
+## Frame Editor 1.0.6 (Build 53)
+
+Published January 2, 2027. [Release notes and downloads](https://github.com/frame-dev/Frame-Editor/releases/tag/v1.0.6-build.53). Windows, macOS and Ubuntu release jobs passed; 1,540 passed, 40 conditional skips, zero failures/errors; all 27 assets published and checksums verified.
 
 ### Quality and performance
 - Add targeted development validation and measured, bounded test scheduling while retaining complete release coverage and conditional skips.
@@ -15,6 +17,9 @@
 - Discover installed Java project runtimes separately from the tooling runtime, with verified Java 8/27 endpoints and automatic explicitly configured Maven/Gradle annotation processing.
 - Improve Codex multiline inline suggestions and theme-aware presentation. Add unified diagnostics, actionable recovery messages, and safer local preview handling.
 - Add portable workbench profile export/import, preview, compatible opt-in extension preference transfer and guarded rollback without changing the active profile or unsaved files.
+
+- Keep Extension Manager close/enable/disable controls reachable in narrow native windows, including Arch Hyprland; support Escape and window close.
+- Preserve valid legacy organize-import preferences and safely default missing/invalid optional settings without breaking Save; verify repository-coordinate Maven/Gradle changes and real JDT completion across platforms.
 
 ### Accessibility and release
 - Improve keyboard focus, accessible names, visible selection, compact controls, live theme contrast and application scaling; validate native GUI behavior on Windows, macOS and Arch Hyprland.
