@@ -275,6 +275,22 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      - name: Record successful native release validation evidence
+        if: inputs.distribution == 'release' && success()
+        shell: bash
+        run: |
+          python -B scripts/release_evidence.py --root . --platform "$RUNNER_OS" \
+            --sha "$GITHUB_SHA" --build "$GITHUB_RUN_NUMBER" --run-id "$GITHUB_RUN_ID" \
+            --output "release-evidence/$RUNNER_OS.json"
+
+      - uses: actions/upload-artifact@v4
+        if: inputs.distribution == 'release' && success()
+        with:
+          name: release-evidence-${{ runner.os }}
+          path: release-evidence/*.json
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 1
       - name: Summarize Maven timings without sensitive output
         if: always()
         continue-on-error: true
@@ -292,10 +308,16 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-evidence-*
+          path: release-evidence
+          merge-multiple: true
       - name: Validate release assets and publish regular release
         shell: bash
         env:
@@ -307,7 +329,7 @@ jobs:
           test "$(gh api "repos/$GH_REPO" --jq .full_name)" = "$GH_REPO"
           test "$(gh release view "$TAG" --repo "$GH_REPO" --json isDraft --jq .isDraft)" = true
           gh release view "$TAG" --repo "$GH_REPO" --json assets > release-assets.json
-          python3 scripts/release_metadata.py notes --assets release-assets.json \
+          python3 scripts/release_metadata.py notes --assets release-assets.json --evidence release-evidence \
             --build "$GITHUB_RUN_NUMBER" --sha "$GITHUB_SHA" --repo "$GH_REPO" \
             --run-url "https://github.com/$GH_REPO/actions/runs/$GITHUB_RUN_ID" --output release-output
           gh release upload "$TAG" release-output/SHA256SUMS.txt --repo "$GH_REPO" --clobber

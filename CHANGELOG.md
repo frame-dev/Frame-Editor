@@ -1,5 +1,22 @@
 # Changelog
 
+## Current development build (1.0.6)
+
+### Quality and performance
+- Add targeted development validation and measured, bounded test scheduling while retaining complete release coverage and conditional skips.
+- Improve project indexing, editor responsiveness, outline reuse and idle resource behavior; document measured results and limitations.
+- Remove unnecessary source and imports, preserving behavior and explicitly justified warning suppressions.
+
+### Language tools and workbench
+- Improve managed language-server lifecycle, retry/recovery, Java semantic completion, Quick Fix and diagnostics; organize imports manually and optionally on save or paste.
+- Discover installed Java project runtimes separately from the tooling runtime, with verified Java 8/27 endpoints and automatic explicitly configured Maven/Gradle annotation processing.
+- Improve Codex multiline inline suggestions and theme-aware presentation. Add unified diagnostics, actionable recovery messages, and safer local preview handling.
+- Add portable workbench profile export/import, preview, compatible opt-in extension preference transfer and guarded rollback without changing the active profile or unsaved files.
+
+### Accessibility and release
+- Improve keyboard focus, accessible names, visible selection, compact controls, live theme contrast and application scaling; validate native GUI behavior on Windows, macOS and Arch Hyprland.
+- Document screen-reader and physical mixed-DPI limitations; generate structured release notes and verified package checksums.
+
 ## Frame Editor 1.0.5 (Build 31)
 
 Published January 1, 2027. [Release notes and downloads](https://github.com/frame-dev/Frame-Editor/releases/tag/v1.0.5-build.31). Windows, macOS and Ubuntu release jobs passed; all uploaded asset checksums verified.
