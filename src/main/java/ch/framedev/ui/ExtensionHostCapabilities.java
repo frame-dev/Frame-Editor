@@ -10,6 +10,7 @@ final class ExtensionHostCapabilities {
 
     static final ExtensionCapabilities CURRENT = new ExtensionCapabilities(1, ExtensionMetadata.API, Map.ofEntries(
             entry("commands.palette", 1), entry("commands.workbench", 1),
+            entry("commands.context", 1), entry("editor.snippets", 1), entry("editor.templates", 1), entry("tasks.project-contributions", 1),
             entry("documents.workspace", 1), entry("documents.snapshots", 1),
             entry("documents.selection", 1), entry("documents.edit-revision", 1),
             entry("documents.refresh-confirmed-files", 1),

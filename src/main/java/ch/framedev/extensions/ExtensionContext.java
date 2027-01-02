@@ -193,6 +193,37 @@ public interface ExtensionContext {
                                          String group,javax.swing.Icon icon,Runnable action) {
         registerWorkbenchAction(id,title,placements,shortcut,action);
     }
+    /** Declarative eligibility for a command. Empty languages match any language.
+     * Project document means a saved, open document within the explicitly selected project. */
+    record ActionContext(java.util.Set<String> languages, boolean projectRequired,
+                         boolean projectDocument, boolean writableDocument, boolean selectionRequired) {
+        public ActionContext { languages=java.util.Set.copyOf(languages); }
+        public static ActionContext any(){return new ActionContext(java.util.Set.of(),false,false,false,false);}
+    }
+    /** Register an activation-owned action. Ineligible actions are disabled and omitted from the palette; invocation is rechecked. */
+    default void registerContextAction(String id,String title,ActionContext context,
+                                       java.util.Set<ActionPlacement> placements,String shortcut,Runnable action) {
+        throw new UnsupportedOperationException("Context actions unavailable");
+    }
+    enum SnippetStyle { LITERAL, PLACEHOLDERS, LEGACY }
+    /** A language-scoped snippet offered through editor completion and an explicit insertion command. */
+    record SnippetContribution(String id,String title,String language,String trigger,String body,
+                               SnippetStyle style,boolean relativeIndent,String shortcut) {}
+    default void registerSnippet(SnippetContribution snippet){
+        throw new UnsupportedOperationException("Snippet contributions unavailable");
+    }
+    /** A file template opens a new untitled, unsaved buffer; no workspace file is created automatically. */
+    record TemplateContribution(String id,String title,String fileExtension,String body,
+                                boolean projectRequired,String shortcut) {}
+    default void registerTemplate(TemplateContribution template){
+        throw new UnsupportedOperationException("Template contributions unavailable");
+    }
+    /** A user-invoked, cancellable project task; runs on a worker using the bounded project snapshot.
+     * The returned String is a local completion status, not an executable shell command. */
+    default void registerProjectTask(String id,String title,String shortcut,TaskWork<String> work){
+        throw new UnsupportedOperationException("Project task contributions unavailable");
+    }
+
     /** After the user explicitly enables this extension, invoke a lightweight EDT callback.
      * Not invoked during editor startup, automatic updates or profile switching. Do not authenticate or send requests here. */
     default void onExplicitEnable(Runnable action) {}

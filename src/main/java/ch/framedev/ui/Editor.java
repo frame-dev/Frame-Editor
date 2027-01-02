@@ -681,7 +681,7 @@ public class Editor extends JFrame {
         d.server = supported && !awaitingTools ? servers.connect(d.path, projectDirectory(), d.language, commands) : null;
         d.completion.status = status::setText;
         d.completion.configure(
-                config.completions.get(d.language),
+                extensions.snippetVocabulary(d,config.completions.get(d.language)),
                 d.keywords,
                 !d.readOnly() && config.settings.flag("autoComplete"),
                 d.server);
@@ -886,6 +886,7 @@ public class Editor extends JFrame {
     void status() {
         observeOpenSelection();
         extensions.workspaceChanged();
+        extensions.refreshContextActions();
         var d = current();
         views.refresh();
         navigation.changed();
@@ -916,6 +917,7 @@ public class Editor extends JFrame {
 
     private void caretStatus(DocumentTab d) {
         if (d != current()) return;
+        extensions.refreshContextActions();
         int line = d.area.getCaretLineNumber();
         status.setText(
                 "  "
@@ -1422,7 +1424,7 @@ public class Editor extends JFrame {
             doc.completion.hideChildWindows();
             if (doc.server != null) doc.server.close();
             doc.server = null;
-            doc.completion.configure(config.completions.get(doc.language), doc.keywords, false, null);
+            doc.completion.configure(extensions.snippetVocabulary(doc,config.completions.get(doc.language)), doc.keywords, false, null);
         }
         projectStatus("Cleaning workspace index...", false);
         servers.cleanWorkspace(root).whenComplete((ignored, failure) -> SwingUtilities.invokeLater(() -> {

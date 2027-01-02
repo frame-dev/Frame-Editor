@@ -47,6 +47,42 @@ final class ExtensionHost implements AutoCloseable {
     List<RunnerEntry> allRunners(){return runners.values().stream().flatMap(List::stream).toList();}
     List<RunnerEntry> runners(String language){return runners.values().stream().flatMap(List::stream).filter(r->r.language().equalsIgnoreCase(language)).toList();}
     private final Map<String,List<ExtensionSettings.Owner>> settingOwners = new LinkedHashMap<>();
+    private final Map<String,List<ExtensionContext.SnippetContribution>> snippetOwners=new LinkedHashMap<>();
+    private final Map<String,java.util.function.BooleanSupplier> contextualActions=new LinkedHashMap<>();
+    private static String languageId(String lang){return ch.framedev.config.LanguagePacks.id(lang);}
+    private boolean eligible(ExtensionContext.ActionContext scope){
+        var d=editor.current();Path project=editor.selectedProjectDirectory();
+        if(scope.projectRequired()&&project==null)return false;
+        if(scope.projectDocument()&&(project==null||d==null||d.path==null||!d.path.startsWith(project)||d.path.equals(project)))return false;
+        if(scope.writableDocument()&&(d==null||d.readOnly()||!d.area.isEditable()))return false;
+        if(scope.selectionRequired()&&(d==null||d.area.getSelectionStart()==d.area.getSelectionEnd()))return false;
+        return scope.languages().isEmpty()||d!=null&&d.language!=null&&scope.languages().stream().anyMatch(lang->languageId(lang).equals(languageId(d.language)));
+    }
+    void refreshContextActions(){
+        contextualActions.forEach((id,predicate)->{
+            var action=editor.actions.get(id);if(action!=null)action.setEnabled(predicate.getAsBoolean());
+        });
+    }
+    private static ch.framedev.config.Completions.SnippetOptions snippetOptions(ExtensionContext.SnippetContribution snippet){
+        return new ch.framedev.config.Completions.SnippetOptions(ch.framedev.config.Completions.SnippetFormat.valueOf(snippet.style().name()),snippet.relativeIndent());
+    }
+    ch.framedev.config.Completions.Vocabulary snippetVocabulary(ch.framedev.editor.DocumentTab tab,ch.framedev.config.Completions.Vocabulary base){
+        if(tab.readOnly()||tab.language==null||snippetOwners.isEmpty())return base;
+        var snippets=new TreeMap<>(base.snippets());var options=new HashMap<>(base.snippetOptions());
+        var used=new HashSet<String>();snippets.keySet().forEach(trigger->used.add(trigger.toLowerCase(Locale.ROOT)));
+        for(var owned:snippetOwners.values())for(var item:owned){
+            if(languageId(item.language()).equals(languageId(tab.language))&&used.add(item.trigger().toLowerCase(Locale.ROOT))){
+                snippets.put(item.trigger(),item.body());options.put(item.trigger(),snippetOptions(item));
+            }
+        }
+        return new ch.framedev.config.Completions.Vocabulary(base.words(),Map.copyOf(snippets),base.members(),Map.copyOf(options));
+    }
+    private static void validateContribution(String title,String content){
+        if(title==null||title.isBlank()||title.length()>120||title.chars().anyMatch(Character::isISOControl))
+            throw new IllegalArgumentException("Invalid contribution title");
+        if(content==null||content.isEmpty()||content.length()>65_536||content.indexOf(0)>=0)
+            throw new IllegalArgumentException("Invalid contribution text");
+    }
     private record ConfigurationEntry(String id,String ownerName,String title,ExtensionContext.ConfigurationFactory factory) {}
     private record ConfigurationKey(String jar,String id) {}
     private record ConfigurationWindow(JDialog dialog,ExtensionContext.ConfigurationPage page) {}
@@ -64,6 +100,7 @@ final class ExtensionHost implements AutoCloseable {
     private void invalidateWork(){
         workGeneration++;pendingChanges.clear();
         for(var entry:loaded.values())entry.lifetime().cancelTasks();
+        refreshContextActions();
     }
     void documentEvent(ExtensionContext.DocumentEventType type,ch.framedev.editor.DocumentTab tab){
         if(documentEvents.isEmpty())return;
@@ -351,6 +388,7 @@ final class ExtensionHost implements AutoCloseable {
             applyLanguages();
             editor.refreshLanguageSupport();
         }
+        refreshContextActions();
         if (!failures.isEmpty()) editor.status.setText("Profile " + profiles.active()
                 + ": " + failures.size() + " extension(s) need review (see Extensions)");
         if(!newlyIncompatible.isEmpty())editor.notifyUser("Incompatible extensions",String.join("\n",newlyIncompatible),true,"Check updates",()->checkOfficialUpdates(true));
@@ -385,6 +423,8 @@ final class ExtensionHost implements AutoCloseable {
         var loader = new URLClassLoader(new java.net.URL[]{jar.toUri().toURL()}, FrameExtension.class.getClassLoader());
         var lifetime = new Lifetime();
         var plugins = new ArrayList<FrameExtension>();
+        var stagedSnippets=new ArrayList<ExtensionContext.SnippetContribution>();
+        var stagedContextActions=new LinkedHashMap<String,java.util.function.BooleanSupplier>();
         var stagedSettings = new ArrayList<ExtensionSettings.Owner>();
         var stagedConfigurations = new ArrayList<ConfigurationEntry>();
         var stagedFormatters = new ArrayList<FormatterEntry>();
@@ -638,6 +678,76 @@ final class ExtensionHost implements AutoCloseable {
                         registered.putValue(Workspace.EXTENSION_CONTEXT,locations.contains(ExtensionContext.ActionPlacement.EDITOR_CONTEXT));
                         registered.putValue(Workspace.EXTENSION_SHORTCUT,stroke);
                     }
+                    public void registerContextAction(String id,String title,ActionContext context,
+                                                      Set<ActionPlacement> placements,String shortcut,Runnable action){
+                        addContextAction(id,title,context,placements,shortcut,()->true,action);
+                    }
+                    private void addContextAction(String id,String title,ActionContext context,
+                                                  Set<ActionPlacement> locations,String shortcut,
+                                                  java.util.function.BooleanSupplier extra,Runnable action){
+                        requireUi();if(!lifetime.initializing)throw new IllegalStateException("Register contributions during activation");
+                        key(id);Objects.requireNonNull(context);Objects.requireNonNull(action);
+                        if(title==null||title.isBlank()||title.length()>120||title.chars().anyMatch(Character::isISOControl))
+                            throw new IllegalArgumentException("Invalid action title");
+                        if(context.languages().size()>32||context.languages().stream().anyMatch(lang->lang.isBlank()||lang.length()>80))
+                            throw new IllegalArgumentException("Invalid action languages");
+                        if(stagedContextActions.size()>=128)throw new IllegalArgumentException("Too many context actions");
+                        java.util.function.BooleanSupplier available=()->lifetime.live&&!lifetime.initializing&&eligible(context)&&extra.getAsBoolean();
+                        registerWorkbenchAction(id,title,locations,shortcut,()->{
+                            if(available.getAsBoolean())action.run();
+                            else editor.status.setText("Extension action unavailable in current context");
+                        });
+                        stagedContextActions.put("extension."+plugin.id()+"."+id,available);
+                    }
+                    public void registerSnippet(SnippetContribution snippet){
+                        requireUi();if(!lifetime.initializing)throw new IllegalStateException("Register snippets during activation");
+                        Objects.requireNonNull(snippet);key(snippet.id());validateContribution(snippet.title(),snippet.body());Objects.requireNonNull(snippet.style());
+                        if(snippet.language()==null||snippet.language().isBlank()||snippet.language().length()>80||snippet.trigger()==null
+                                ||!snippet.trigger().matches("[a-zA-Z_][a-zA-Z0-9_]{0,63}")||stagedSnippets.size()>=64)
+                            throw new IllegalArgumentException("Invalid snippet contribution");
+                        boolean duplicate=java.util.stream.Stream.concat(stagedSnippets.stream(),snippetOwners.values().stream().flatMap(List::stream))
+                                .anyMatch(other->languageId(other.language()).equals(languageId(snippet.language()))&&other.trigger().equalsIgnoreCase(snippet.trigger()));
+                        if(duplicate)throw new IllegalArgumentException("Duplicate extension snippet trigger: "+snippet.trigger());
+                        registerContextAction("snippet."+snippet.id(),"Insert snippet: "+snippet.title(),
+                                new ActionContext(Set.of(snippet.language()),false,false,true,false),
+                                Set.of(ActionPlacement.MENU,ActionPlacement.EDITOR_CONTEXT),snippet.shortcut(),()->{
+                                    if(!editor.current().completion.insertSnippet(snippet.body(),snippetOptions(snippet)))
+                                        editor.status.setText("Snippet unavailable for current editor selection");
+                                });
+                        stagedSnippets.add(snippet);
+                    }
+                    public void registerTemplate(TemplateContribution template){
+                        requireUi();Objects.requireNonNull(template);key(template.id());validateContribution(template.title(),template.body());
+                        if(template.fileExtension()==null||!template.fileExtension().matches("[a-zA-Z0-9_-]{1,24}"))
+                            throw new IllegalArgumentException("Invalid template syntax extension");
+                        registerContextAction("template."+template.id(),"New from template: "+template.title(),
+                                new ActionContext(Set.of(),template.projectRequired(),false,false,false),Set.of(ActionPlacement.MENU),template.shortcut(),()->{
+                                    var previous=editor.current();editor.open(null);
+                                    var tab=editor.current();
+                                    if(tab==null||tab==previous||tab.path!=null||tab.readOnly())return;
+                                    tab.override=template.fileExtension().toLowerCase(Locale.ROOT);
+                                    editor.configure(tab);tab.area.replaceSelection(template.body());tab.area.setCaretPosition(0);
+                                });
+                    }
+                    public void registerProjectTask(String id,String title,String shortcut,TaskWork<String> work){
+                        requireUi();key(id);validateContribution(title,"task");Objects.requireNonNull(work);
+                        var task=new java.util.concurrent.atomic.AtomicReference<TaskHandle>();
+                        java.util.function.BooleanSupplier running=()->task.get()!=null&&!task.get().isDone()&&!task.get().isCancelled();
+                        addContextAction("task."+id,"Run task: "+title,new ActionContext(Set.of(),true,false,false,false),
+                                Set.of(ActionPlacement.MENU),shortcut,()->!running.getAsBoolean(),()->{
+                                    task.set(submitTask(work,value->{
+                                        task.set(null);refreshContextActions();
+                                        editor.notifyUser(plugin.name()+": "+title,Objects.toString(value,"Task completed"),false);
+                                    },failure->{
+                                        task.set(null);refreshContextActions();
+                                        editor.notifyUser(plugin.name()+": "+title,failureMessage(failure),true);
+                                    }));refreshContextActions();
+                                });
+                        addContextAction("task."+id+".cancel","Cancel task: "+title,ActionContext.any(),
+                                Set.of(ActionPlacement.MENU),null,running,()->{
+                                    task.get().cancel();refreshContextActions();editor.status.setText("Extension task cancelled");
+                                });
+                    }
                     public void onExplicitEnable(Runnable action){
                         requireUi();if(!lifetime.initializing)throw new IllegalStateException("Register enable actions during activation");
                         stagedEnableActions.add(Objects.requireNonNull(action));
@@ -828,6 +938,7 @@ final class ExtensionHost implements AutoCloseable {
             runners.put(name,stagedRunners);
             workbenchEvents.put(name,List.copyOf(stagedEvents));
             documentEvents.put(name,List.copyOf(stagedDocumentEvents));
+            snippetOwners.put(name,List.copyOf(stagedSnippets));contextualActions.putAll(stagedContextActions);refreshContextActions();
             refreshWorkbench(commands);
             // Syntax registrations become visible only after successful JAR activation.
             syntaxByJar.put(name,Map.copyOf(stagedSyntax));
@@ -859,6 +970,7 @@ final class ExtensionHost implements AutoCloseable {
     }
     private void removeCommands(List<String> commands) {
         commands.forEach(id -> {
+            contextualActions.remove(id);
             var action = editor.actions.remove(id);
             if (action != null) action.setEnabled(false);
             var input=editor.getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW);
@@ -897,6 +1009,7 @@ final class ExtensionHost implements AutoCloseable {
         editor.projectRunners.reconcile();
         workbenchEvents.remove(name);
         documentEvents.remove(name);
+        snippetOwners.remove(name);
         var entry = loaded.remove(name);
         if (entry == null) return;
         entry.lifetime().stop();

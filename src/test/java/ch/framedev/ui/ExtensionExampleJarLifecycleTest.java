@@ -315,6 +315,107 @@ class ExtensionExampleJarLifecycleTest {
                 hostRef.get().uninstallExtension(jar.getFileName().toString());return null;});
         }finally{if(editorRef.get()!=null)edt(()->{editorRef.get().dispose();return null;});}
     }
+    @Test void realContributionJarUsesExistingEditorAndProfileWorkflows(@TempDir Path work)throws Exception{
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        Path base=work.resolve("contributions/src/main"),sources=Files.createDirectories(base.resolve("java/fixture"));
+        Files.writeString(sources.resolve("Contributions.java"),"""
+                package fixture;
+                import ch.framedev.extensions.*;
+                import java.util.*;
+                import java.util.concurrent.CountDownLatch;
+                public class Contributions implements FrameExtension {
+                    public static final CountDownLatch started=new CountDownLatch(1),cancelled=new CountDownLatch(1);
+                    public String id(){return "fixture.contributions";}
+                    public String name(){return "Contribution fixture";}
+                    public void activate(ExtensionContext c){
+                        c.registerSnippet(new ExtensionContext.SnippetContribution("sample","Sample snippet","java","zzfrag",
+                                "int ${1:name} = 1;$0",ExtensionContext.SnippetStyle.PLACEHOLDERS,true,"ctrl alt shift J"));
+                        c.registerSnippet(new ExtensionContext.SnippetContribution("shadow","Shadow snippet","java","sout",
+                                "must not shadow",ExtensionContext.SnippetStyle.LITERAL,false,null));
+                        c.registerTemplate(new ExtensionContext.TemplateContribution("sample","Sample template","java","class Sample {}\\n",true,null));
+                        c.registerContextAction("selection","Selection action",
+                                new ExtensionContext.ActionContext(Set.of("java"),true,true,true,true),
+                                Set.of(ExtensionContext.ActionPlacement.MENU,ExtensionContext.ActionPlacement.EDITOR_CONTEXT),null,
+                                ()->c.replaceSelection("changed"));
+                        c.registerProjectTask("sample","Sample task",null,(snapshot,token)->{
+                            if(javax.swing.SwingUtilities.isEventDispatchThread()||snapshot.project()==null)throw new IllegalStateException("missing project context");
+                            started.countDown();try{Thread.sleep(60_000);return "finished";}finally{cancelled.countDown();}
+                        });
+                    }
+                }
+                """);
+        Files.writeString(Files.createDirectories(base.resolve("resources/META-INF/services")).resolve("ch.framedev.extensions.FrameExtension"),"fixture.Contributions");
+        Path jar=compileModule(work,"contribution-provider",base,Files.createDirectories(Yaml.HOME.resolve("extensions")).resolve("contribution-example.jar"));
+        Path project=Files.createDirectory(work.resolve("project")),source=Files.writeString(project.resolve("Sample.java"),"zzfrag");
+        Path other=Files.writeString(work.resolve("Outside.java"),"outside");
+        var editorRef=new java.util.concurrent.atomic.AtomicReference<Editor>();
+        var hostRef=new java.util.concurrent.atomic.AtomicReference<ExtensionHost>();
+        var startedRef=new java.util.concurrent.atomic.AtomicReference<java.util.concurrent.CountDownLatch>();
+        var cancelledRef=new java.util.concurrent.atomic.AtomicReference<java.util.concurrent.CountDownLatch>();
+        var prefix="extension.fixture.contributions.";
+        try{
+            edt(()->{
+                var editor=new Editor(new String[0]);editorRef.set(editor);
+                var field=Editor.class.getDeclaredField("extensions");field.setAccessible(true);var host=(ExtensionHost)field.get(editor);hostRef.set(host);
+                host.enableExtension(jar.getFileName().toString());assertEquals("Enabled",host.extensionStatus(jar.getFileName().toString()));
+                assertFalse(editor.actions.get(prefix+"task.sample").isEnabled());assertFalse(editor.actions.get(prefix+"template.sample").isEnabled());
+                editor.folder(project);editor.open(source);
+                var d=editor.current();d.area.setCaretPosition(d.area.getText().length());
+                var palette=new CommandPalette(editor);
+                assertTrue(palette.commands().stream().anyMatch(command->command.id().equals(prefix+"snippet.sample")&&!command.shortcut().isBlank()));
+                assertTrue(Boolean.TRUE.equals(editor.actions.get(prefix+"snippet.sample").getValue(Workspace.EXTENSION_MENU)));
+                assertTrue(Boolean.TRUE.equals(editor.actions.get(prefix+"snippet.sample").getValue(Workspace.EXTENSION_CONTEXT)));
+                var proposal=d.completion.getCompletionProvider().getCompletions(d.area).stream().filter(c->c.getReplacementText().contains("int name = 1;")).findFirst().orElseThrow();
+                var accept=ch.framedev.editor.CodeCompletion.class.getDeclaredMethod("insertCompletion",org.fife.ui.autocomplete.Completion.class,boolean.class);
+                accept.setAccessible(true);accept.invoke(d.completion,proposal,false);
+                assertEquals("int name = 1;",d.area.getText());assertEquals("name",d.area.getSelectedText());
+                d.area.undoLastAction();assertEquals("zzfrag",d.area.getText());
+                var vocab=host.snippetVocabulary(d,editor.config.completions.get(d.language));
+                assertEquals("System.out.println(|);",vocab.snippets().get("sout"));
+                d.area.select(0,d.area.getText().length());
+                editor.actions.get(prefix+"snippet.sample").actionPerformed(null);
+                assertEquals("int name = 1;",d.area.getText());assertEquals("name",d.area.getSelectedText());
+                assertTrue(editor.actions.get(prefix+"selection").isEnabled());
+                editor.actions.get(prefix+"selection").actionPerformed(null);assertEquals("int changed = 1;",d.area.getText());
+                d.area.setCaretPosition(0);
+                assertFalse(editor.actions.get(prefix+"selection").isEnabled());
+                editor.open(other);editor.current().area.selectAll();
+                assertFalse(editor.actions.get(prefix+"selection").isEnabled());
+                editor.actions.get(prefix+"selection").actionPerformed(null);assertEquals("outside",editor.current().area.getText());
+                editor.actions.get(prefix+"template.sample").actionPerformed(null);
+                var template=editor.current();assertNull(template.path);assertEquals("JAVA",template.language);
+                assertTrue(template.dirty);assertEquals("class Sample {}\n",template.area.getText());
+                assertEquals("zzfrag",Files.readString(source));try(var files=Files.list(project)){assertEquals(1,files.count());}
+                var loaded=ExtensionHost.class.getDeclaredField("loaded");loaded.setAccessible(true);
+                Object entry=((Map<?,?>)loaded.get(host)).get(jar.getFileName().toString());
+                var loader=entry.getClass().getDeclaredMethod("loader");loader.setAccessible(true);
+                Class<?> provider=Class.forName("fixture.Contributions",true,(ClassLoader)loader.invoke(entry));
+                startedRef.set((java.util.concurrent.CountDownLatch)provider.getField("started").get(null));
+                cancelledRef.set((java.util.concurrent.CountDownLatch)provider.getField("cancelled").get(null));
+                editor.actions.get(prefix+"task.sample").actionPerformed(null);
+                assertTrue(editor.actions.get(prefix+"task.sample.cancel").isEnabled());
+                assertFalse(editor.actions.get(prefix+"task.sample").isEnabled());
+                return null;
+            });
+            assertTrue(startedRef.get().await(10,java.util.concurrent.TimeUnit.SECONDS));
+            edt(()->{
+                var editor=editorRef.get();var host=hostRef.get();
+                editor.actions.get(prefix+"task.sample.cancel").actionPerformed(null);
+                assertFalse(editor.actions.get(prefix+"task.sample.cancel").isEnabled());
+                editor.open(source);String dirty=editor.current().area.getText();
+                host.createProfile("No contributions",false);
+                assertFalse(editor.actions.containsKey(prefix+"snippet.sample"));
+                assertFalse(host.snippetVocabulary(editor.current(),editor.config.completions.get("java")).snippets().containsKey("zzfrag"));
+                assertEquals(dirty,editor.current().area.getText());
+                host.selectProfile("Default");
+                assertTrue(editor.actions.containsKey(prefix+"snippet.sample"));
+                host.uninstallExtension(jar.getFileName().toString());
+                assertFalse(editor.actions.containsKey(prefix+"template.sample"));
+                return null;
+            });
+            assertTrue(cancelledRef.get().await(10,java.util.concurrent.TimeUnit.SECONDS));
+        }finally{if(editorRef.get()!=null)edt(()->{editorRef.get().dispose();return null;});}
+    }
     private static <T> T edt(java.util.concurrent.Callable<T> action)throws Exception{
         var task=new FutureTask<>(action);SwingUtilities.invokeAndWait(task);return task.get();
     }

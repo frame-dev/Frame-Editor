@@ -214,6 +214,29 @@ public final class CodeCompletion extends AutoCompletion {
         hideChildWindows();
     }
 
+    /** Explicit insertion uses the same numbered tab stops as completion proposals. */
+    public boolean insertSnippet(String body,ch.framedev.config.Completions.SnippetOptions options){
+        if(!(getTextComponent() instanceof RSyntaxTextArea area)||!area.isEditable())return false;
+        if(area instanceof ch.framedev.syntax.CodeArea code && code.multiple())return false;
+        int start=area.getSelectionStart(),end=area.getSelectionEnd();
+        try{
+            int lineStart=area.getLineStartOffset(area.getLineOfOffset(start));
+            String indent=area.getText(lineStart,Math.min(256,start-lineStart));
+            indent=indent.substring(0,indent.length()-indent.stripLeading().length());
+            var prepared=LocalSnippets.prepare(body,options,indent,Math.clamp(area.getTabSize(),1,16),area.getTabsEmulated(),false);
+            if(snippet!=null){snippet.close();snippet=null;}
+            hideChildWindows();
+            area.beginAtomicEdit();
+            try{
+                area.replaceRange(prepared.text(),start,end);
+                var stops=prepared.stops().stream().map(stop->new LspEdits.Stop(stop.number(),start+stop.start(),start+stop.end())).toList();
+                if(stops.isEmpty())area.setCaretPosition(start+prepared.text().length());
+                else{area.select(stops.getFirst().start(),stops.getFirst().end());snippet=new SnippetNavigation(area,stops);}
+            }finally{area.endAtomicEdit();}
+            return true;
+        }catch(BadLocationException ex){status.accept("Snippet insertion unavailable");return false;}
+    }
+
     // Only the timer uses this entry point. The explicit command also works in comments and
     // strings.
     @Override
