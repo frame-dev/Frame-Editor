@@ -185,6 +185,12 @@ public class Config {
             var defaults = read("settings", true);
             for (String id : migratedSettings) settings.data().putIfAbsent(id, defaults.data().get(id));
         }
+        // Existing profiles predate this opt-in source-editing preference.
+        // A missing, null, or non-Boolean value must never enable automatic
+        // import edits or make Save / Settings throw. Preserve valid Boolean
+        // choices, and migrate only the effective configuration, not user YAML.
+        if (!(settings.data().get("javaOrganizeImportsOnSave") instanceof Boolean))
+            settings.data().put("javaOrganizeImportsOnSave", read("settings", true).flag("javaOrganizeImportsOnSave"));
         // Help commands must remain reachable after upgrading older layouts. Respect a renamed
         // or custom Help menu and only append commands not already present anywhere in the menus.
         var configuredMenus=layout.group("menus");

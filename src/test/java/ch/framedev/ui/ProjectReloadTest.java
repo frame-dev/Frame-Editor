@@ -203,6 +203,93 @@ class ProjectReloadTest {
             phase(fixtureKind,"dirty-buffer-and-disk-verified",phaseStart);
         }finally{edt(()->{e.dispose();return null;});LanguageServers.awaitShutdowns();}
     }
+
+    @Test void actualMavenCoordinateSavedThroughLegacyProfileRecognized(@TempDir Path root)throws Exception{
+        coordinateDependency(root,false);
+    }
+    @Test void actualGradleCoordinateSavedThroughLegacyProfileRecognized(@TempDir Path root)throws Exception{
+        coordinateDependency(root,true);
+    }
+    private void coordinateDependency(Path fixture,boolean gradle)throws Exception{
+        Assumptions.assumeTrue(BundledJdt.available(),"Real bundled JDT required");
+        ch.framedev.config.Runners.executable(gradle?"gradle":"mvn");
+        Path root=Files.createDirectory(fixture.resolve("project")).toRealPath();
+        Path src=Files.createDirectories(root.resolve("src/main/java/demo"));
+        String disk="package demo; class Main { void run() { new lib.Indexed().refreshedM; } }";
+        Path source=Files.writeString(src.resolve("Main.java"),disk);
+        Path compiled=Files.createDirectory(fixture.resolve("compiled"));
+        Path library=Files.writeString(compiled.resolve("Indexed.java"),
+                "package lib; public class Indexed { public String refreshedMethod(){return \"ok\";} }");
+        assertEquals(0,javax.tools.ToolProvider.getSystemJavaCompiler().run(null,null,null,"--release","17","-d",compiled.toString(),library.toString()));
+        // Real repository coordinates, not system scope, flat files or a mocked classpath.
+        String artifact="repo-"+UUID.randomUUID().toString().replace("-","");
+        Path repo=Files.createDirectories(fixture.resolve("repository")).toRealPath();
+        Path version=Files.createDirectories(repo.resolve("fixture/frame/"+artifact+"/1.0.0"));
+        try(var jar=new java.util.jar.JarOutputStream(Files.newOutputStream(version.resolve(artifact+"-1.0.0.jar")))){
+            jar.putNextEntry(new java.util.jar.JarEntry("lib/Indexed.class"));Files.copy(compiled.resolve("lib/Indexed.class"),jar);jar.closeEntry();
+        }
+        Files.writeString(version.resolve(artifact+"-1.0.0.pom"),"""
+                <project><modelVersion>4.0.0</modelVersion><groupId>fixture.frame</groupId><artifactId>%s</artifactId><version>1.0.0</version></project>
+                """.formatted(artifact));
+        String url=repo.toUri().toASCIIString();
+        String pom="<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion><groupId>demo</groupId><artifactId>coordinate-reload</artifactId><version>1.0</version><properties><maven.compiler.source>17</maven.compiler.source><maven.compiler.target>17</maven.compiler.target></properties><repositories><repository><id>fixture-local</id><url>"+url+"</url></repository></repositories>%s</project>";
+        String gradleBase="plugins { java }\nrepositories { maven { url = uri(\""+url+"\") } }\n";
+        String initial=gradle?gradleBase:pom.formatted("");
+        String updated=gradle?gradleBase+"dependencies { implementation(\"fixture.frame:"+artifact+":1.0.0\") }\n"
+                :pom.formatted("<dependencies><dependency><groupId>fixture.frame</groupId><artifactId>"+artifact+"</artifactId><version>1.0.0</version></dependency></dependencies>");
+        Path descriptor=Files.writeString(root.resolve(gradle?"build.gradle.kts":"pom.xml"),initial);
+        if(gradle)Files.writeString(root.resolve("settings.gradle.kts"),"rootProject.name = \"coordinate-reload\"\n");
+        Path settings=Yaml.HOME.resolve("settings.yml");
+        String original=Files.readString(settings);
+        var legacy=Yaml.read(settings);legacy.data().remove("javaOrganizeImportsOnSave");
+        String legacyText=legacy.dump();Files.writeString(settings,legacyText);
+        Editor e=null;
+        try{
+            e=hidden(root,true);Editor editor=e;
+            DocumentTab tab=open(editor,source);
+            String unsaved=disk+"\n// unsaved source";
+            edt(()->{tab.area.append("\n// unsaved source");return null;});
+            await(()->edt(()->tab.server!=null),40);
+            LanguageServers.Document doc=edt(()->tab.server);
+            Boolean before=null;long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(120);
+            while(before==null&&System.nanoTime()<deadline){before=method(doc,unsaved);if(before==null)Thread.sleep(500);}
+            assertNotNull(before,"Initial real import must answer");assertFalse(before,"Dependency not yet declared");
+            // Save the actual descriptor through the editor's platform shortcut, not an external write.
+            DocumentTab build=open(editor,descriptor);
+            edt(()->{
+                build.area.setText(updated);assertTrue(build.dirty);
+                var stroke=ch.framedev.config.Platform.shortcut(editor.config.keys.str("save"));
+                var actionKey=build.area.getInputMap().get(stroke);assertEquals("editor.save",actionKey);
+                assertDoesNotThrow(()->build.area.getActionMap().get(actionKey).actionPerformed(new java.awt.event.ActionEvent(build.area,0,stroke.toString())));
+                assertFalse(build.dirty);assertTrue(tab.dirty);return null;
+            });
+            assertEquals(updated,Files.readString(descriptor));assertEquals(legacyText,Files.readString(settings),"Save must not rewrite profile YAML");
+            // Real saved build change notifies JDT. Explicit Reload also exercises native dependency resolver.
+            JMenuItem reload=edt(()->menu(explorerMenu(editor,descriptor),gradle?"Reload Gradle Project":"Reload Maven Project"));
+            assertNotNull(reload);
+            edt(()->{reload.doClick(0);return null;});
+            await(()->edt(()->!editor.terminals.automaticRunBusy()&&editor.projectUpdateStatus.getToolTipText()!=null
+                    &&editor.projectUpdateStatus.getToolTipText().contains("reindexing")),100);
+            boolean found=false;deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(180);
+            while(!found&&System.nanoTime()<deadline){found=Boolean.TRUE.equals(method(doc,unsaved));if(!found)Thread.sleep(900);}
+            assertTrue(found,"JDT must index real Maven-repository coordinate after Save and Reload: "+artifact);
+            String chained=unsaved.replace("refreshedM","refreshedMethod().subs");
+            int caret=chained.indexOf("subs")+4;
+            boolean chainFound=false;
+            for(int i=0;i<6&&!chainFound;i++){
+                var reply=doc.query(chained,(svc,id)->svc.completion(new CompletionParams(id,new Position(0,caret)))).get(48,TimeUnit.SECONDS);
+                var items=reply==null?List.<CompletionItem>of():reply.isLeft()?reply.getLeft():reply.getRight().getItems();
+                chainFound=items!=null&&items.stream().anyMatch(c->c.getLabel().contains("substring"));
+                if(!chainFound)Thread.sleep(500);
+            }
+            assertTrue(chainFound,"Real library return type must support chained completion");
+            assertEquals(disk,Files.readString(source));edt(()->{assertSame(doc,tab.server);assertTrue(tab.dirty);assertEquals(unsaved,tab.area.getText());return null;});
+            System.out.println((gradle?"GRADLE":"MAVEN")+" COORDINATE SAVED VIA LEGACY PROFILE AND ACTUAL JDT RELOAD/CHAINED COMPLETION VERIFIED");
+        }finally{
+            if(e!=null){Editor editor=e;edt(()->{editor.dispose();return null;});LanguageServers.awaitShutdowns();}
+            Files.writeString(settings,original);
+        }
+    }
     private static Boolean method(LanguageServers.Document doc,String text)throws Exception{
         int pos=text.indexOf("refreshedM")+"refreshedM".length();
         try{
