@@ -17,7 +17,15 @@ final class CommandPalette {
             var entry=PaletteCatalog.entry(id);
             return entry==null?Objects.toString(action.getValue(Action.SHORT_DESCRIPTION),"Extension command"):entry.description();
         }
-        String searchable() { return name + " " + category + " " + id + " " + shortcut + " " + aliases(id)+" "+description(); }
+        String commandAliases(){
+            var contributed=action.getValue(Workspace.EXTENSION_COMMAND_ALIASES);
+            return contributed instanceof List<?> values?String.join(" ",values.stream().filter(String.class::isInstance).map(String.class::cast).toList()):aliases(id);
+        }
+        String displayDescription(){
+            String conflict=Objects.toString(action.getValue(Workspace.EXTENSION_SHORTCUT_CONFLICT),"");
+            return conflict.isEmpty()?description():description()+" | "+conflict;
+        }
+        String searchable() { return name + " " + category + " " + id + " " + shortcut + " " + commandAliases()+" "+description(); }
     }
 
     private final Editor editor;
@@ -32,10 +40,14 @@ final class CommandPalette {
                 .map(entry -> {
                     String id=entry.getKey();var metadata=PaletteCatalog.entry(id);var action=entry.getValue();
                     return new Command(id,metadata==null?Objects.toString(action.getValue(Action.NAME),id):metadata.title(),
-                            metadata==null?"Extension":metadata.category(),Workspace.shortcut(action),action);
+                            metadata==null?extensionCategory(action):metadata.category(),Workspace.shortcut(action),action);
                 }).toList();
     }
 
+    static String extensionCategory(Action action){
+        String category=Objects.toString(action.getValue(Workspace.EXTENSION_COMMAND_CATEGORY),"");
+        return category.isBlank()?"Extension":"Extension / "+category;
+    }
     static String aliases(String id){var metadata=PaletteCatalog.entry(id);return metadata==null?"":metadata.aliases();}
     static final int NONE=Integer.MAX_VALUE;
     private static final java.util.regex.Pattern MARKS=java.util.regex.Pattern.compile("\\p{M}+");
@@ -82,7 +94,7 @@ final class CommandPalette {
         if(!shortcut.isEmpty()&&shortcut.equals(shortcutKey(query)))return 3;
         if(name.startsWith(q))return 10;
         if(name.contains(q))return 20+Math.min(8,name.indexOf(q));
-        String id=words(command.id),category=normalize(command.category),alias=normalize(aliases(command.id));
+        String id=words(command.id),category=normalize(command.category),alias=normalize(command.commandAliases());
         if(id.equals(q))return 12;
         if(category.equals(q))return 35;
         if(!alias.isEmpty()&&alias.contains(q))return 35+Math.min(8,alias.indexOf(q));
@@ -153,7 +165,7 @@ final class CommandPalette {
             row.name.setText(command.category + "  >  " + command.name);
             row.name.putClientProperty("html.disable",true);row.detail.putClientProperty("html.disable",true);
             row.detail.setText(command.shortcut);
-            row.setToolTipText(command.description());
+            row.setToolTipText("Command: "+command.displayDescription());
             row.name.setForeground(selected ? source.getSelectionForeground() : source.getForeground());
             var muted = UIManager.getColor("Frame.muted");
             row.detail.setForeground(selected ? source.getSelectionForeground() : muted == null ? source.getForeground() : muted);
@@ -167,8 +179,8 @@ final class CommandPalette {
         var lastMatches=new ArrayList<Command>();
         var lastQuery=new String[]{null};
         Runnable selectedDescription=()->{
-            var selected=list.getSelectedValue();String text=selected==null?"":selected.description();
-            description.setText(text);description.setToolTipText(text);
+            var selected=list.getSelectedValue();String text=selected==null?"":selected.displayDescription();
+            description.setText(text);description.setToolTipText(text.isEmpty()?null:"Command: "+text);
         };
         list.addListSelectionListener(event->selectedDescription.run());
         Runnable refresh = () -> {

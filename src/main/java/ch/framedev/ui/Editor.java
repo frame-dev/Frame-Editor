@@ -879,11 +879,22 @@ public class Editor extends JFrame {
     void refreshExtensionShortcuts(){
         var input=getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW);
         actions.forEach((id,action)->{
-            if(action.getValue(Workspace.EXTENSION_SHORTCUT) instanceof KeyStroke key){
+            if(action.getValue(Workspace.EXTENSION_SHORTCUT) instanceof KeyStroke requested){
+                // Explicit user/profile bindings, including an empty override, beat extension defaults.
+                KeyStroke key=config!=null&&config.keys.data().containsKey(id)?Platform.shortcut(config.keys.str(id)):requested;
+                if(key==null){
+                    action.putValue(Action.ACCELERATOR_KEY,null);
+                    action.putValue(Workspace.EXTENSION_SHORTCUT_CONFLICT,"Shortcut disabled by configuration");
+                    return;
+                }
                 Object existing=input.get(key);
                 if(existing==null||Objects.equals(existing,id)){
                     input.put(key,id);getRootPane().getActionMap().put(id,action);
                     action.putValue(Action.ACCELERATOR_KEY,key);
+                    action.putValue(Workspace.EXTENSION_SHORTCUT_CONFLICT,null);
+                }else{
+                    action.putValue(Action.ACCELERATOR_KEY,null);
+                    action.putValue(Workspace.EXTENSION_SHORTCUT_CONFLICT,"Requested shortcut "+Workspace.shortcut(key)+" is already assigned to "+existing);
                 }
             }
         });

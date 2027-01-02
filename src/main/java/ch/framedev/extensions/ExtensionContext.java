@@ -200,6 +200,28 @@ public interface ExtensionContext {
         public ActionContext { languages=java.util.Set.copyOf(languages); }
         public static ActionContext any(){return new ActionContext(java.util.Set.of(),false,false,false,false);}
     }
+    /** Activation-owned namespaced command metadata. ID is local to the extension.
+     * Null category, description, aliases, placements, context and shortcut select conservative defaults.
+     * The action always requires an explicit user invocation; metadata does not grant permission. */
+    record CommandContribution(String id,String title,String description,String category,
+                               java.util.List<String> aliases,ActionContext context,
+                               java.util.Set<ActionPlacement> placements,String shortcut) {
+        public CommandContribution {
+            java.util.Objects.requireNonNull(id);java.util.Objects.requireNonNull(title);
+            description=java.util.Objects.requireNonNullElse(description,"");
+            category=java.util.Objects.requireNonNullElse(category,"");
+            aliases=aliases==null?java.util.List.of():java.util.List.copyOf(aliases);
+            context=context==null?ActionContext.any():context;
+            placements=placements==null?java.util.Set.of():java.util.Set.copyOf(placements);
+        }
+        /** A palette-only command with no additional eligibility restrictions. */
+        public CommandContribution(String id,String title){this(id,title,null,null,null,null,null,null);}
+    }
+    /** Register a metadata-rich command during activation. Duplicate command IDs are rejected;
+     * unavailable shortcuts do not override an existing binding. Older hosts can use registerCommand(String,...). */
+    default void registerCommand(CommandContribution command,Runnable action){
+        throw new UnsupportedOperationException("Command metadata unavailable");
+    }
     /** Register an activation-owned action. Ineligible actions are disabled and omitted from the palette; invocation is rechecked. */
     default void registerContextAction(String id,String title,ActionContext context,
                                        java.util.Set<ActionPlacement> placements,String shortcut,Runnable action) {

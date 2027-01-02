@@ -48,6 +48,10 @@ class ExtensionExampleJarLifecycleTest {
                 editor.open(file);String baseline=editor.current().language;
                 host.enableExtension(hello.getFileName().toString());host.enableExtension(runner.getFileName().toString());host.enableExtension(python.getFileName().toString());
                 assertEquals("Enabled",host.extensionStatus(python.getFileName().toString()));
+                var pythonMetadata=new CommandPalette(editor).commands().stream()
+                        .filter(command->command.id().equals("extension.frame.python.install-python")).findFirst().orElseThrow();
+                assertEquals("Extension / Language Support",pythonMetadata.category());
+                assertTrue(pythonMetadata.commandAliases().contains("Pyright"));
                 assertFalse(editor.extensionRunners("python").isEmpty());
                 assertEquals("Enabled",host.extensionStatus(hello.getFileName().toString()));
                 assertEquals("Enabled",host.extensionStatus(runner.getFileName().toString()));
@@ -414,6 +418,112 @@ class ExtensionExampleJarLifecycleTest {
                 return null;
             });
             assertTrue(cancelledRef.get().await(10,java.util.concurrent.TimeUnit.SECONDS));
+        }finally{if(editorRef.get()!=null)edt(()->{editorRef.get().dispose();return null;});}
+    }
+    @Test void realMetadataCommandsUsePaletteContextCollisionAndProfileLifecycle(@TempDir Path work)throws Exception{
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        Path base=work.resolve("metadata/src/main"),sources=Files.createDirectories(base.resolve("java/fixture"));
+        Files.writeString(sources.resolve("MetadataProvider.java"),"""
+                package fixture;
+                import ch.framedev.extensions.*;
+                import java.util.*;
+                public class MetadataProvider implements FrameExtension {
+                    public String id(){return "fixture.metadata";}
+                    public String name(){return "Metadata fixture";}
+                    public void activate(ExtensionContext c){
+                        c.registerCommand(new ExtensionContext.CommandContribution("replace","Replace selection",
+                            "Replace selected source with the fixture value","Refactoring",List.of("unique fixture alias","replace text"),
+                            new ExtensionContext.ActionContext(Set.of("java"),true,true,true,true),
+                            Set.of(ExtensionContext.ActionPlacement.MENU,ExtensionContext.ActionPlacement.EDITOR_CONTEXT),
+                            "ctrl S"),()->c.replaceSelection("metadata"));
+                        c.registerCommand(new ExtensionContext.CommandContribution("free","Free command",
+                            "A second command","Refactoring",List.of("unique free alias"),null,Set.of(),"ctrl alt shift J"),
+                            ()->c.replaceSelection("free"));
+                        c.registerCommand(new ExtensionContext.CommandContribution("failure","Failure command"),()->{throw new IllegalStateException("fixture failure");});
+                        c.registerCommand("legacy","Legacy command",()->c.replaceSelection("legacy"));
+                    }
+                }
+                """);
+        Files.writeString(Files.createDirectories(base.resolve("resources/META-INF/services")).resolve("ch.framedev.extensions.FrameExtension"),"fixture.MetadataProvider");
+        Path dir=Files.createDirectories(Yaml.HOME.resolve("extensions"));
+        Path jar=compileModule(work,"metadata-provider",base,dir.resolve("metadata-example.jar"));
+        Path duplicate=work.resolve("duplicate/src/main"),duplicateSources=Files.createDirectories(duplicate.resolve("java/fixture"));
+        Files.writeString(duplicateSources.resolve("DuplicateProvider.java"),"""
+                package fixture;
+                import ch.framedev.extensions.*;
+                public class DuplicateProvider implements FrameExtension {
+                    public String id(){return "fixture.metadata";}
+                    public String name(){return "Duplicate fixture";}
+                    public void activate(ExtensionContext c){
+                        c.registerCommand(new ExtensionContext.CommandContribution("replace","Duplicate command"),()->c.replaceSelection("DUPLICATE"));
+                    }
+                }
+                """);
+        Files.writeString(Files.createDirectories(duplicate.resolve("resources/META-INF/services")).resolve("ch.framedev.extensions.FrameExtension"),"fixture.DuplicateProvider");
+        Path duplicateJar=compileModule(work,"metadata-duplicate",duplicate,dir.resolve("metadata-duplicate.jar"));
+        Path project=Files.createDirectory(work.resolve("project")),source=Files.writeString(project.resolve("Source.java"),"source");
+        var editorRef=new java.util.concurrent.atomic.AtomicReference<Editor>();
+        var hostRef=new java.util.concurrent.atomic.AtomicReference<ExtensionHost>();
+        var oldAction=new java.util.concurrent.atomic.AtomicReference<javax.swing.Action>();
+        var failure=new java.util.concurrent.atomic.AtomicReference<Throwable>();
+        String id="extension.fixture.metadata.replace",prefix="extension.fixture.metadata.";
+        try{
+            edt(()->{
+                var editor=new Editor(new String[0]);editorRef.set(editor);editor.setVisible(true);
+                var field=Editor.class.getDeclaredField("extensions");field.setAccessible(true);var host=(ExtensionHost)field.get(editor);hostRef.set(host);
+                host.enableExtension(jar.getFileName().toString());
+                assertEquals("Enabled",host.extensionStatus(jar.getFileName().toString()));
+                var palette=new CommandPalette(editor);
+                assertFalse(palette.commands().stream().anyMatch(c->c.id().equals(id)));
+                editor.folder(project);editor.open(source);editor.current().area.selectAll();
+                var command=palette.commands().stream().filter(c->c.id().equals(id)).findFirst().orElseThrow(()->new AssertionError("Context unavailable: "+editor.current().language+" / "+editor.current().area.getSelectedText()+" / "+editor.actions.get(id).isEnabled()));
+                oldAction.set(command.action());
+                assertEquals("Extension / Refactoring",command.category());
+                assertTrue(command.description().contains("fixture value"));
+                assertEquals(command,CommandPalette.filter(palette.commands(),"unique fixture alias",List.of()).getFirst());
+                assertTrue(command.shortcut().isEmpty(),"Built-in Save shortcut must not be overridden");
+                assertTrue(command.displayDescription().contains("already assigned"));
+                assertSame(editor.actions.get("save"),editor.getRootPane().getActionMap().get("save"));
+                assertFalse(palette.commands().stream().filter(c->c.id().equals(prefix+"free")).findFirst().orElseThrow().shortcut().isBlank());
+                assertTrue(command.action().isEnabled());
+                host.enableExtension(duplicateJar.getFileName().toString());
+                assertNotEquals("Enabled",host.extensionStatus(duplicateJar.getFileName().toString()));
+                assertSame(command.action(),editor.actions.get(id));
+                var timer=new javax.swing.Timer(120,e->{
+                    ((javax.swing.Timer)e.getSource()).stop();
+                    try{
+                        var dialog=Arrays.stream(editor.getOwnedWindows()).filter(w->w instanceof javax.swing.JDialog d&&d.isShowing()&&d.getTitle().equals("Command Palette"))
+                                .map(javax.swing.JDialog.class::cast).findFirst().orElseThrow();
+                        var fieldSearch=(javax.swing.JTextField)((java.awt.BorderLayout)dialog.getContentPane().getLayout()).getLayoutComponent(java.awt.BorderLayout.NORTH);
+                        fieldSearch.setText("unique fixture alias");
+                        fieldSearch.postActionEvent();
+                    }catch(Throwable ex){failure.set(ex);for(var window:editor.getOwnedWindows())if(window instanceof javax.swing.JDialog)window.dispose();}
+                });timer.setRepeats(false);timer.start();editor.actions.get("palette").actionPerformed(null);timer.stop();
+                return null;
+            });
+            edt(()->{
+                if(failure.get()!=null)throw new AssertionError(failure.get());
+                var editor=editorRef.get();var host=hostRef.get();var palette=new CommandPalette(editor);
+                assertEquals("metadata",editor.current().area.getText());
+                editor.current().area.setCaretPosition(0);
+                oldAction.get().actionPerformed(null);assertEquals("metadata",editor.current().area.getText());
+                assertFalse(palette.commands().stream().anyMatch(c->c.id().equals(id)));
+                editor.actions.get(prefix+"failure").actionPerformed(null);
+                editor.actions.get(prefix+"legacy").actionPerformed(null);
+                assertEquals("legacymetadata",editor.current().area.getText());
+                host.createProfile("No metadata commands",false);
+                assertFalse(editor.actions.containsKey(id));assertFalse(palette.commands().stream().anyMatch(c->c.id().startsWith(prefix)));
+                editor.current().area.selectAll();oldAction.get().actionPerformed(null);assertEquals("legacymetadata",editor.current().area.getText());
+                host.selectProfile("Default");
+                assertTrue(palette.commands().stream().anyMatch(c->c.id().equals(id)));
+                assertNotSame(oldAction.get(),editor.actions.get(id));
+                oldAction.get().actionPerformed(null);assertEquals("legacymetadata",editor.current().area.getText());
+                host.uninstallExtension(duplicateJar.getFileName().toString());
+                host.uninstallExtension(jar.getFileName().toString());
+                assertFalse(palette.commands().stream().anyMatch(c->c.id().startsWith(prefix)));
+                assertFalse(Files.exists(jar));
+                return null;
+            });
         }finally{if(editorRef.get()!=null)edt(()->{editorRef.get().dispose();return null;});}
     }
     private static <T> T edt(java.util.concurrent.Callable<T> action)throws Exception{

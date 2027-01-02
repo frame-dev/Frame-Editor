@@ -678,6 +678,28 @@ final class ExtensionHost implements AutoCloseable {
                         registered.putValue(Workspace.EXTENSION_CONTEXT,locations.contains(ExtensionContext.ActionPlacement.EDITOR_CONTEXT));
                         registered.putValue(Workspace.EXTENSION_SHORTCUT,stroke);
                     }
+                    public void registerCommand(CommandContribution command,Runnable action){
+                        requireUi();if(!lifetime.initializing)throw new IllegalStateException("Register commands during activation");
+                        Objects.requireNonNull(command);key(command.id());Objects.requireNonNull(action);
+                        if(!validMetadata(command.description(),512)||!validMetadata(command.category(),80)
+                                ||command.aliases().size()>16||command.aliases().stream().anyMatch(alias->alias.isBlank()||!validMetadata(alias,120)))
+                            throw new IllegalArgumentException("Invalid command metadata");
+                        var aliases=new LinkedHashSet<String>();var unique=new HashSet<String>();
+                        for(String alias:command.aliases()){
+                            String clean=alias.strip();
+                            if(!unique.add(clean.toLowerCase(Locale.ROOT)))throw new IllegalArgumentException("Duplicate command alias: "+clean);
+                            aliases.add(clean);
+                        }
+                        addContextAction(command.id(),command.title(),command.context(),command.placements(),
+                                command.shortcut(),()->true,action);
+                        var registered=editor.actions.get("extension."+plugin.id()+"."+command.id());
+                        if(!command.description().isBlank())registered.putValue(Action.SHORT_DESCRIPTION,command.description().strip());
+                        if(!command.category().isBlank())registered.putValue(Workspace.EXTENSION_COMMAND_CATEGORY,command.category().strip());
+                        registered.putValue(Workspace.EXTENSION_COMMAND_ALIASES,List.copyOf(aliases));
+                    }
+                    private boolean validMetadata(String text,int maximum){
+                        return text.length()<=maximum&&!text.chars().anyMatch(Character::isISOControl);
+                    }
                     public void registerContextAction(String id,String title,ActionContext context,
                                                       Set<ActionPlacement> placements,String shortcut,Runnable action){
                         addContextAction(id,title,context,placements,shortcut,()->true,action);
@@ -902,14 +924,18 @@ final class ExtensionHost implements AutoCloseable {
                         if (!id.matches("[a-zA-Z0-9_.-]+") || title.isBlank()) throw new IllegalArgumentException("Invalid command");
                         String key = "extension." + plugin.id() + "." + id;
                         if (editor.actions.containsKey(key)) throw new IllegalArgumentException("Duplicate extension command " + key);
-                        editor.actions.register(key, plugin.name() + ": " + title, () -> {
-                            if (!lifetime.live) return;
-                            try { action.run(); }
-                            catch (RuntimeException | LinkageError | ServiceConfigurationError | AssertionError ex) {
-                                rethrowFatal(ex);
-                                editor.error(new IOException("Extension command failed", ex));
+                        Objects.requireNonNull(action);
+                        var registered=new AbstractAction(plugin.name()+": "+title){
+                            public void actionPerformed(java.awt.event.ActionEvent event){
+                                if(!lifetime.live||editor.actions.get(key)!=this)return;
+                                try{action.run();}
+                                catch(RuntimeException|LinkageError|ServiceConfigurationError|AssertionError ex){
+                                    rethrowFatal(ex);
+                                    editor.notifyUser(plugin.name()+": Command failed",failureMessage(ex),true);
+                                }
                             }
-                        });
+                        };
+                        editor.actions.put(key,registered);
                         commands.add(key);
                     }
                 });

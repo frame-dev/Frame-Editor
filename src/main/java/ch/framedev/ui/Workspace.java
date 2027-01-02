@@ -14,6 +14,8 @@ import javax.swing.*;
 
 final class Workspace {
     static final String EXTENSION_MENU="frame.extension.menu", EXTENSION_TOOLBAR="frame.extension.toolbar", EXTENSION_ACTIVITY="frame.extension.activity", EXTENSION_CONTEXT="frame.extension.context", EXTENSION_SHORTCUT="frame.extension.shortcut", EXTENSION_GROUP_KEY="frame.extension.group.key", EXTENSION_GROUP_TITLE="frame.extension.group.title";
+    static final String EXTENSION_COMMAND_CATEGORY="frame.extension.command.category", EXTENSION_COMMAND_ALIASES="frame.extension.command.aliases",
+            EXTENSION_SHORTCUT_CONFLICT="frame.extension.shortcut.conflict";
     static JLabel label(String text, int size, int weight) {
         var label = new JLabel(text);
         label.setFont(new Font(Font.SANS_SERIF, weight, px(size)));
