@@ -5,6 +5,7 @@ import re
 import subprocess
 from pathlib import Path
 from xml.etree import ElementTree as ET
+import release_validation
 
 PLATFORMS = ("Windows", "macOS", "Linux")
 COUNTS = ("cases", "passed", "failures", "errors", "skipped")
@@ -20,8 +21,13 @@ def collect(root, platform, sha, build, run_id):
                           capture_output=True, text=True).stdout.strip()
     if head != sha:
         raise ValueError("Release evidence checkout does not match source commit")
+    # Reuse the existing release receipt gate: core and extension groups pass on every platform, examples on Linux.
+    receipt = release_validation.collect(root, platform, sha, run_id, build)
     counts = dict.fromkeys(COUNTS, 0)
-    for report in sorted(root.glob("**/target/surefire-reports/TEST-*.xml")):
+    reports = sorted([*root.glob("target/surefire-reports/TEST-*.xml"),
+                      *root.glob("extensions/*/target/surefire-reports/TEST-*.xml"),
+                      *root.glob("examples/*/target/surefire-reports/TEST-*.xml")])
+    for report in reports:
         if report.is_symlink() or not report.resolve().is_relative_to(root):
             raise ValueError("Unexpected report outside checkout")
         if report.stat().st_size > 16 * 1024 * 1024:
@@ -37,6 +43,9 @@ def collect(root, platform, sha, build, run_id):
                 counts["skipped"] += 1
             else:
                 counts["passed"] += 1
+    expected = {key: sum(group["tests" if key == "cases" else key] for group in receipt["groups"].values()) for key in COUNTS}
+    if any(counts[key] != expected[key] for key in COUNTS):
+        raise ValueError("Native reporter counts do not match completed validation groups")
     if counts["passed"] <= 0 or counts["failures"] or counts["errors"]:
         raise ValueError("Missing or failed native Maven validation")
     return {"platform": platform, "sha": sha, "build": build, "run_id": run_id, **counts}

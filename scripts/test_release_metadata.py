@@ -79,17 +79,21 @@ class ReleaseGateTest(unittest.TestCase):
             reports = root / "target" / "surefire-reports"
             reports.mkdir(parents=True)
             report = reports / "TEST-fixture.xml"
-            report.write_text('<testsuite><testcase name="private-name"/><testcase><skipped/></testcase>'
+            report.write_text('<testsuite tests="2" failures="0" errors="0" skipped="1"><testcase name="private-name"/><testcase><skipped/></testcase>'
                               '<system-out>private token</system-out></testsuite>', encoding="utf-8")
+            for group in ("extensions/fixture", "examples/fixture"):
+                folder = root / group / "target/surefire-reports"
+                folder.mkdir(parents=True)
+                (folder / "TEST-fixture.xml").write_text('<testsuite tests="1" failures="0" errors="0" skipped="0"><testcase/></testsuite>',encoding="utf-8")
             with patch.object(release_evidence.subprocess, "run") as git:
                 git.return_value.stdout = "a"*40 + "\n"
                 row = release_evidence.collect(root,"Linux","a"*40,"16","1")
-                self.assertEqual(2,row["cases"])
-                self.assertEqual(1,row["passed"])
+                self.assertEqual(4,row["cases"])
+                self.assertEqual(3,row["passed"])
                 self.assertEqual(1,row["skipped"])
                 self.assertNotIn("private",str(row))
-                report.write_text('<testsuite><testcase><failure/></testcase></testsuite>',encoding="utf-8")
-                with self.assertRaisesRegex(ValueError,"Missing or failed"):
+                report.write_text('<testsuite tests="1" failures="1" errors="0" skipped="0"><testcase><failure/></testcase></testsuite>',encoding="utf-8")
+                with self.assertRaisesRegex(ValueError,"Failed tests"):
                     release_evidence.collect(root,"Linux","a"*40,"16","1")
                 git.return_value.stdout = "b"*40
                 with self.assertRaisesRegex(ValueError,"does not match"):

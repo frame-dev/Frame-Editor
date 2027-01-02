@@ -1,0 +1,1 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion><groupId>ch.framedev.preview</groupId><artifactId>java8</artifactId><version>1</version><properties><maven.compiler.release>8</maven.compiler.release><maven.compiler.source>8</maven.compiler.source><maven.compiler.target>8</maven.compiler.target></properties></project>
