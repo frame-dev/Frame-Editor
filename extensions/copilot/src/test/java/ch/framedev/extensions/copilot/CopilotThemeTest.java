@@ -52,7 +52,11 @@ class CopilotThemeTest {
         try{
             edt(()->{
                 theme("ShadesOfPurple").install();var panel=new CopilotPanel(context,provider);panelRef.set(panel);
-                var frame=new JFrame("Synthetic Copilot theme check");frameRef.set(frame);frame.setContentPane(panel);frame.setAutoRequestFocus(false);frame.setFocusableWindowState(false);frame.setSize(445,800);frame.addNotify();frame.validate();assertFalse(frame.isShowing());
+                var frame=new JFrame("Synthetic Copilot theme check");frameRef.set(frame);
+                // A tool pane has no top-level title bar. Keep a native peer for
+                // fonts/layout, but do not let platform decorations consume dock space.
+                frame.setUndecorated(true);frame.getRootPane().setWindowDecorationStyle(JRootPane.NONE);
+                frame.setContentPane(panel);frame.setAutoRequestFocus(false);frame.setFocusableWindowState(false);frame.setSize(445,800);frame.addNotify();frame.validate();assertFalse(frame.isShowing());
                 var transcript=find(panel,AssistantTranscript.class);
                 transcript.begin("Inspect fixture");transcript.appendAnswer("**Sample response**\n\n| Check | Status |\n| --- | --- |\n| Read | Ready |\n\n```java\nint sample=1;\n```");transcript.flush();return null;
             });
@@ -94,8 +98,20 @@ class CopilotThemeTest {
     /** Native hidden-window geometry can lag an EDT setSize (especially Cocoa).
      * Verify the requested frame AND content bounds before running the assertions once.
      * Never retry a failed scrolling, contrast, sizing or control-reachability assertion. */
-    private static void atSize(JFrame frame,Dimension size,Callable<Void> inspect)throws Exception{
-        edt(()->{frame.setSize(size);frame.validate();return null;});
+    private static void atSize(JFrame frame,Dimension requested,Callable<Void> inspect)throws Exception{
+        // Tall snapshots may run on a small CI desktop. Choose the actual
+        // available work area before resizing, not a tolerance on failed
+        // geometry. The two short-dock sizes remain exact on every platform.
+        Dimension size=edt(()->{
+            int height=GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds().height;
+            if(requested.height==800&&height<800){
+                assertTrue(height>440,"Native desktop is too small for the tall dock fixture: "+height);
+                System.out.println("Tall Copilot dock uses native work-area height "+height+" rather than 800");
+                return new Dimension(requested.width,height);
+            }
+            return new Dimension(requested);
+        });
+        edt(()->{frame.getRootPane().setWindowDecorationStyle(JRootPane.NONE);frame.setSize(size);frame.validate();return null;});
         long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
         int stable=0;
         while(System.nanoTime()<deadline){

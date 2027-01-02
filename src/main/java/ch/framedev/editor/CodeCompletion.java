@@ -20,6 +20,7 @@ public final class CodeCompletion extends AutoCompletion {
     private InlineCompletionPopup inline;
     private long requestGeneration;
     private boolean priorityPopup;
+    private long explicitRequestTicket = -1;
     private final java.awt.event.KeyAdapter inputGuard = new java.awt.event.KeyAdapter() {
         @Override public void keyPressed(java.awt.event.KeyEvent e) {
             int key=e.getKeyCode();
@@ -51,6 +52,7 @@ public final class CodeCompletion extends AutoCompletion {
 
     private void invalidateRequest() {
         requestGeneration++;
+        explicitRequestTicket=-1;
         if (server != null) server.cancelCompletion();
         if (inline != null) inline.invalidateDocumentation();
         ((Provider) getCompletionProvider()).serverItems = List.of();
@@ -223,6 +225,10 @@ public final class CodeCompletion extends AutoCompletion {
     public void showSuggestions() { showSuggestions(true); }
     private void showSuggestions(boolean explicit) {
         if (!(getTextComponent() instanceof RSyntaxTextArea area) || !area.isShowing()) return;
+        // A timer already queued by typing must not cancel or replace the
+        // explicit result for this unchanged snapshot, even if no popup
+        // exists yet. A real edit/caret change invalidates the ticket.
+        if (!explicit && explicitRequestTicket == requestGeneration) return;
         if(explicit)priorityPopup=true;
         else if(!isPopupVisible())priorityPopup=false;
         if(!explicit&&!priorityPopup&&area instanceof ch.framedev.syntax.CodeArea code&&code.inlinePreviewVisible())return;
@@ -241,16 +247,22 @@ public final class CodeCompletion extends AutoCompletion {
                 new Position(
                         area.getCaretLineNumber(), caret - area.getLineStartOffsetOfCurrentLine());
         long ticket = ++requestGeneration;
+        explicitRequestTicket = explicit ? ticket : -1;
         var requestedServer = server;
         status.accept("Language server: requesting suggestions...");
         requestedServer.request(
                 snapshot,
                 position,
+                explicit,
                 items -> {
                     if (ticket != requestGeneration || requestedServer != server || requestedServer.connectionGeneration() < 0
                             || caret != area.getCaretPosition()
-                            || !snapshot.equals(area.getText())) return;
-                    if (items.isEmpty()) { status.accept("Language server: no matching suggestions"); return; }
+                            || !snapshot.equals(area.getText())) {
+                        if (ticket == requestGeneration) explicitRequestTicket = -1;
+                        return;
+                    }
+                    if (items.isEmpty()) { explicitRequestTicket = -1; status.accept("Language server: no matching suggestions"); return; }
+                    if (explicit) priorityPopup = true;
                     provider.serverItems = items;
                     provider.serverEpoch = requestedServer.connectionGeneration();
                     provider.snapshot = snapshot;
@@ -270,6 +282,7 @@ public final class CodeCompletion extends AutoCompletion {
                         setHideOnNoText(true);
                     }
                 }, error -> {
+                    if (ticket == requestGeneration) explicitRequestTicket = -1;
                     if (ticket == requestGeneration && area.isFocusOwner() && caret == area.getCaretPosition())
                         status.accept("Language server not ready: " + (error.getCause() == null ? error.getMessage() : error.getCause().getMessage()));
                 });

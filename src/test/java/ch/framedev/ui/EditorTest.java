@@ -1355,7 +1355,7 @@ class EditorTest {
         assertFalse(GraphicsEnvironment.isHeadless(), "Linux keyboard test requires Xvfb");
         Path sourceFolder = Files.createDirectories(project.resolve("src/demo"));
         Files.writeString(sourceFolder.resolve("Helper.java"),
-                "package demo; public class Helper { /** Returns the Frame documentation test value. */ public String frameUniqueMethod() { return \"ok\"; } }");
+                "package demo; public class Helper { public int frameUniqueField=1; /** Returns the Frame documentation test value. */ public String frameUniqueMethod() { return \"ok\"; } }");
         String source = "package demo; class Main { void run() { new Helper().frameUniqueM; } }";
         Path file = Files.writeString(sourceFolder.resolve("Main.java"), source);
         Editor editor = onEdt(() -> {
@@ -1435,6 +1435,40 @@ class EditorTest {
             String completed = onEdt(tab.area::getText);
             assertTrue(completed.contains("frameUniqueMethod("), completed);
             assertTrue(onEdt(tab.area::isFocusOwner));
+            // IntelliJ-style explicit completion at the bare member dot.
+            String bareMember = "package demo; class Main { void run() { new Helper().; } }";
+            int bareCaret = bareMember.indexOf("new Helper().") + "new Helper().".length();
+            onEdt(() -> {
+                tab.completion.hideChildWindows();
+                tab.area.setText(bareMember);
+                tab.area.setCaretPosition(bareCaret);
+                return null;
+            });
+            chord(robot, false);
+            await(() -> {
+                if (!tab.completion.isPopupVisible()) return false;
+                var choices = tab.completion.getCompletionProvider().getCompletions(tab.area);
+                return choices.stream().anyMatch(c -> c.getInputText().contains("frameUniqueField")) &&
+                        choices.stream().anyMatch(c -> c.getInputText().contains("frameUniqueMethod"));
+            }, 45, "Ctrl+Space after an empty member prefix must show actual Java field and method");
+            assertEquals(bareMember, onEdt(tab.area::getText));
+            assertEquals(bareCaret, onEdt(tab.area::getCaretPosition));
+            assertTrue(onEdt(tab.area::isFocusOwner));
+            tap(robot, KeyEvent.VK_ESCAPE);
+            robot.waitForIdle();
+            // Exact reported user case: nested List<String> field followed by a dot.
+            String listChain="package demo; import java.util.*; class Main { static class Test { List<String> strings=new ArrayList<>(); } void run(){ var test=new Test(); test.strings.; } }";
+            int chainCaret=listChain.indexOf("test.strings.")+"test.strings.".length();
+            onEdt(()->{tab.completion.hideChildWindows();tab.area.setText(listChain);tab.area.setCaretPosition(chainCaret);return null;});
+            chord(robot,false);
+            await(()->{
+                if(!tab.completion.isPopupVisible())return false;
+                var choices=tab.completion.getCompletionProvider().getCompletions(tab.area);
+                return java.util.List.of("add","get","size").stream().allMatch(method->choices.stream()
+                        .anyMatch(c->c.getInputText().startsWith(method)));
+            },45,"Nested List<String> field must suggest methods after the dot");
+            tap(robot, KeyEvent.VK_ESCAPE);
+            robot.waitForIdle();
             // Automatic popup: character input still belongs to the editor.
             onEdt(() -> {
                 tab.completion.hideChildWindows();

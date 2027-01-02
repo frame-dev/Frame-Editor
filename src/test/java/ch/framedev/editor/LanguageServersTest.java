@@ -186,6 +186,103 @@ class LanguageServersTest {
     }
 
     @Test
+    void realJdtPublishesCheckedExceptionsThroughFileAliases(@TempDir Path root) throws Exception {
+        requireServer(BundledJdt.available() || LanguageServers.findJdtHome().isPresent(), "JDT LS required");
+        Path src = Files.createDirectories(root.resolve("src/main/java/demo"));
+        Files.createDirectory(src.resolve("alias"));
+        Files.writeString(root.resolve("pom.xml"), """
+                <project xmlns="http://maven.apache.org/POM/4.0.0">
+                  <modelVersion>4.0.0</modelVersion><groupId>demo</groupId>
+                  <artifactId>checked-test</artifactId><version>1.0</version>
+                  <properties><maven.compiler.release>17</maven.compiler.release></properties>
+                </project>
+                """);
+        String valid = "package demo; import java.nio.file.*; class Main { void read() throws java.io.IOException { Files.readString(Path.of(\"x\")); } }";
+        String invalid = valid.replace(" throws java.io.IOException", "");
+        Path file = Files.writeString(src.resolve("Main.java"), valid);
+        Path alias = src.resolve("alias/../Main.java");
+        assertNotEquals(alias.toUri(), file.toUri(), "Fixture must send a distinct spelling of the same URI");
+        assertEquals(file.toRealPath(), alias.toRealPath());
+        var checked = new CountDownLatch(1);
+        var cleared = new CountDownLatch(1);
+        var repair = new java.util.concurrent.atomic.AtomicBoolean();
+        try (var servers = new LanguageServers(); var doc = servers.connect(alias, root, "java", Map.of("java", List.of("jdtls")))) {
+            assertNotNull(doc);
+            doc.listen(issues -> {
+                boolean exception = issues.stream().anyMatch(issue ->
+                        issue.getSeverity() == org.eclipse.lsp4j.DiagnosticSeverity.Error &&
+                        issue.getMessage().contains("IOException"));
+                if (exception) checked.countDown();
+                if (repair.get() && checked.getCount() == 0 && issues.stream().noneMatch(issue ->
+                        issue.getSeverity() == org.eclipse.lsp4j.DiagnosticSeverity.Error)) cleared.countDown();
+            });
+            doc.query(valid, (service,id) -> service.hover(new org.eclipse.lsp4j.HoverParams(id,
+                    new Position(0,valid.indexOf("readString")+3)))).get(55,TimeUnit.SECONDS);
+            doc.sync(invalid);
+            doc.query(invalid, (service,id) -> service.hover(new org.eclipse.lsp4j.HoverParams(id,
+                    new Position(0,invalid.indexOf("readString")+3)))).get(55,TimeUnit.SECONDS);
+            assertTrue(checked.await(35,TimeUnit.SECONDS), "Real checked-exception diagnostic must reach the edited alias buffer");
+            repair.set(true);
+            doc.sync(valid);
+            doc.query(valid, (service,id) -> service.hover(new org.eclipse.lsp4j.HoverParams(id,
+                    new Position(0,valid.indexOf("readString")+3)))).get(55,TimeUnit.SECONDS);
+            assertTrue(cleared.await(35,TimeUnit.SECONDS), "Adding throws must clear the actual diagnostic");
+            String partial = "package demo; class Main { void run() { String value = \"abc\"; value.subs } }";
+            boolean found = false;
+            for (int attempt=0;attempt<6 && !found;attempt++) {
+                var reply = doc.query(partial, (service,id) -> service.completion(new org.eclipse.lsp4j.CompletionParams(id,
+                        new Position(0,partial.indexOf("subs")+4)))).get(30,TimeUnit.SECONDS);
+                var items = reply == null ? List.<org.eclipse.lsp4j.CompletionItem>of() :
+                        reply.isLeft() ? reply.getLeft() : reply.getRight().getItems();
+                found = items != null && items.stream().anyMatch(item -> item.getLabel().contains("substring"));
+                if (!found) Thread.sleep(500);
+            }
+            assertTrue(found, "JDT completion still works through the alias after repairing the checked exception");
+            // Explicit completion at an empty member prefix must return the real
+            // field and method, even without any identifier typed after the dot.
+            String member = "package demo; class Main { int frameField; void frameMethod() {} void run() { this. } }";
+            boolean membersFound = false;
+            for (int attempt=0; attempt<6 && !membersFound; attempt++) {
+                var reply = new CompletableFuture<List<org.eclipse.lsp4j.CompletionItem>>();
+                doc.request(member,new Position(0,member.indexOf("this.")+5),true,reply::complete,reply::completeExceptionally);
+                var items = reply.get(30,TimeUnit.SECONDS);
+                membersFound = items.stream().anyMatch(item -> item.getLabel().contains("frameField") &&
+                        item.getKind() == org.eclipse.lsp4j.CompletionItemKind.Field) &&
+                    items.stream().anyMatch(item -> item.getLabel().contains("frameMethod") &&
+                        item.getKind() == org.eclipse.lsp4j.CompletionItemKind.Method);
+                if (!membersFound) Thread.sleep(500);
+            }
+            assertTrue(membersFound,"Explicit empty-prefix member completion must expose genuine field and method kinds");
+            String local = "package demo; class Main { void run() { int frameLocal=1; frameL } }";
+            boolean localFound = false;
+            for (int attempt=0; attempt<6 && !localFound; attempt++) {
+                var reply = new CompletableFuture<List<org.eclipse.lsp4j.CompletionItem>>();
+                doc.request(local,new Position(0,local.lastIndexOf("frameL")+6),true,reply::complete,reply::completeExceptionally);
+                localFound = reply.get(30,TimeUnit.SECONDS).stream().anyMatch(item -> item.getLabel().contains("frameLocal") &&
+                        item.getKind() == org.eclipse.lsp4j.CompletionItemKind.Variable);
+                if (!localFound) Thread.sleep(500);
+            }
+            assertTrue(localFound,"Explicit local-variable completion must expose the actual variable");
+            String chain = "package demo; import java.util.*; class Main { static class Test { List<String> strings = new ArrayList<>(); } void run() { var test = new Test(); test.strings. } }";
+            int chainCaret=chain.indexOf("test.strings.")+"test.strings.".length();
+            for (boolean explicit : List.of(false,true)) {
+                boolean methods=false;
+                for (int attempt=0;attempt<6 && !methods;attempt++) {
+                    var reply=new CompletableFuture<List<org.eclipse.lsp4j.CompletionItem>>();
+                    doc.request(chain,new Position(0,chainCaret),explicit,reply::complete,reply::completeExceptionally);
+                    var items=reply.get(30,TimeUnit.SECONDS);
+                    methods=List.of("add","get","size").stream().allMatch(name->items.stream().anyMatch(item->
+                            item.getLabel().startsWith(name) && item.getKind()==org.eclipse.lsp4j.CompletionItemKind.Method));
+                    if(!methods)Thread.sleep(500);
+                }
+                assertTrue(methods,"Nested List<String> field must offer add/get/size after dot, explicit="+explicit);
+            }
+            assertEquals(valid,Files.readString(file),"Unsaved changes must not modify the real file");
+        }
+        LanguageServers.awaitShutdowns();
+    }
+
+    @Test
     void realPythonAndJavaScriptMethods(@TempDir Path root) throws Exception {
         for (String[] example : new String[][] {
                 {"python", "pyright-langserver", "py", "value = 'abc'" + (char)10 + "value.uppe", "upper"},

@@ -107,6 +107,56 @@ class CompletionPresentationTest {
             });
         }finally{edt(()->{popup.dispose();frame.dispose();return null;});}
     }
+    @Test void queuedAutomaticCompletionCannotCancelExplicitRequest(@org.junit.jupiter.api.io.TempDir java.nio.file.Path root)throws Exception{
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        var file=java.nio.file.Files.writeString(root.resolve("test.txt"),"foo");
+        var log=root.resolve("launch.log");
+        String javaExe=java.nio.file.Path.of(System.getProperty("java.home"),"bin",
+                System.getProperty("os.name").startsWith("Windows")?"java.exe":"java").toString();
+        var command=java.util.Map.of("test",List.of(javaExe,"-cp",System.getProperty("surefire.test.class.path",
+                System.getProperty("java.class.path")),CrashLspFixture.class.getName(),log.toString(),"completionPriority"));
+        try(var servers=new LanguageServers();var doc=servers.connect(file,root,"test",command)){
+            var area=edt(()->new RSyntaxTextArea("foo"));
+            var frame=edt(()->new JFrame("Explicit completion fixture"));
+            var completion=edt(()->{
+                var value=new CodeCompletion();value.install(area);
+                value.configure(new ch.framedev.config.Completions.Vocabulary(java.util.Set.of(),java.util.Map.of(),java.util.Map.of()),java.util.Set.of(),true,doc);
+                value.setAutoActivationDelay(10000);
+                frame.add(new JScrollPane(area));frame.setSize(640,400);frame.setVisible(true);frame.toFront();
+                area.setCaretPosition(3);area.requestFocusInWindow();return value;
+            });
+            try{
+                long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(15);
+                while(!edt(area::isFocusOwner)&&System.nanoTime()<deadline)Thread.sleep(25);
+                assertTrue(edt(area::isFocusOwner),"Editor must have focus");
+                // Establish a healthy server without starting an automatic completion.
+                doc.query("foo",(service,id)->service.hover(new org.eclipse.lsp4j.HoverParams(id,new org.eclipse.lsp4j.Position(0,1)))).get(15,TimeUnit.SECONDS);
+                for(int iteration=0;iteration<3;iteration++){
+                    String prefix="foo"+iteration, expected=prefix+"Explicit";
+                    edt(()->{
+                        completion.hidePopupWindow();area.setText(prefix);area.setCaretPosition(prefix.length());
+                        completion.showSuggestions();
+                        // This is the timer entry point that could fire after Ctrl+Space.
+                        completion.doCompletion();
+                        return null;
+                    });
+                    long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(10);
+                    while(!edt(()->completion.isPopupVisible()&&completion.getCompletionProvider().getCompletions(area).stream()
+                            .anyMatch(c->c.getInputText().equals(expected)))&&System.nanoTime()<until)Thread.sleep(25);
+                    assertTrue(edt(()->completion.isPopupVisible()&&completion.getCompletionProvider().getCompletions(area).stream()
+                            .anyMatch(c->c.getInputText().equals(expected))),"Explicit completion must win iteration "+iteration
+                            +"; focus="+edt(area::isFocusOwner)+" events="+java.nio.file.Files.readAllLines(log.resolveSibling(log.getFileName()+".events")));
+                    assertTrue(edt(area::isFocusOwner));
+                    // Even a timer arriving after the explicit answer must not replace it.
+                    edt(()->{completion.doCompletion();return null;});
+                }
+                var events=java.nio.file.Files.readAllLines(log.resolveSibling(log.getFileName()+".events"));
+                assertEquals(List.of("explicit","explicit","explicit"),events,"No queued automatic request may supersede an explicit request");
+            }finally{edt(()->{completion.uninstall();frame.dispose();return null;});}
+        }
+        LanguageServers.awaitShutdowns();
+    }
+
     @Test void structuredRangesKeepExactEligibleLabelsAndRejectObsoleteSnapshot()throws Exception{
         edt(()->{
             String text="field: value\n".repeat(10000)+"key: foo-bar";

@@ -111,6 +111,13 @@ public final class CrashLspFixture implements LanguageServer, TextDocumentServic
     }
     @Override public CompletableFuture<Either<List<CompletionItem>, CompletionList>> completion(CompletionParams p) {
         String text = docs.getOrDefault(p.getTextDocument().getUri(),"");
+        if(mode.equals("completionPriority")){
+            boolean explicit=p.getContext()!=null&&p.getContext().getTriggerKind()==CompletionTriggerKind.Invoked;
+            event(explicit?"explicit":"automatic");
+            return CompletableFuture.supplyAsync(()->Either.forLeft(List.of(
+                    new CompletionItem(text+(explicit?"Explicit":"Automatic")))),
+                    CompletableFuture.delayedExecutor(300,TimeUnit.MILLISECONDS));
+        }
         if(mode.equals("navigation")){
             var uri=p.getTextDocument().getUri();
             var a=new Diagnostic(new Range(new Position(0,0),new Position(0,1)),"fixture error");

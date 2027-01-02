@@ -422,6 +422,11 @@ public final class LanguageServers implements AutoCloseable {
         }
 
         public synchronized void request(String text, Position position, Consumer<List<CompletionItem>> display, Consumer<Throwable> failure) {
+            request(text, position, false, display, failure);
+        }
+
+        synchronized void request(String text, Position position, boolean explicit,
+                Consumer<List<CompletionItem>> display, Consumer<Throwable> failure) {
             cancelCompletion();
             int ticket = generation;
             var epoch = new java.util.concurrent.atomic.AtomicLong(-1);
@@ -429,7 +434,9 @@ public final class LanguageServers implements AutoCloseable {
                 var current = session.connection;
                 if (current == null) return CompletableFuture.failedFuture(session.unavailable());
                 epoch.set(current.generation);
-                return service.completion(new CompletionParams(id, position));
+                var params = new CompletionParams(id, position);
+                if (explicit) params.setContext(new CompletionContext(CompletionTriggerKind.Invoked));
+                return service.completion(params);
             });
             completion = requested;
             requested.whenCompleteAsync((result, error) -> {
@@ -1019,6 +1026,27 @@ public final class LanguageServers implements AutoCloseable {
             publishDiagnostics(connection, params);
         }
 
+        // JDT LS and other providers can canonicalize file URIs (e.g. a symlinked
+        // workspace or /var versus /private/var on macOS). Match an exact open
+        // document first; only resolve real paths on a miss. Ambiguous aliases
+        // must never attach diagnostics to a different buffer.
+        private Document openDocument(Path path) {
+            var exact = open.get(path);
+            if (exact != null) return exact;
+            final Path real;
+            try { real = path.toRealPath(); }
+            catch (java.io.IOException | SecurityException unavailable) { return null; }
+            Document match = null;
+            for (var entry : open.entrySet()) {
+                try {
+                    if (!real.equals(entry.getKey().toRealPath())) continue;
+                    if (match != null && match != entry.getValue()) return null;
+                    match = entry.getValue();
+                } catch (java.io.IOException | SecurityException unavailable) { /* Unresolvable alias. */ }
+            }
+            return match;
+        }
+
         void publishDiagnostics(Connection active, PublishDiagnosticsParams params) {
             if (!isCurrent(active) || params == null || params.getUri() == null || params.getDiagnostics() == null) return;
             Path path;
@@ -1027,7 +1055,7 @@ public final class LanguageServers implements AutoCloseable {
                 if (!"file".equalsIgnoreCase(uri.getScheme())) return;
                 path = Path.of(uri);
             } catch (RuntimeException invalid) { return; }
-            var doc = open.get(path);
+            var doc = openDocument(path);
             if (doc == null) return;
             SwingUtilities.invokeLater(() -> {
                 if (isCurrent(active) && !doc.closed && doc.diagnostics != null
