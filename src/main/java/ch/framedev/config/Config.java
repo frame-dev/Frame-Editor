@@ -350,7 +350,7 @@ public class Config {
         if(Integer.valueOf(4).equals(layout.data().get("workbenchVersion"))){
             // Add Java commands to the stock Code menu only; preserve customized menus
             // and let the normal shortcut collision check protect existing bindings.
-            var javaCommands=List.of("parameterInfo","organizeJavaImports");
+            var javaCommands=List.of("parameterInfo","javaSymbolDocumentation","organizeJavaImports");
             var standard=defaultMenus.list("Code");
             if(menus.data().containsKey("Code") &&
                     menus.list("Code").equals(standard.stream().filter(id->!javaCommands.contains(id)).toList()))

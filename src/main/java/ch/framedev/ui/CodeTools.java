@@ -242,6 +242,7 @@ final class CodeTools {
         a.register("formatWith", "Format document with...", () -> format(true));
         a.register("quickFix", "Quick fixes and imports…", this::fix);
         a.register("parameterInfo", "Java: Parameter information", this::parameterInfo);
+        a.register("javaSymbolDocumentation", "Java: Symbol documentation", this::javaSymbolDocumentation);
         a.register("organizeJavaImports", "Java: Organize imports", this::organizeJavaImports);
         a.register(
                 "problems",
@@ -627,7 +628,7 @@ final class CodeTools {
             {"Go to Definition", "definition"}, {"Go to Declaration", "declaration"},
             {"Go to Type Definition", "typeDefinition"}, {"Go to Implementation", "implementation"},
             {"Find All References", "references"}, {"Rename Symbol...", "renameSymbol"}, {"Quick Fix...", "quickFix"},
-            {"Java: Parameter Information", "parameterInfo"}, {"Java: Organize Imports", "organizeJavaImports"}
+            {"Java: Parameter Information", "parameterInfo"}, {"Java: Symbol Documentation", "javaSymbolDocumentation"}, {"Java: Organize Imports", "organizeJavaImports"}
         }) {
             var item = new JMenuItem(option[0]);
             item.addActionListener(event -> { e.select(d); e.actions.get(option[1]).actionPerformed(event); });
@@ -969,6 +970,35 @@ final class CodeTools {
             area.setWrapStyleWord(true);
             area.setCaretPosition(0);
             JOptionPane.showMessageDialog(e, new JScrollPane(area), "Java parameter information", JOptionPane.INFORMATION_MESSAGE);
+        });
+    }
+
+    // Accept the legacy LSP MarkedString response as well as current MarkupContent.
+    @SuppressWarnings("deprecation")
+    private void javaSymbolDocumentation() {
+        var d = e.current();
+        if (d == null || !"java".equalsIgnoreCase(d.language)) return;
+        var p = position(d);
+        request(d, (service,id) -> service.hover(new HoverParams(id,p)), hover -> {
+            if (e.current() != d || !p.equals(position(d))) return;
+            var content = hover.getContents();
+            if (content == null) { e.status.setText("No symbol documentation at caret"); return; }
+            var documentation = new StringJoiner("\n\n");
+            if (content.isRight() && content.getRight() != null) {
+                documentation.add(Objects.toString(content.getRight().getValue(),""));
+            } else if (content.isLeft() && content.getLeft() != null) {
+                for(var piece:content.getLeft()){
+                    if(piece==null)continue;
+                    if(piece.isLeft())documentation.add(Objects.toString(piece.getLeft(),""));
+                    else if(piece.getRight()!=null)documentation.add(Objects.toString(piece.getRight().getValue(),""));
+                }
+            }
+            if(documentation.toString().isBlank()){e.status.setText("No symbol documentation at caret");return;}
+            // Server content is displayed as plain text; never execute or load markup.
+            var area = new JTextArea(documentation.toString(), 16, 64);
+            area.setName("javaSymbolDocumentation");
+            area.setEditable(false);area.setLineWrap(true);area.setWrapStyleWord(true);area.setCaretPosition(0);
+            JOptionPane.showMessageDialog(e,new JScrollPane(area),"Java symbol documentation",JOptionPane.INFORMATION_MESSAGE);
         });
     }
 

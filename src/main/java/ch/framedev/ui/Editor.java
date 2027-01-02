@@ -879,6 +879,7 @@ public class Editor extends JFrame {
             if (actions.containsKey(action)) actions.get(action).setEnabled(!d.readOnly());
         boolean javaServer = d != null && "java".equalsIgnoreCase(d.language) && d.server != null;
         actions.get("parameterInfo").setEnabled(javaServer);
+        actions.get("javaSymbolDocumentation").setEnabled(javaServer);
         actions.get("organizeJavaImports").setEnabled(javaServer && !d.readOnly());
         suggestLanguage(d);
         showLspStatus(d == null || d.server == null ? "" : d.server.serverName() + ": " + d.server.progress());
@@ -1067,6 +1068,7 @@ public class Editor extends JFrame {
                         "format",
                         "quickFix",
                         "parameterInfo",
+                        "javaSymbolDocumentation",
                         "organizeJavaImports",
                         "breakpoint",
                         "debug",

@@ -795,6 +795,9 @@ public final class LanguageServers implements AutoCloseable {
                 signatureInformation.setDocumentationFormat(List.of(MarkupKind.PLAINTEXT));
                 signature.setSignatureInformation(signatureInformation);
                 text.setSignatureHelp(signature);
+                var hover = new HoverCapabilities();
+                hover.setContentFormat(List.of(MarkupKind.PLAINTEXT, MarkupKind.MARKDOWN));
+                text.setHover(hover);
                 var actions = new CodeActionCapabilities();
                 actions.setCodeActionLiteralSupport(
                         new CodeActionLiteralSupportCapabilities(

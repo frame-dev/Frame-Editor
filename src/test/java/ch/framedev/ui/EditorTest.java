@@ -1297,6 +1297,18 @@ class EditorTest {
                 }
                 return false;
             },45,"Real JDT parameter information did not appear");
+            onEdt(()->{tab.area.setCaretPosition(source.indexOf("get(")+1);return null;});
+            SwingUtilities.invokeLater(()->editor.actions.get("javaSymbolDocumentation").actionPerformed(null));
+            await(()->{
+                for(Window w:editor.getOwnedWindows())if(w instanceof JDialog dialog && dialog.isShowing()
+                        && "Java symbol documentation".equals(dialog.getTitle())){
+                    var area=findComponent(dialog,JTextArea.class,"javaSymbolDocumentation");
+                    if(area==null)continue;
+                    assertTrue(area.getText().contains("get(") && area.getText().contains("int"),area.getText());
+                    dialog.dispose();return true;
+                }
+                return false;
+            },45,"Real JDT symbol documentation did not appear");
             SwingUtilities.invokeLater(()->editor.actions.get("organizeJavaImports").actionPerformed(null));
             await(()->{
                 for(Window w:editor.getOwnedWindows())if(w instanceof JDialog dialog && dialog.isShowing() && "Quick fixes".equals(dialog.getTitle())){
