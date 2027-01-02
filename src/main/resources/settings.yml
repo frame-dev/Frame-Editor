@@ -17,6 +17,7 @@ shell: ''
 terminalUseFileDirectory: false
 terminalFontSize: 14
 autoComplete: true
+javaOrganizeImportsOnSave: false
 languageServers: true
 autoUpdateLanguageServers: true
 restoreSession: true

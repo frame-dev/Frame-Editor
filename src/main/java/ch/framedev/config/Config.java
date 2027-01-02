@@ -289,7 +289,16 @@ public class Config {
         var additions = new ArrayList<String>();
         additions.add("stepOut");
         if (!layout.data().containsKey("workbenchVersion")) {
-            for (String title : List.of("Navigate", "Code", "Project", "Window")) {
+            if(Integer.valueOf(5).equals(layout.data().get("workbenchVersion"))){
+            for(var entry:Map.of("Edit","pasteOrganizeImports","Help","diagnostics").entrySet()){
+                var standard=defaultMenus.list(entry.getKey());
+                if(menus.data().containsKey(entry.getKey())&&menus.list(entry.getKey()).equals(standard.stream().filter(id->!id.equals(entry.getValue())).toList()))
+                    menus.data().put(entry.getKey(),standard);
+            }
+            additions.add("pasteOrganizeImports");
+            layout.data().put("workbenchVersion",6);
+        }
+        for (String title : List.of("Navigate", "Code", "Project", "Window")) {
                 var menu = defaultMenus.list(title);
                 menus.data().putIfAbsent(title, menu);
                 additions.addAll(menu);

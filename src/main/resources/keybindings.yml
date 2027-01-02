@@ -27,6 +27,7 @@ format: ctrl alt L
 quickFix: alt ENTER
 parameterInfo: ctrl shift I
 organizeJavaImports: ctrl alt I
+pasteOrganizeImports: ctrl shift V
 problems: ctrl shift M
 debug: shift F9
 breakpoint: ctrl F8

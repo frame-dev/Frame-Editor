@@ -69,6 +69,7 @@ final class SettingsDialog extends JDialog {
         toggle("Line numbers", prefs, "lineNumbers");
         toggle("Code folding", prefs, "folding");
         toggle("Suggest as you type", prefs, "autoComplete");
+        toggle("Java: organize imports on explicit save", prefs, "javaOrganizeImportsOnSave");
         toggle("Ctrl + wheel zoom", prefs, "zoomWithCtrl");
 
         page("Appearance", "Colors, font, theme and visual aids.");

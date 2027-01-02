@@ -268,6 +268,7 @@ public class Editor extends JFrame {
         debugger.register();
         tests.register();
         notifications.register();
+        actions.register("diagnostics", "Diagnostics and status", () -> DiagnosticsView.show(this));
         actions.register("extensions", "Extensions", extensions::show);
         actions.register("recent", "Recent projects…", sessions::choose);
         actions.register("new", "New", () -> open(null));
@@ -306,7 +307,11 @@ public class Editor extends JFrame {
         actions.register("run", "Run", this::runFile);
         actions.register("stopRun", "Stop selected run", () -> { if(!projectRunners.stopPending()) terminals.stopSelected(); });
         actions.get("stopRun").setEnabled(false);
-        actions.register("save", "Save", () -> save(current(), false));
+        actions.register("save", "Save", () -> {
+            var d=current();if(d==null)return;
+            if(save(d,false)&&config.settings.flag("javaOrganizeImportsOnSave"))
+                code.automaticOrganizeImports(d,()->save(d,false));
+        });
         actions.register("saveAs", "Save as…", () -> save(current(), true));
         actions.register(
                 "close",
@@ -325,6 +330,10 @@ public class Editor extends JFrame {
         actions.register("cut", "Cut", () -> current().area.cut());
         actions.register("copy", "Copy", () -> current().area.copy());
         actions.register("paste", "Paste", () -> current().area.paste());
+        actions.register("pasteOrganizeImports","Java: Paste and organize imports",()->{
+            var d=current();if(d==null||d.readOnly())return;
+            pasteAndOrganize(d,d.area::paste);
+        });
         actions.register("selectAll", "Select all", () -> current().area.selectAll());
         actions.register(
                 "complete", "Code completion", () -> current().completion.showSuggestions());
@@ -482,7 +491,8 @@ public class Editor extends JFrame {
             location.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, px(12)));
             status.setFont(location.getFont());
             strip.add(location);
-            var right=Box.createHorizontalBox(); languageSupport.setFocusable(false);right.add(languageSupport);lspStatus.setFont(location.getFont());projectUpdateStatus.setFont(location.getFont());right.add(projectUpdateStatus);toolSetupStatus.setFont(location.getFont());right.add(toolSetupStatus);right.add(lspStatus);right.add(memory);right.add(status);right.add(indentation);right.add(notifications.button());strip.add(right,BorderLayout.EAST);
+            var right=Box.createHorizontalBox(); languageSupport.setFocusable(false);right.add(languageSupport);lspStatus.setFont(location.getFont());projectUpdateStatus.setFont(location.getFont());right.add(projectUpdateStatus);toolSetupStatus.setFont(location.getFont());right.add(toolSetupStatus);right.add(lspStatus);right.add(memory);right.add(status);right.add(indentation);
+            var diagnosticButton=new JButton("Diagnostics");diagnosticButton.setName("diagnosticsButton");diagnosticButton.setToolTipText("Open diagnostics and status");diagnosticButton.putClientProperty("JButton.buttonType","toolBarButton");diagnosticButton.addActionListener(event->DiagnosticsView.show(this));right.add(diagnosticButton);right.add(notifications.button());strip.add(right,BorderLayout.EAST);
             root.add(strip, BorderLayout.SOUTH);
         }
         refreshToolSetupStatus();
@@ -875,7 +885,7 @@ public class Editor extends JFrame {
         actions.get("run")
                 .setEnabled(
                         projectRunners.hasProjectSelection() || d != null && !d.readOnly() && (d.path == null || !config.runners.forFile(d.path).isEmpty() || projectRunners.supports(ch.framedev.extensions.ProjectRunner.Mode.RUN,d)));
-        if (d != null) for (String action : java.util.List.of("save","saveAs","undo","redo","cut","paste","format","formatWith","duplicate","complete","quickFix","renameSymbol","replace"))
+        if (d != null) for (String action : java.util.List.of("save","saveAs","undo","redo","cut","paste","pasteOrganizeImports","format","formatWith","duplicate","complete","quickFix","renameSymbol","replace"))
             if (actions.containsKey(action)) actions.get(action).setEnabled(!d.readOnly());
         boolean javaServer = d != null && "java".equalsIgnoreCase(d.language) && d.server != null;
         actions.get("parameterInfo").setEnabled(javaServer);
@@ -951,6 +961,7 @@ public class Editor extends JFrame {
     java.util.List<ExtensionHost.FormatterEntry> formatters(String language) { return extensions.formatters(language); }
     boolean languageExtensionEnabled(String language) { return extensions.languageEnabled(language); }
     void openExtensions() { extensions.show(); }
+    String extensionDiagnosticState(){return extensions.diagnosticState();}
     java.util.List<String> languageServerPackages(String language) { return extensions.languageServerPackages(language); }
     java.util.List<ch.framedev.extensions.ExtensionContext.ManagedArtifact> languageServerArtifacts(String language) { return extensions.languageServerArtifacts(language); }
     void refreshLanguageSupport() {
@@ -1386,6 +1397,12 @@ public class Editor extends JFrame {
     void refreshJavaProject(Path root) {
         servers.refreshProject(root);
         projectStatus("Dependencies resolved; reindexing...", true);
+    }
+
+    void pasteAndOrganize(DocumentTab d,Runnable paste){
+        if(d==null||d.readOnly())return;
+        int revision=d.revision;paste.run();
+        if(d.revision!=revision)code.automaticOrganizeImports(d,()->{});
     }
 
     boolean save(DocumentTab d, boolean as) {

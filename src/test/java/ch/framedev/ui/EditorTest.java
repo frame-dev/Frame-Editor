@@ -1377,6 +1377,29 @@ class EditorTest {
     }
 
     @Test
+    void javaOrganizeImportsOnExplicitSaveAndPaste(@TempDir Path project)throws Exception{
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        String source="package demo;\nimport java.util.Set;\nimport java.util.List;\nclass Main { List<String> list; }\n";
+        Path file=Files.writeString(project.resolve("Main.java"),source);
+        Editor editor=onEdt(()->{var e=new Editor(new String[0]);e.folder(project);e.open(file);e.setVisible(true);return e;});
+        try{
+            var tab=onEdt(editor::current);
+            await(()->tab.server!=null&&tab.server.connectionGeneration()>=0,90,"Actual JDT connection");
+            // Explicit Save defaults to unchanged imports.
+            onEdt(()->{editor.config.settings.data().put("javaOrganizeImportsOnSave",false);tab.area.append(" ");editor.actions.get("save").actionPerformed(null);return null;});
+            assertTrue(Files.readString(file).contains("import java.util.Set;"));
+            onEdt(()->{editor.config.settings.data().put("javaOrganizeImportsOnSave",true);editor.actions.get("save").actionPerformed(null);return null;});
+            await(()->!Files.readString(file).contains("import java.util.Set;"),30,"Actual JDT import after explicit save");
+            assertTrue(Files.readString(file).contains("import java.util.List;"));
+            // Use the same paste entry point with a synthetic local input, not the user's system clipboard.
+            onEdt(()->{editor.pasteAndOrganize(tab,()->tab.area.setText(source));return null;});
+            await(()->!tab.area.getText().contains("import java.util.Set;"),30,"Actual JDT import after paste");
+            assertTrue(tab.area.getText().contains("import java.util.List;"));
+            assertFalse(Files.readString(file).equals(source),"Paste remains unsaved");
+        }finally{onEdt(()->{for(Window w:editor.getOwnedWindows())w.dispose();editor.dispose();return null;});}
+    }
+
+    @Test
     void javaQuickFixTargetsCaretWhenTwoErrorsShareLine(@TempDir Path project)throws Exception{
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
         String source="class Main { void run() { ArrayList<String> list; Date date; } }";

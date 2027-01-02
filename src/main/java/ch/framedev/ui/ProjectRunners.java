@@ -62,6 +62,12 @@ final class ProjectRunners {
     private final JList<ProjectRunner.Diagnostic> diagnosticList=new JList<>(diagnostics);
     private final JScrollPane diagnosticPanel=new JScrollPane(diagnosticList);
     private Pending pending;
+    private RunnerEvents lastEvents;
+    String diagnosticState(){
+        String state=pending!=null?"Preparing":editor.terminals.automaticRunBusy()?"Running":
+                lastEvents==null?"No project runner started":lastEvents.diagnosticState();
+        return state+"; "+diagnostics.size()+" runner diagnostics";
+    }
     ProjectRunners(Editor editor){this.editor=editor;
         diagnosticList.setCellRenderer((list,value,index,selected,focus)->new DefaultListCellRenderer().getListCellRendererComponent(list,value.severity()+" · "+value.file().getFileName()+":"+value.line()+":"+value.column()+" · "+value.message(),index,selected,focus));
         diagnosticList.addMouseListener(new java.awt.event.MouseAdapter(){public void mouseClicked(java.awt.event.MouseEvent event){if(event.getClickCount()==2)openDiagnostic(diagnosticList.getSelectedValue());}});
@@ -220,7 +226,7 @@ final class ProjectRunners {
         diagnostics.clear();
         var events=new RunnerEvents(runner.runner(),request,values->diagnostics(root,eventRef.get(),values));eventRef.set(events);
         var job=new Pending(mode,new AtomicBoolean(),runner,events);
-        pending=job;
+        pending=job;lastEvents=events;
         editor.status.setText("Preparing "+runner.title()+"...");
         editor.actions.get("stopRun").setEnabled(true);
         editor.debugger.updateControls();

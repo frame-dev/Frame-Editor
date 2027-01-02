@@ -1094,6 +1094,42 @@ final class CodeTools {
         });
     }
 
+    /** Opt-in save and explicit paste only. Never apply multi-file or non-import changes automatically. */
+    void automaticOrganizeImports(DocumentTab d,Runnable afterApplied){
+        if(d==null||d.path==null||d.readOnly()||!"java".equalsIgnoreCase(d.language)||d.server==null)return;
+        var server=d.server;var revision=d.revision;var project=e.selectedProjectDirectory();var path=d.path;
+        if(server.connectionGeneration()<0){e.status.setText("Java server not ready; use Organize Imports manually");return;}
+        long epoch=server.connectionGeneration(),started=System.currentTimeMillis();
+        String original=d.area.getText();
+        Path scope;
+        try{scope=WorkspaceRefactor.scope(e,d);WorkspaceRefactor.checkedPath(scope,path.toUri().toString(),true);}
+        catch(IOException invalid){return;}
+        var snapshots=WorkspaceRefactor.snapshots(e,d);
+        var context=new CodeActionContext(List.of());context.setOnly(List.of("source.organizeImports"));context.setTriggerKind(CodeActionTriggerKind.Invoked);
+        var position=position(d);
+        server.query(original,(svc,id)->svc.codeAction(new CodeActionParams(id,new Range(position,position),context)).thenCompose(values->{
+            if(values==null)return CompletableFuture.completedFuture(null);
+            var choices=QuickFixPlanner.choices(values,List.of(),"source.organizeImports",server.supportsCodeActionResolve());
+            if(choices.size()!=1)return CompletableFuture.completedFuture(null);
+            var choice=choices.getFirst();
+            if(choice.edit()!=null)return CompletableFuture.completedFuture(choice.edit());
+            return svc.resolveCodeAction(choice.unresolved()).thenApply(resolved->QuickFixPlanner.textEdit(resolved,null));
+        }),8).whenCompleteAsync((edit,failure)->{
+            if(e.current()!=d||d.server!=server||d.revision!=revision||!Objects.equals(path,d.path)||
+                    !Objects.equals(project,e.selectedProjectDirectory())||server.connectionGeneration()!=epoch)return;
+            if(failure!=null||edit==null){e.status.setText("Java imports not changed; use Organize Imports manually");return;}
+            try{
+                var plan=WorkspaceRefactor.plan(scope,edit,snapshots,started);
+                if(plan.targets().isEmpty()&&plan.moves().isEmpty())return;
+                if(!plan.moves().isEmpty()||plan.targets().size()!=1||!plan.targets().getFirst().path().equals(path.toRealPath())||
+                        !JavaImportEdits.onlyImports(original,plan.targets().getFirst().after())){
+                    e.status.setText("Review Java import changes with Organize Imports");return;
+                }
+                WorkspaceRefactor.apply(e,plan,d);afterApplied.run();
+            }catch(IOException|RuntimeException unsafe){e.status.setText("Java import change not applied; use Organize Imports manually");}
+        },SwingUtilities::invokeLater);
+    }
+
     private void organizeJavaImports() {
         var d = e.current();
         if (d == null || !"java".equalsIgnoreCase(d.language) || d.readOnly()) return;

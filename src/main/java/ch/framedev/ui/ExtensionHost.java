@@ -29,6 +29,7 @@ final class ExtensionHost implements AutoCloseable {
     private final Map<String, String> trustedLoaded = new LinkedHashMap<>();
     private final Map<String, String> failedHashes = new LinkedHashMap<>();
     private final Map<String, String> activationFailures = new LinkedHashMap<>();
+    String diagnosticState(){return loaded.size()+" active; "+activationFailures.size()+" activation failures"+(updateRunning?"; update in progress":"");}
     private Map<String,List<String>> languageTarget;
     private Map<String,Language> syntaxTarget;
     private final Map<String,Language> contributedSyntax = new LinkedHashMap<>();

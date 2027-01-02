@@ -73,6 +73,15 @@ final class ActiveWebPreview extends JPanel implements AutoCloseable {
             }));
         });
     }
+    String diagnosticState(){
+        if(closed)return "Website stopped";
+        if(engine.isCompletedExceptionally())return "Browser startup failed";
+        if(!engine.isDone())return "Browser starting";
+        String label=locationLabel.getText();
+        if(label.startsWith("Page unavailable")||label.startsWith("Website could not"))return "Local page unavailable";
+        if(label.startsWith("Navigation blocked"))return "Navigation outside approved website blocked";
+        return label.startsWith("Page:")?"Active local website":"Website loading";
+    }
     CompletableFuture<WebEngine> engine(){return engine;}
     static void shutdownRuntime(){if(runtimeStarted)Platform.exit();}
     @Override public void close(){
