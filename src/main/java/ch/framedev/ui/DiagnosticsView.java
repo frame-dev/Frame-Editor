@@ -48,31 +48,67 @@ final class DiagnosticsView {
         var a=e.actions.get(id);if(a!=null&&a.isEnabled())a.actionPerformed(null);
     }
     static void show(Editor e){
+        show(e, text -> Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(text),null));
+    }
+    // The normal action uses the system clipboard; tests can exercise the same copy action
+    // with an isolated consumer rather than overwrite the user's live clipboard.
+    static void show(Editor e, java.util.function.Consumer<String> copyReport){
         for(Window window:e.getOwnedWindows())if(window instanceof JDialog d&&"workbenchDiagnostics".equals(d.getName())&&d.isDisplayable()){d.toFront();return;}
         var dialog=new JDialog(e,"Diagnostics and status",false);
         dialog.setName("workbenchDiagnostics");dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
         var model=new DefaultListModel<Row>();var list=new JList<>(model);list.setName("diagnosticAreas");list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        list.setCellRenderer((component,row,index,selected,focus)->new DefaultListCellRenderer().getListCellRendererComponent(component,row.area()+"  |  "+row.state(),index,selected,focus));
+        list.getAccessibleContext().setAccessibleName("Diagnostic subsystems");
+        list.getAccessibleContext().setAccessibleDescription("Use arrow keys to select a subsystem and Enter to open its recovery action.");
+        var renderer=new DefaultListCellRenderer();
+        list.setCellRenderer((component,row,index,selected,focus)->{
+            var label=(JLabel)renderer.getListCellRendererComponent(component,row.area()+"  |  "+row.state(),index,selected,focus);
+            label.setForeground(ch.framedev.theme.ThemePalette.readable(label.getForeground(),label.getBackground()));
+            label.setBorder(BorderFactory.createCompoundBorder(label.getBorder(),BorderFactory.createEmptyBorder(5,7,5,7)));
+            return label;
+        });
         var detail=new JTextArea();detail.setName("diagnosticDetails");detail.setEditable(false);detail.setLineWrap(true);detail.setWrapStyleWord(true);detail.setRows(4);
+        detail.getAccessibleContext().setAccessibleName("Selected diagnostic details");
         var open=new JButton("Open");open.setName("diagnosticOpenAction");
-        var copy=new JButton("Copy sanitized report");copy.setName("diagnosticCopy");
+        open.getAccessibleContext().setAccessibleDescription("Open the selected subsystem's recovery action.");
+        var copy=new JButton("Copy report");copy.setName("diagnosticCopy");
+        copy.setToolTipText("Copy sanitized diagnostic report without source, paths or credentials.");
+        copy.getAccessibleContext().setAccessibleName("Copy sanitized diagnostic report");
         var refresh=new JButton("Refresh");refresh.setName("diagnosticRefresh");
-        Runnable describe=()->{var row=list.getSelectedValue();detail.setText(row==null?"Select a subsystem.":row.area()+"\n"+row.state()+"\n"+row.detail());detail.setCaretPosition(0);open.setText(row==null?"Open":row.action());open.setEnabled(row!=null&&row.open()!=null);};
-        Runnable populate=()->{var rows=snapshot(e);int index=list.getSelectedIndex();
-            boolean changed=model.size()!=rows.size();for(int i=0;!changed&&i<rows.size();i++)changed=!model.get(i).state().equals(rows.get(i).state())||!model.get(i).detail().equals(rows.get(i).detail())||(model.get(i).open()==null)!=(rows.get(i).open()==null);
-            if(changed){model.clear();rows.forEach(model::addElement);list.setSelectedIndex(Math.max(0,Math.min(index,rows.size()-1)));}describe.run();};
-        list.addListSelectionListener(event->describe.run());
+        refresh.getAccessibleContext().setAccessibleName("Refresh diagnostic status");
+        Runnable describe=()->{
+            var row=list.getSelectedValue();
+            String content=row==null?"Select a subsystem.":row.area()+"\n"+row.state()+"\n"+row.detail();
+            if(!content.equals(detail.getText())){detail.setText(content);detail.setCaretPosition(0);}
+            open.setText(row==null?"Open":row.action());open.setEnabled(row!=null&&row.open()!=null);
+        };
+        Runnable populate=()->{
+            var rows=snapshot(e);int index=list.getSelectedIndex();
+            if(model.size()!=rows.size()){
+                model.clear();rows.forEach(model::addElement);list.setSelectedIndex(Math.max(0,Math.min(index,rows.size()-1)));
+            }else for(int i=0;i<rows.size();i++){
+                var old=model.get(i);var row=rows.get(i);
+                if(!old.state().equals(row.state())||!old.detail().equals(row.detail())||(old.open()==null)!=(row.open()==null))model.set(i,row);
+            }
+            describe.run();
+        };
+        list.addListSelectionListener(event->{if(!event.getValueIsAdjusting())describe.run();});
         open.addActionListener(event->{var row=list.getSelectedValue();if(row!=null&&row.open()!=null){dialog.dispose();row.open().run();}});
-        copy.addActionListener(event->{try{Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(report(snapshot(e))),null);}catch(IllegalStateException|SecurityException unavailable){Toolkit.getDefaultToolkit().beep();}});
+        copy.addActionListener(event->{try{copyReport.accept(report(snapshot(e)));}catch(IllegalStateException|SecurityException unavailable){Toolkit.getDefaultToolkit().beep();}});
+        list.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke("ENTER"),"openDiagnostic");
+        list.getActionMap().put("openDiagnostic",new AbstractAction(){@Override public void actionPerformed(java.awt.event.ActionEvent event){if(open.isEnabled())open.doClick();}});
+        var root=dialog.getRootPane();
+        root.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke("ESCAPE"),"closeDiagnostics");
+        root.getActionMap().put("closeDiagnostics",new AbstractAction(){@Override public void actionPerformed(java.awt.event.ActionEvent event){dialog.dispose();}});
         Runnable checkJava=()->{
             var doc=e.current();if(doc!=null&&"java".equalsIgnoreCase(doc.language)&&doc.server!=null&&doc.server.connectionGeneration()>=0)
                 doc.server.javaProjectLevel(doc.area.getText()).whenCompleteAsync((result,error)->{if(dialog.isDisplayable())populate.run();},SwingUtilities::invokeLater);
         };
         refresh.addActionListener(event->{populate.run();checkJava.run();});
-        var buttons=new JPanel(new FlowLayout(FlowLayout.RIGHT));buttons.add(refresh);buttons.add(copy);buttons.add(open);
+        var compact=new JPanel(new GridLayout(1,2,6,0));compact.add(refresh);compact.add(copy);
+        var buttons=new JPanel(new BorderLayout(0,6));buttons.add(compact,BorderLayout.NORTH);buttons.add(open,BorderLayout.SOUTH);
         var body=new JPanel(new BorderLayout(8,8));body.setBorder(BorderFactory.createEmptyBorder(12,12,12,12));body.add(new JScrollPane(list),BorderLayout.CENTER);
         var bottom=new JPanel(new BorderLayout(0,8));bottom.add(new JScrollPane(detail),BorderLayout.CENTER);bottom.add(buttons,BorderLayout.SOUTH);body.add(bottom,BorderLayout.SOUTH);
-        dialog.add(body);dialog.setSize(690,440);dialog.setLocationRelativeTo(e);populate.run();
-        var timer=new Timer(750,event->populate.run());dialog.addWindowListener(new java.awt.event.WindowAdapter(){@Override public void windowClosed(java.awt.event.WindowEvent event){timer.stop();}});timer.start();dialog.setVisible(true);checkJava.run();
+        dialog.add(body);dialog.setSize(690,440);dialog.setMinimumSize(new Dimension(350,340));dialog.setLocationRelativeTo(e);populate.run();
+        var timer=new Timer(750,event->populate.run());dialog.addWindowListener(new java.awt.event.WindowAdapter(){@Override public void windowClosed(java.awt.event.WindowEvent event){timer.stop();}});timer.start();dialog.setVisible(true);list.requestFocusInWindow();checkJava.run();
     }
 }
