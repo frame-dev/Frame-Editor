@@ -1684,6 +1684,15 @@ final class ExtensionHost implements AutoCloseable {
         buttons.add(ProjectTools.button("Replace with official release", () -> {
             String name=list.getSelectedValue();if(name!=null)adoptOfficialExtension(name,refresh);
         }));
+        buttons.add(ProjectTools.button("Validate local JAR", () -> {
+            var picker = new JFileChooser();
+            picker.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("Java extension JAR", "jar"));
+            if(picker.showOpenDialog(dialog)!=JFileChooser.APPROVE_OPTION)return;
+            try {
+                var result=ExtensionJarValidator.inspect(picker.getSelectedFile().toPath());
+                JOptionPane.showMessageDialog(dialog,result.report(),"Extension JAR validation",JOptionPane.INFORMATION_MESSAGE);
+            }catch(Exception ex){editor.error(ex);}
+        }));
         buttons.add(ProjectTools.button("Install JAR", () -> {
             var picker = new JFileChooser();
             picker.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("Java extension JAR", "jar"));
@@ -1692,8 +1701,7 @@ final class ExtensionHost implements AutoCloseable {
                 Path source = picker.getSelectedFile().toPath();
                 String name = source.getFileName().toString();
                 if (!safeName(name)) throw new IOException("Use a simple .jar filename");
-                checkJar(source);
-                Files.copy(source,directory.resolve(name));
+                ExtensionJarValidator.install(source,directory.resolve(name));
                 checkOfficialUpdates(false);
                 refresh.run();
                 list.setSelectedValue(name,true);

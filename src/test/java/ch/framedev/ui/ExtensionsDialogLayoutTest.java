@@ -54,7 +54,7 @@ class ExtensionsDialogLayoutTest {
         try{
             inDialog(editor,dialog->{
                 dialog.setSize(760,420);dialog.validate();
-                for(String label:new String[]{"Language Extensions","Check updates","Replace with official release","Install JAR",
+                for(String label:new String[]{"Language Extensions","Check updates","Replace with official release","Validate local JAR","Install JAR",
                         "Extension settings","Uninstall","Enable","Disable","Close"})reachable(dialog,ExtensionSettingsTest.button(dialog,label));
                 dialog.setSize(620,360);dialog.validate();
                 for(String label:new String[]{"Enable","Disable","Close"})reachable(dialog,ExtensionSettingsTest.button(dialog,label));
@@ -79,15 +79,40 @@ class ExtensionsDialogLayoutTest {
             """);
         assertEquals(0,compiler.run(null,null,null,"--release","25","-cp",System.getProperty("java.class.path"),"-d",classes.toString(),source.toString()));
         Path jar=Files.createDirectories(Yaml.HOME.resolve("extensions")).resolve("native-dialog-fixture.jar");
+        Path candidate=root.resolve("candidate.jar");
         try(var out=new JarOutputStream(Files.newOutputStream(jar))){
             out.putNextEntry(new JarEntry("sample/Plugin.class"));Files.copy(classes.resolve("sample/Plugin.class"),out);out.closeEntry();
             out.putNextEntry(new JarEntry("META-INF/services/ch.framedev.extensions.FrameExtension"));out.write("sample.Plugin".getBytes());out.closeEntry();
         }
+        Files.move(jar,candidate);
         Editor editor=edt(()->{var e=new Editor(new String[0]);e.open(null);e.current().area.setText("unsaved content");e.setVisible(true);return e;});
         try{
             inDialog(editor,dialog->{
+                var report=new java.util.concurrent.atomic.AtomicReference<String>();
+                var choose=new javax.swing.Timer(50,null);
+                choose.addActionListener(e->{
+                    for(Window w:Window.getWindows())if(w instanceof JDialog d&&d.isShowing()){
+                        var picker=ExtensionSettingsTest.find(d,JFileChooser.class,c->true);
+                        if(picker!=null){picker.setSelectedFile(candidate.toFile());picker.approveSelection();return;}
+                        if(d.getTitle().equals("Extension JAR validation")){
+                            var pane=ExtensionSettingsTest.find(d,JOptionPane.class,p->true);
+                            report.set(String.valueOf(pane.getMessage()));pane.setValue(JOptionPane.OK_OPTION);choose.stop();return;
+                        }
+                    }
+                });choose.start();
+                var timeout=new javax.swing.Timer(5000,e->{for(Window w:Window.getWindows())if(w instanceof JDialog d&&d.isShowing()&&d!=dialog)d.dispose();});timeout.setRepeats(false);timeout.start();
+                try{ExtensionSettingsTest.button(dialog,"Validate local JAR").doClick();}finally{choose.stop();timeout.stop();}
+                assertNotNull(report.get());assertTrue(report.get().contains("Code has NOT been executed or trusted"));
+                assertFalse(Files.exists(jar));
+                // Exercise the actual Install JAR picker; the candidate is copied but not enabled.
+                var install=new javax.swing.Timer(50,null);
+                install.addActionListener(e->{for(Window w:Window.getWindows())if(w instanceof JDialog d&&d.isShowing()){
+                    var picker=ExtensionSettingsTest.find(d,JFileChooser.class,c->true);if(picker!=null){picker.setSelectedFile(candidate.toFile());picker.approveSelection();install.stop();return;}
+                }});install.start();timeout.start();
+                try{ExtensionSettingsTest.button(dialog,"Install JAR").doClick();}finally{install.stop();timeout.stop();}
+                assertTrue(Files.exists(Yaml.HOME.resolve("extensions/candidate.jar")));
                 var list=ExtensionSettingsTest.find(dialog,JList.class,l->"Installed extensions".equals(l.getAccessibleContext().getAccessibleName()));
-                assertNotNull(list);list.setSelectedValue(jar.getFileName().toString(),true);
+                assertNotNull(list);list.setSelectedValue(candidate.getFileName().toString(),true);
                 String action="extension.fixture.dialog.probe";assertFalse(editor.actions.containsKey(action));
                 var enable=ExtensionSettingsTest.button(dialog,"Enable");reachable(dialog,enable);
                 var confirm=new javax.swing.Timer(50,null);
@@ -109,6 +134,6 @@ class ExtensionsDialogLayoutTest {
                 dialog.dispatchEvent(new WindowEvent(dialog,WindowEvent.WINDOW_CLOSING));
                 assertFalse(dialog.isDisplayable(),"Window manager close must dispose rather than leave a hidden modal");
             });
-        }finally{edt(()->{editor.dispose();return null;});Files.deleteIfExists(jar);}
+        }finally{edt(()->{editor.dispose();return null;});Files.deleteIfExists(Yaml.HOME.resolve("extensions/candidate.jar"));Files.deleteIfExists(jar);}
     }
 }

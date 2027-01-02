@@ -91,7 +91,7 @@ final class ExtensionDeveloperMode {
         long size=Files.size(path);
         if(size<1||size>MAX_ARTIFACT)throw new IOException("Developer JAR must be at most 64 MiB");
         String hash=ExtensionHost.digest(path);
-        ExtensionHost.checkJar(path);
+        ExtensionJarValidator.inspect(path);
         var metadata=ExtensionMetadata.read(path);
         if(metadata==null)throw new IOException("Developer JAR requires extension identity and version metadata");
         ExtensionMetadata.requireCompatible(path);
@@ -125,7 +125,7 @@ final class ExtensionDeveloperMode {
                 for(int n;(n=in.read(bytes))>=0;){total+=n;if(total>MAX_ARTIFACT)throw new IOException("Developer artifact exceeds limit");out.write(bytes,0,n);}
             }
             if(!ExtensionHost.digest(jar).equals(reviewed.digest()))throw new IOException("Artifact changed while creating snapshot; review again");
-            ExtensionHost.checkJar(jar);ExtensionMetadata.requireCompatible(jar);
+            ExtensionJarValidator.inspect(jar);
             return jar;
         }catch(IOException|RuntimeException failure){cleanup(jar);throw failure;}
     }
