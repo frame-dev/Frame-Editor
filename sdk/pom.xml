@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>ch.framedev</groupId><artifactId>frame-extension-api</artifactId><version>1.0.7</version>
+  <name>Frame Editor public extension SDK</name>
+  <description>API-1 public contract for Frame Editor 1.0.7; compile-time only.</description>
+  <licenses><license><name>Frame Editor License</name><url>https://github.com/frame-dev/Frame-Editor/blob/main/LICENSE.txt</url><distribution>repo</distribution></license></licenses>
+  <properties><maven.compiler.release>25</maven.compiler.release><project.build.sourceEncoding>UTF-8</project.build.sourceEncoding></properties>
+  <build>
+    <!-- Compile the actual public host sources, never copied stubs or editor internals. -->
+    <sourceDirectory>${project.basedir}/../src/main/java</sourceDirectory>
+    <resources><resource><directory>${project.basedir}/..</directory><includes><include>LICENSE.txt</include></includes><targetPath>META-INF/frame-editor</targetPath></resource></resources>
+    <plugins>
+      <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId><version>3.16.0</version><configuration><includes><include>ch/framedev/extensions/**/*.java</include></includes></configuration></plugin>
+      <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-jar-plugin</artifactId><version>3.4.2</version></plugin>
+      <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-install-plugin</artifactId><version>3.1.4</version></plugin>
+    </plugins>
+  </build>
+</project>
