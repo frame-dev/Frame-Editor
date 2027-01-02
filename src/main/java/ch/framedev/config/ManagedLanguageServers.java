@@ -251,6 +251,7 @@ public final class ManagedLanguageServers {
         try {
             var command = new ArrayList<>(ManagedToolDownloads.npmCommand());
             command.addAll(args);
+            DownloadProgress.phase("npm " + args.getFirst() + " (total size unknown)...");
             process = Platform.process(command).directory(root.toFile())
                     .redirectErrorStream(true).redirectOutput(log.toFile()).start();
             long limit = args.getFirst().equals("install") ? 300 : 90; // Cold package extraction on Windows can be slow.

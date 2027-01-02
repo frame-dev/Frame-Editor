@@ -34,6 +34,7 @@ public class Editor extends JFrame {
     final JLabel lspStatus = new JLabel();
     final JLabel toolSetupStatus = new JLabel();
     private final Map<Object,String> pendingTools = new LinkedHashMap<>();
+    private final Map<Object,String> toolProgress = new LinkedHashMap<>();
     final JLabel projectUpdateStatus = new JLabel();
     private final MemoryIndicator memory = new MemoryIndicator(this);
     private final javax.swing.Timer projectStatusTimer = new javax.swing.Timer(6000, e -> projectUpdateStatus.setVisible(false));
@@ -944,16 +945,27 @@ public class Editor extends JFrame {
     }
     void toolSetupFinished(Object key) {
         pendingTools.remove(key);
+        toolProgress.remove(key);
         refreshToolSetupStatus();
+    }
+    void toolSetupProgress(Object key, String detail) {
+        SwingUtilities.invokeLater(() -> {
+            if (!pendingTools.containsKey(key)) return;
+            toolProgress.put(key, detail);
+            refreshToolSetupStatus();
+        });
     }
     private void refreshToolSetupStatus() {
         toolSetupStatus.setName("extensionSetupStatus");
         toolSetupStatus.setVisible(!pendingTools.isEmpty());
-        String first = pendingTools.values().stream().findFirst().orElse("");
+        Object firstKey = pendingTools.keySet().stream().filter(toolProgress::containsKey).findFirst()
+                .orElseGet(() -> pendingTools.keySet().stream().findFirst().orElse(null));
+        String first = pendingTools.getOrDefault(firstKey, "");
         if (first.length() > 35) first = first.substring(0, 32) + "...";
         toolSetupStatus.setText(pendingTools.isEmpty() ? "" : "  Preparing: " + first
+                + (toolProgress.containsKey(firstKey) ? " | " + toolProgress.get(firstKey) : "")
                 + (pendingTools.size() > 1 ? " +" + (pendingTools.size() - 1) : "") + "  |");
-        toolSetupStatus.setToolTipText(pendingTools.isEmpty() ? null : String.join(", ", pendingTools.values()));
+        toolSetupStatus.setToolTipText(pendingTools.isEmpty() ? null : String.join(" | ", pendingTools.entrySet().stream().map(e -> e.getValue() + (toolProgress.containsKey(e.getKey()) ? ": " + toolProgress.get(e.getKey()) : "")).toList()));
     }
     void projectStatus(String value, boolean finished) {
         projectStatusTimer.stop();
@@ -1002,7 +1014,7 @@ public class Editor extends JFrame {
         toolSetupStarted(request, id + " (" + request.command().getFirst() + ")");
         Thread.startVirtualThread(()->{
             boolean changed=false;Exception failure=null;
-            try {
+            try (var progress = ch.framedev.config.DownloadProgress.observe(detail -> toolSetupProgress(request,detail))) {
                 changed=ManagedLanguageServers.update(id,request.command(),request.packages(),request.artifacts());
                 if(!LanguagePacks.installed(ManagedLanguageServers.command(id,request.command())))
                     throw new IOException("No compatible language server executable found for " + id);

@@ -199,7 +199,10 @@ final class OfficialExtensionBrowser {
             boolean enableAfterInstall=choice==0;
             busy[0]=true;status.setText("Downloading and verifying official JAR...");select.run();
             Thread.startVirtualThread(()->{
-                Path staged=null;Exception error=null;try{staged=OfficialExtensionUpdates.stageInstall(directory,entry);}catch(Exception problem){error=problem;}
+                Path staged=null;Exception error=null;
+                try(var progress=ch.framedev.config.DownloadProgress.observe(progressText -> SwingUtilities.invokeLater(() -> {
+                    if(dialog.isDisplayable())status.setText(progressText);
+                }))){staged=OfficialExtensionUpdates.stageInstall(directory,entry);}catch(Exception problem){error=problem;}
                 var file=staged;var failure=error;
                 SwingUtilities.invokeLater(()->{
                     String message;

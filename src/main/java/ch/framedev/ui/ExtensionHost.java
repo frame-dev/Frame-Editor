@@ -864,7 +864,7 @@ final class ExtensionHost implements AutoCloseable {
         editor.toolSetupStarted(task, task.title);
         Thread.startVirtualThread(()->{
             Throwable problem=null;
-            try {if(entry.lifetime().live)task.callback.prepare();}
+            try (var progress = ch.framedev.config.DownloadProgress.observe(detail -> editor.toolSetupProgress(task,detail))) {if(entry.lifetime().live)task.callback.prepare();}
             catch(Exception|LinkageError|ServiceConfigurationError|AssertionError error){rethrowFatal(error);problem=error;}
             Throwable failure=problem;
             SwingUtilities.invokeLater(()->{

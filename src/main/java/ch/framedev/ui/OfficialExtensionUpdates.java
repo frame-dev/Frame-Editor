@@ -268,7 +268,10 @@ final class OfficialExtensionUpdates {
         try(var stream=response.body();var out=Files.newOutputStream(file)){
             if(response.statusCode()!=200)throw new IOException("Extension download: HTTP "+response.statusCode());
             long total=0;byte[] buffer=new byte[8192];
-            for(int count;(count=stream.read(buffer))!=-1;){total+=count;if(total>limit)throw new IOException("Extension archive too large");out.write(buffer,0,count);}
+            var meter=ch.framedev.config.DownloadProgress.begin(response.headers().firstValueAsLong("Content-Length").orElse(-1));
+            for(int count;(count=stream.read(buffer))!=-1;){total+=count;if(total>limit)throw new IOException("Extension archive too large");out.write(buffer,0,count);meter.update(total);}
+            meter.finish(total);
+            ch.framedev.config.DownloadProgress.phase("Verifying extension checksum...");
         }
     }
 }

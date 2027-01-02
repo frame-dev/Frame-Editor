@@ -96,6 +96,7 @@ public final class ManagedToolDownloads {
                 Path archive = stage.resolve("download");
                 Path payload = Files.createDirectory(stage.resolve("payload"));
                 download(artifact, archive);
+                DownloadProgress.phase("Extracting verified package...");
                 String name = URI.create(artifact.url()).getPath().toLowerCase(Locale.ROOT);
                 if (name.endsWith(".zip")) {
                     try (var zip = new ZipInputStream(Files.newInputStream(archive))) {
@@ -233,6 +234,7 @@ public final class ManagedToolDownloads {
             if (reply.statusCode() != 200) throw new IOException("Managed download returned HTTP " + reply.statusCode());
             var digest = MessageDigest.getInstance(artifact.algorithm());
             long count = 0;
+            var meter = DownloadProgress.begin(reply.headers().firstValueAsLong("Content-Length").orElse(-1));
             try (var out = Files.newOutputStream(archive)) {
                 byte[] bytes = new byte[65536];
                 for (int n; (n = in.read(bytes)) >= 0;) {
@@ -240,8 +242,11 @@ public final class ManagedToolDownloads {
                     if (count > DOWNLOAD_LIMIT) throw new IOException("Managed download exceeds size limit");
                     digest.update(bytes, 0, n);
                     out.write(bytes, 0, n);
+                    meter.update(count);
                 }
             }
+            meter.finish(count);
+            DownloadProgress.phase("Verifying checksum...");
             if (!HexFormat.of().formatHex(digest.digest()).equalsIgnoreCase(artifact.digest()))
                 throw new IOException("Managed download " + artifact.algorithm() + " verification failed");
         } finally { timeout.cancel(false); deadline.shutdownNow(); }

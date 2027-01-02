@@ -161,7 +161,10 @@ final class ServerManager {
                                 &&editor.languageServerArtifacts(item.id()).equals(item.artifacts())));
                         if(!allowed.get()){results.add(item.id()+": skipped (extension disabled or changed)");continue;}
                         if(item.command().isEmpty())throw new IOException("No configured command");
-                        String status=provision(item);
+                        String status;
+                        try (var progress=ch.framedev.config.DownloadProgress.observe(detail -> SwingUtilities.invokeLater(() -> {
+                            if(dialog.isDisplayable()) help.setText(item.id()+": "+detail);
+                        }))) { status=provision(item); }
                         results.add(item.id()+": "+status);
                     } catch(Exception error) {
                         failures++;
