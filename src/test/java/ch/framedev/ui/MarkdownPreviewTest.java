@@ -122,7 +122,7 @@ class MarkdownPreviewTest {
             Files.createDirectories(outputs);
             edt(()->{find(editor.views.container,JToggleButton.class,"editorPreviewModePREVIEW").doClick(0);return null;});
             await(()->edt(()->find(editor.views.container,MarkdownPreview.Pane.class,"editorLivePreview").getText().contains("Unsaved live marker")));
-            for(String name:new String[]{"ShadesOfPurple","Light"}){
+            for(String name:new String[]{"ShadesOfPurple","Light","Abyss","Aurora","Cobalt","Dark","Ember","Glacier","Midnight","Nord","Orchid","Parchment","Rosewater"}){
                 edt(()->{
                     Theme theme;try(var resource=Yaml.openResource("themes/"+name+".yml")){theme=new Theme(Yaml.parse(new String(resource.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8)));}
                     editor.apply(theme);

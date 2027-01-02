@@ -82,6 +82,14 @@ final class ActiveWebSite implements AutoCloseable {
         }
         return false;
     }
+    boolean servedPage(String url){
+        String name=displayName(url);
+        if(name.isEmpty())return false;
+        try{
+            Path target=safe(Path.of(name));
+            return Set.of("html","htm","xhtml").contains(extension(target))&&served.containsKey(target);
+        }catch(IOException|RuntimeException unavailable){return false;}
+    }
     void resetServed(){served.clear();}
     String displayName(String url){
         try{var path=URI.create(url).getPath();return path!=null&&path.startsWith(prefix)?path.substring(prefix.length()):"";}catch(RuntimeException invalid){return "";}
@@ -130,7 +138,13 @@ final class ActiveWebSite implements AutoCloseable {
             try{
                 target=safe(Path.of(path.substring(prefix.length())));
                 body=effective(target);
-            }catch(IOException|RuntimeException denied){exchange.sendResponseHeaders(404,-1);return;}
+            }catch(IOException|RuntimeException denied){
+                // A nonempty, inert response renders reliably in WebKit on a
+                // missing local navigation rather than silently retaining the old page.
+                byte[] missing="Page unavailable. Check the local link, then stop and run the trusted page again.".getBytes(StandardCharsets.UTF_8);
+                headers.set("Content-Type","text/plain; charset=UTF-8");
+                exchange.sendResponseHeaders(404,missing.length);exchange.getResponseBody().write(missing);return;
+            }
             if(Set.of("html","htm","xhtml","css","js","mjs").contains(extension(target))&&served.size()<128)served.put(target,digest(body));
             headers.set("Content-Type",TYPES.get(extension(target)));
             exchange.sendResponseHeaders(200,body.length);exchange.getResponseBody().write(body);

@@ -22,6 +22,7 @@ final class ActiveWebPreview extends JPanel implements AutoCloseable {
     private final java.util.concurrent.atomic.AtomicLong refreshSequence=new java.util.concurrent.atomic.AtomicLong();
     private final CompletableFuture<WebEngine> engine=new CompletableFuture<>();
     private volatile boolean closed;
+    private void status(String message){SwingUtilities.invokeLater(()->{if(!closed)locationLabel.setText(message);});}
     private static volatile boolean runtimeStarted;
     ActiveWebPreview(Path root)throws Exception{
         super(new BorderLayout());
@@ -36,12 +37,17 @@ final class ActiveWebPreview extends JPanel implements AutoCloseable {
                     e.setUserDataDirectory(storage.toFile());e.setJavaScriptEnabled(true);
                     e.setCreatePopupHandler(config->null);e.setOnAlert(event->{});e.setConfirmHandler(value->false);e.setPromptHandler(value->null);
                     e.locationProperty().addListener((property,old,url)->{
-                        if(!site.owns(url)){e.getLoadWorker().cancel();return;}
-                        String name=site.displayName(url);if(!name.isEmpty())SwingUtilities.invokeLater(()->locationLabel.setText("Page: "+name));
+                        if(!site.owns(url)){e.getLoadWorker().cancel();status("Navigation blocked: outside the approved website.");return;}
+                        String name=site.displayName(url);if(!name.isEmpty())status("Page: "+name);
                     });
                     e.getLoadWorker().stateProperty().addListener((prop,old,state)->{
                         if(state==javafx.concurrent.Worker.State.SCHEDULED)site.resetServed();
-                        if(state==javafx.concurrent.Worker.State.FAILED)SwingUtilities.invokeLater(()->locationLabel.setText("Website could not be loaded. Stop and run the trusted page again."));
+                        if(state==javafx.concurrent.Worker.State.FAILED)status("Website could not be loaded. Stop and run the trusted page again.");
+                        if(state==javafx.concurrent.Worker.State.SUCCEEDED && site.owns(e.getLocation())){
+                            String name=site.displayName(e.getLocation());
+                            if(!name.isEmpty())status(!name.toLowerCase(java.util.Locale.ROOT).matches(".*\\.(html|htm|xhtml)$")||site.servedPage(e.getLocation())?"Page: "+name:
+                                    "Page unavailable. Check the local link, then stop and run the trusted page again.");
+                        }
                     });
                     panel.setScene(new Scene(view));engine.complete(e);
                     if(closed)e.load(null);

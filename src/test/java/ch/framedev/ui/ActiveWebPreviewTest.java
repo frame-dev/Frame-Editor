@@ -29,6 +29,15 @@ class ActiveWebPreviewTest {
             var response=get(url);assertEquals(200,response.statusCode());assertEquals("<p>unsaved</p>",response.body());
             assertTrue(response.headers().firstValue("Content-Security-Policy").orElseThrow().contains("connect-src 'none'"));
             assertEquals("body{color:blue}",get(base+"style.css").body());
+            assertTrue(site.servedPage(url));assertFalse(site.servedPage(base+"style.css"));
+            assertFalse(site.servedPage(base+"missing.html"));
+            var missing=get(base+"missing.html");assertEquals(404,missing.statusCode());
+            assertTrue(missing.body().startsWith("Page unavailable"));assertFalse(missing.body().contains(root.toString()));
+            assertFalse(site.refreshBuffers(Map.of(page,"<p>unsaved</p>",css,"body{color:blue}")),"Identical served buffers must not reload");
+            Path unrelated=Files.writeString(root.resolve("unrelated.js"),"old");
+            assertFalse(site.refreshBuffers(Map.of(page,"<p>unsaved</p>",css,"body{color:blue}",unrelated,"new")),"Unserved asset must not reload");
+            assertTrue(site.refreshBuffers(Map.of(page,"<p>unsaved</p>",css,"body{color:green}")),"Changing served CSS must reload");
+            site.buffers(Map.of(page,"<p>unsaved</p>",css,"body{color:blue}"));
             assertEquals(404,get(base+"%2e%2e/outside.js").statusCode());assertEquals(404,get(base+".private.js").statusCode());assertEquals(404,get(base+"password.js").statusCode());
             assertEquals(404,get(URI.create(url).resolve("/index.html").toString()).statusCode());
             assertThrows(java.io.IOException.class,()->site.page(outside));

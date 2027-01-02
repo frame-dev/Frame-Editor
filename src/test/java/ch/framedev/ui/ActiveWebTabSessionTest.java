@@ -26,7 +26,7 @@ class ActiveWebTabSessionTest {
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
         Yaml.install();Path settings=Yaml.HOME.resolve("settings.yml");
         Files.writeString(settings,Files.readString(settings).replace("languageServers: true","languageServers: false").replace("autoUpdateLanguageServers: true","autoUpdateLanguageServers: false").replace("autosave: true","autosave: false"));
-        Path first=Files.writeString(project.resolve("index.html"),"<html><head><link rel='stylesheet' href='style.css'></head><body><p id='data'>hello world</p><a id='next' href='other.html'>Other page</a><script src='script.js'></script></body></html>");
+        Path first=Files.writeString(project.resolve("index.html"),"<html><head><link rel='stylesheet' href='style.css'></head><body><p id='data'>hello world</p><a id='next' href='other.html'>Other page</a><a id='missing' href='missing.html'>Missing page</a><script src='script.js'></script></body></html>");
         Path css=Files.writeString(project.resolve("style.css"),"body{margin:0;background:#12ab34}"),js=Files.writeString(project.resolve("script.js"),"window.counter=1;"),
              ts=Files.writeString(project.resolve("types.ts"),"const unrelated: number = 1;"),
              other=Files.writeString(project.resolve("other.html"),"<html><body style='margin:0;background:#654321'><p>Other page</p><script>window.counter=2</script></body></html>");
@@ -63,7 +63,30 @@ class ActiveWebTabSessionTest {
             edt(()->{editor.views.stopActiveWebsite();editor.open(first);var side=MarkdownPreviewTest.find(editor.views.container,JToggleButton.class,"editorPreviewModeSIDE");side.doClick(0);editor.views.startActiveWebsite(project,editor.current());return null;});
             var restarted=edt(()->browser(editor));assertNotNull(restarted);assertNotSame(preview,restarted);
             await(()->painted(restarted)==0xdc2456);
-            assertTrue(fx(()->restarted.engine().get().getLocation()).endsWith("/index.html"));
+            var restartedEngine=restarted.engine().get(12,TimeUnit.SECONDS);
+            String oldUrl=fx(restartedEngine::getLocation);
+            assertTrue(oldUrl.endsWith("/index.html"));
+            script(restartedEngine,"document.getElementById('missing').click()");
+            try{
+                await(()->edt(()->{
+                    String label=MarkdownPreviewTest.find(restarted,JLabel.class,"activeWebsiteLocation").getText();
+                    return label.startsWith("Page unavailable")||label.startsWith("Website could not be loaded");
+                }));
+            }catch(AssertionError failure){
+                throw new AssertionError("Missing page: "+edt(()->MarkdownPreviewTest.find(restarted,JLabel.class,"activeWebsiteLocation").getText())
+                        +"; WebKit state="+fx(()->restartedEngine.getLoadWorker().getState())
+                        +"; path="+fx(()->restartedEngine.getLocation().endsWith("/missing.html"))
+                        +"; body="+script(restartedEngine,"document.body && document.body.innerText"),failure);
+            }
+            edt(()->{editor.views.stopActiveWebsite();assertNull(browser(editor));return null;});
+            // Stopping shuts down its unique origin; the old page is no longer served.
+            var client=java.net.http.HttpClient.newBuilder().connectTimeout(java.time.Duration.ofSeconds(2)).build();
+            assertThrows(java.io.IOException.class,()->client.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(oldUrl))
+                    .timeout(java.time.Duration.ofSeconds(2)).GET().build(),java.net.http.HttpResponse.BodyHandlers.discarding()));
+            edt(()->{editor.open(first);var side=MarkdownPreviewTest.find(editor.views.container,JToggleButton.class,"editorPreviewModeSIDE");side.doClick(0);editor.views.startActiveWebsite(project,editor.current());return null;});
+            var recovered=edt(()->browser(editor));assertNotNull(recovered);assertNotSame(restarted,recovered);
+            await(()->painted(recovered)==0xdc2456);
+            assertNotEquals(oldUrl,fx(()->recovered.engine().get().getLocation()),"Restart must create a fresh session origin/token");
         }finally{edt(()->{editor.dispose();return null;});ch.framedev.editor.LanguageServers.awaitShutdowns();}
     }
 }
