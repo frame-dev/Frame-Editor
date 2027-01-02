@@ -1220,6 +1220,10 @@ public final class LanguageServers implements AutoCloseable {
                     if (!queue.awaitTermination(10, TimeUnit.SECONDS))
                         throw new TimeoutException("Language server worker did not stop");
                     retired.get(8, TimeUnit.SECONDS);
+                    // Closing WatchService does not wait for an in-progress directory scan.
+                    // On Windows that scan can retain the workspace directory handle.
+                    WorkspaceWatcher closedWatcher = watcher;
+                    if (closedWatcher != null) closedWatcher.awaitClosed();
                     completion.complete(null);
                 } catch (Exception error) { completion.completeExceptionally(error); }
                 finally { SHUTDOWNS.remove(completion); }
