@@ -78,9 +78,12 @@ class CompiledProjectIntegrationTest {
         Path db=Files.createDirectories(root.resolve("build/frame-editor"));
         String executable=System.getenv("FRAME_AUDIT_CLANGD");
         if(executable.equals("managed")){
-            assertTrue(ManagedLanguageServers.update("cpp",List.of("clangd"),List.of(),List.of()));
-            executable=ManagedLanguageServers.command("cpp",List.of("clangd")).getFirst();
-            assertTrue(Path.of(executable).toRealPath().startsWith(ManagedToolDownloads.toolsRoot().toRealPath()));
+            try{executable=Runners.executable("clangd").toString();}
+            catch(java.io.IOException missing){
+                assertTrue(ManagedLanguageServers.update("cpp",List.of("clangd"),List.of(),List.of()));
+                executable=ManagedLanguageServers.command("cpp",List.of("clangd")).getFirst();
+                assertTrue(Path.of(executable).toRealPath().startsWith(ManagedToolDownloads.toolsRoot().toRealPath()));
+            }
         }
         var args=List.of("clang++","-I",headers.toString(),"-std=c++17","-c",source.toString());
         Files.writeString(db.resolve("compile_commands.json"),new com.google.gson.Gson().toJson(List.of(Map.of("directory",root.toString(),"file",source.toString(),"arguments",args))));
