@@ -22,3 +22,5 @@ The catalog and local inventory are read off the EDT; no disk reads in cell rend
 ## Native evidence
 
 Exact implementation 7993e4d4bd9cfdb25a4c5053ebbe105ee80ca146: Windows, native macOS and Arch Hyprland each 22 passed of 24 focused tests (two existing opt-in live catalog/network tests were not invoked), no failures/errors. Native real dialogs exercised category/status/search combinations, prerequisite details, missing versus optional dependencies, real compiled provider profile enable/disable updates and narrow pinned action controls, stale catalog behavior, verified manifest/index metadata, legacy and official Python example activation. Release staging/source validation 14/14 on each platform, including all 20 category/description source declarations and dependency schema roundtrip/rejection. No release or full matrix run.
+
+See [version history, reviewed updates and rollback](EXTENSION-VERSIONS-1.0.7.md) for exact version selection and persistent offline snapshots.

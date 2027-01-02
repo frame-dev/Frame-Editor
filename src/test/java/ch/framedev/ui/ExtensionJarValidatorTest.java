@@ -44,6 +44,8 @@ class ExtensionJarValidatorTest {
         assertThrows(IOException.class,()->ExtensionJarValidator.inspect(fixture(MANIFEST,"fixture.Plugin;bad",null,true)));
         assertThrows(IOException.class,()->ExtensionJarValidator.inspect(fixture(MANIFEST,"fixture.Plugin","../outside",true)));
         assertThrows(IOException.class,()->ExtensionJarValidator.inspect(fixture(MANIFEST,"fixture.Plugin","ch/framedev/extensions/FrameExtension.class",true)));
+        assertThrows(IOException.class,()->ExtensionJarValidator.inspect(fixture(MANIFEST,"fixture.Plugin","META-INF/versions/25/ch/framedev/extensions/FrameExtension.class",true)));
+        assertDoesNotThrow(()->ExtensionJarValidator.inspect(fixture(MANIFEST,"fixture.Plugin","ch/framedev/extensions/python/LanguageExtension.class",true)));
         assertThrows(IOException.class,()->ExtensionJarValidator.inspect(fixture(MANIFEST,"fixture.Plugin","fixture/Plugin.class",false)));
     }
 }

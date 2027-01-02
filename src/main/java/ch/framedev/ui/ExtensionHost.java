@@ -250,33 +250,30 @@ final class ExtensionHost implements AutoCloseable {
         }
     }
 
-    void checkOfficialUpdates(boolean manual){
-        if(closed||profiles==null||updateRunning)return;
-        if(!manual&&(!Boolean.TRUE.equals(editor.config.settings.data().getOrDefault("autoUpdateExtensions",true))
-                ||System.currentTimeMillis()-lastUpdateCheck<86400000L))return;
+    void checkOfficialUpdates(boolean manual){checkOfficialUpdates(manual,()->OfficialExtensionUpdates.catalog(directory));}
+    void checkOfficialUpdates(boolean manual,OfficialExtensionBrowser.Catalog source){
+        if(closed||profiles==null)return;
+        if(manual){OfficialExtensionBrowser.show(editor,this,directory,()->{});return;}
+        if(updateRunning||!Boolean.TRUE.equals(editor.config.settings.data().getOrDefault("autoUpdateExtensions",true))
+                ||System.currentTimeMillis()-lastUpdateCheck<86400000L)return;
         boolean candidates;
-        try(var paths=Files.list(directory)){candidates=paths.anyMatch(p->Files.isRegularFile(p)&&OfficialExtensionUpdates.officialName(p.getFileName().toString()));}
-        catch(IOException error){if(manual)editor.error(error);return;}
-        if(!candidates){if(manual)editor.notifyUser("Extension updates","No installed official extension artifact names.",false);return;}
+        try(var paths=Files.list(directory)){candidates=paths.anyMatch(p->Files.isRegularFile(p,LinkOption.NOFOLLOW_LINKS)&&OfficialExtensionUpdates.officialName(p.getFileName().toString()));}
+        catch(IOException error){return;}
+        if(!candidates)return;
         updateRunning=true;lastUpdateCheck=System.currentTimeMillis();
-        if(manual)editor.status.setText("Checking official extension updates...");
         Thread.startVirtualThread(()->{
-            List<OfficialExtensionUpdates.Staged> staged=List.of();Exception error=null;
-            try{staged=OfficialExtensionUpdates.discover(directory);}catch(Exception ex){error=ex;}
-            var result=staged;var failure=error;
+            List<String> available=List.of();
+            try{
+                var catalog=source.load();
+                try{OfficialExtensionHistory.saveCatalog(directory,catalog);}catch(IOException ignored){}
+                var inventory=OfficialExtensionBrowser.installedSnapshot(directory);
+                available=catalog.stream().filter(entry->OfficialExtensionBrowser.newerRelease(entry,inventory.getOrDefault(entry.metadata().id(),List.of())))
+                        .map(entry->entry.metadata().id()+" "+entry.metadata().version()).toList();
+            }catch(Exception ignored){/* Offline checks must not modify installed artifacts or trust. */}
+            var result=available;
             SwingUtilities.invokeLater(()->{
                 updateRunning=false;
-                if(closed){result.forEach(item->discardStage(item.file()));return;}
-                if(failure!=null){if(manual)editor.notifyUser("Extension updates failed",failureMessage(failure),true,"Retry",()->checkOfficialUpdates(true));return;}
-                var updated=new ArrayList<String>();var failed=new ArrayList<String>();
-                for(var item:result){
-                    try{applyOfficialUpdate(item);updated.add(item.update().name());}
-                    catch(Exception ex){failed.add(item.update().name()+": "+failureMessage(ex));}
-                    finally{discardStage(item.file());}
-                }
-                if(!updated.isEmpty())editor.notifyUser("Official extensions updated",String.join("\n",updated),false,"Extensions",this::show);
-                if(!failed.isEmpty())editor.notifyUser("Extension updates failed",String.join("\n",failed),true,"Retry",()->checkOfficialUpdates(true));
-                if(manual&&updated.isEmpty()&&failed.isEmpty())editor.notifyUser("Extension updates","No verified newer official adapters. Custom or unverified JARs are unchanged.",false);
+                if(!closed&&!result.isEmpty())editor.notifyUser("Official extension versions available",String.join("\n",result)+"\nReview exact published versions before changing installed extensions.",false,"Review",()->checkOfficialUpdates(true));
             });
         });
     }
@@ -309,20 +306,21 @@ final class ExtensionHost implements AutoCloseable {
                         if(problem!=null)throw problem;
                         if(!OfficialExtensionUpdates.canAdopt(directory,name))throw new IOException("Legacy extension changed while checking replacement");
                         applyOfficialUpdate(result);
-                        editor.notifyUser("Official extension installed",name+" can now receive verified automatic updates.",false,"Extensions",this::show);
+                        editor.notifyUser("Official extension installed",name+" can now receive reviewed official updates.",false,"Extensions",this::show);
                     }catch(Exception error){editor.notifyUser("Official replacement failed",failureMessage(error),true);}
                     finally{if(result!=null)discardStage(result.file());refresh.run();}
                 });
             });
         }catch(IOException error){editor.error(error);}
     }
-    void applyOfficialUpdate(OfficialExtensionUpdates.Staged staged)throws Exception{
+    void applyOfficialUpdate(OfficialExtensionUpdates.Staged staged)throws Exception{applyOfficialReplacement(staged,false);}
+    void applyOfficialReplacement(OfficialExtensionUpdates.Staged staged,boolean allowRollback)throws Exception{
         var update=staged.update();String name=update.name();
         if(!OfficialExtensionUpdates.officialName(name))throw new IOException("Not an official extension artifact");
         Path current=directory.resolve(name);
         if(!matchesOrdinaryFile(current,update.oldHash()))throw new IOException("Installed extension changed while checking updates");
         OfficialExtensionUpdates.verify(staged.file(),update.asset().hash());
-        if(!OfficialExtensionUpdates.compatibleUpdate(current,staged.file(),update.asset()))throw new IOException("Extension update is incompatible or identity/version does not match");
+        if(!OfficialExtensionUpdates.compatibleReplacement(current,staged.file(),update.asset(),allowRollback))throw new IOException("Extension update is incompatible or identity/version does not match");
         Path backup=Files.createTempFile(directory,".official-backup-",".tmp");
         Set<String> migrated=Set.of();boolean retainBackup=false,replaced=false;
         boolean activeTrusted=update.oldHash().equals(enabled().get(name)),wasLoaded=loaded.containsKey(name);

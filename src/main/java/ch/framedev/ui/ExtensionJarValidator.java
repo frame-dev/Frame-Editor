@@ -29,7 +29,7 @@ final class ExtensionJarValidator {
                 if(names.size()>=50000)throw new IOException("JAR contains too many entries");
                 if(!names.add(name))throw new IOException("Duplicate JAR entry: "+name);
                 if(name.startsWith("/")||name.contains("\\")||name.contains(":")||Arrays.stream(name.split("/",-1)).anyMatch(x->x.equals("..")||x.equals("."))||name.chars().anyMatch(Character::isISOControl))throw new IOException("Unsafe JAR entry path: "+name);
-                if(name.startsWith("ch/framedev/extensions/")&&name.endsWith(".class"))throw new IOException("Do not bundle the Frame extension API; use Maven provided scope: "+name);
+                if(bundlesHostApi(name))throw new IOException("Do not bundle the Frame extension API; use Maven provided scope: "+name);
             }
             var metadata=ExtensionMetadata.read(jar);
             if(metadata!=null&&!metadata.compatible(ExtensionMetadata.frameVersion(),ExtensionMetadata.API))throw new IOException(metadata.incompatibility());
@@ -58,6 +58,13 @@ final class ExtensionJarValidator {
             List<String> dependencies=metadata==null?List.of():metadata.dependencies().stream().map(d->(d.optional()?"optionalDependencies: ":"dependencies: ")+d.range()).toList();
             return new Result(metadata,List.copyOf(providers),List.copyOf(dependencies),metadata==null?List.of("No manifest; compatibility and dependency declarations are unknown"):dependencies.isEmpty()?List.of():List.of("Dependency declarations validated only; availability is not resolved by static inspection"));
         }catch(IllegalArgumentException ex){throw new IOException("Invalid JAR metadata: "+ex.getMessage(),ex);}
+    }
+    /** The API is the direct package and its nested classes, not provider-owned subpackages
+     * such as ch.framedev.extensions.python. Check multi-release overlays as well. */
+    private static boolean bundlesHostApi(String path){
+        String name=path.replaceFirst("^META-INF/versions/[0-9]+/","");
+        String prefix="ch/framedev/extensions/";
+        return name.startsWith(prefix)&&name.endsWith(".class")&&!name.substring(prefix.length()).contains("/");
     }
     private static byte[] read(JarFile jar,JarEntry entry,int limit)throws IOException {
         if(entry.getSize()>limit)throw new IOException("Entry too large: "+entry.getName());

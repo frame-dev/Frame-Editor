@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class PublishedUpdateSmokeTest {
  @TempDir static Path home;
  static final List<String> languages=List.of("python","csharp","cpp");
- @Test @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named="frame.live.update.dir",matches=".+") void realStartupUpdatesPublishedAdaptersAndRegistersRunners()throws Exception{
+ @Test @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named="frame.live.update.dir",matches=".+") void reviewedPublishedAdaptersRegisterRunnersWithoutStartupReplacement()throws Exception{
   System.setProperty("user.home",home.toString());
   assertTrue(Yaml.HOME.startsWith(home),"Isolated configuration mandatory");
   Yaml.install();
@@ -75,7 +75,23 @@ class PublishedUpdateSmokeTest {
      }
      return null;
     });SwingUtilities.invokeAndWait(apply);apply.get();
-    if(!local&&adopt){var field=Editor.class.getDeclaredField("extensions");field.setAccessible(true);var host=(ExtensionHost)field.get(editor);SwingUtilities.invokeAndWait(()->host.checkOfficialUpdates(true));}
+
+   }
+   if(!local){
+    // Startup checks must not replace artifacts. The live fixture explicitly approves
+    // the exact digest-bound plan, including older manifestless published adapters.
+    for(String language:languages){
+     String name="frame-"+language+"-lsp-1.0-SNAPSHOT.jar";
+     if(!adopt||!language.equals("csharp"))assertEquals(oldHashes.get(name),ExtensionHost.digest(dir.resolve(name)));
+    }
+    var staged=OfficialExtensionUpdates.discover(dir);
+    try{
+     var apply=new FutureTask<Void>(()->{
+      var field=Editor.class.getDeclaredField("extensions");field.setAccessible(true);var host=(ExtensionHost)field.get(editor);
+      for(var item:staged){assertEquals(item.update().oldHash(),ExtensionHost.digest(dir.resolve(item.update().name())));host.applyOfficialUpdate(item);}
+      return null;
+     });SwingUtilities.invokeAndWait(apply);apply.get();
+    }finally{for(var item:staged)Files.deleteIfExists(item.file());}
    }
    long until=System.nanoTime()+TimeUnit.MINUTES.toNanos(4);
    boolean done=false;
@@ -84,7 +100,7 @@ class PublishedUpdateSmokeTest {
     SwingUtilities.invokeAndWait(check);
     if(check.get()){done=true;break;}Thread.sleep(500);
    }
-   assertTrue(done,"Automatic startup update did not activate all three official project runners");
+   assertTrue(done,"Reviewed published update did not activate all three official project runners");
    var reloaded=ExtensionProfiles.open(dir);
    for(String language:languages){
     String name="frame-"+language+"-lsp-1.0-SNAPSHOT.jar";
@@ -98,7 +114,7 @@ class PublishedUpdateSmokeTest {
       assertTrue(editor.extensionRunners(language).stream().anyMatch(r->r.modes().containsAll(EnumSet.allOf(ProjectRunner.Mode.class))));
       return null;
     });SwingUtilities.invokeAndWait(check);check.get();
-    System.out.println("Verified actual startup extension update "+language+" "+hash);
+    System.out.println("Verified actual reviewed extension update "+language+" "+hash);
    }
    assertEquals(customHash,ExtensionHost.digest(custom));assertEquals("preserved",Files.readString(data.resolve("custom-setting.txt")));
    assertEquals(4,Files.list(dir).filter(p->p.toString().endsWith(".jar")).count());

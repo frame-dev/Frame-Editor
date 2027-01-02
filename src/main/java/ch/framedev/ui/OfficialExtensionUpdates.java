@@ -28,8 +28,8 @@ final class OfficialExtensionUpdates {
         String id=identity(name);if(id==null)return null;
         return release.assets().get(id+".jar");
     }
-    private static final String API="https://api.github.com/repos/frame-dev/Frame-Editor/releases";
-    private static final String REPO="https://github.com/frame-dev/Frame-Editor/releases/download/";
+    static final String API="https://api.github.com/repos/frame-dev/Frame-Editor/releases";
+    static final String REPO="https://github.com/frame-dev/Frame-Editor/releases/download/";
     private static final HttpClient HTTP=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10))
             .followRedirects(HttpClient.Redirect.NORMAL).build();
     record Asset(String name,String hash,URI url) {}
@@ -63,7 +63,7 @@ final class OfficialExtensionUpdates {
         var m=candidate.metadata();
         return m.compatible(frame,ExtensionMetadata.API)&&(installed==null||installed.id().equals(m.id())&&ExtensionMetadata.compare(m.version(),installed.version())>0);
     }
-    private static Map<String,Indexed> fetchIndex(Release release,Path directory)throws Exception{
+    static Map<String,Indexed> fetchIndex(Release release,Path directory)throws Exception{
         var asset=release.assets().get(INDEX);
         if(asset==null)return Map.of();
         Path temp=Files.createTempFile(directory,".official-index-",".tmp");
@@ -242,7 +242,8 @@ final class OfficialExtensionUpdates {
         }
         throw new IOException("No compatible indexed official release is published yet");
     }
-    static boolean compatibleUpdate(Path old,Path next,Asset asset)throws IOException{
+    static boolean compatibleUpdate(Path old,Path next,Asset asset)throws IOException{return compatibleReplacement(old,next,asset,false);}
+    static boolean compatibleReplacement(Path old,Path next,Asset asset,boolean allowRollback)throws IOException{
         String identity=identity(old.getFileName().toString());
         if(identity==null || !identity.equals(identity(asset.name()))
                 || !Files.isRegularFile(old,LinkOption.NOFOLLOW_LINKS)
@@ -252,7 +253,7 @@ final class OfficialExtensionUpdates {
         if(metadata==null)return previous==null&&asset.name().endsWith("-1.0-SNAPSHOT.jar");
         if(!metadata.id().equals(identity(asset.name()))||!metadata.id().equals(identity(old.getFileName().toString())))return false;
         if(!metadata.compatible(ExtensionMetadata.frameVersion(),ExtensionMetadata.API))return false;
-        return previous==null||previous.id().equals(metadata.id())&&ExtensionMetadata.compare(metadata.version(),previous.version())>0;
+        return previous==null||previous.id().equals(metadata.id())&&(allowRollback?ExtensionMetadata.compare(metadata.version(),previous.version())!=0:ExtensionMetadata.compare(metadata.version(),previous.version())>0);
     }
     static void verify(Path file,String hash)throws IOException{
         if(!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS))throw new IOException("Official extension stage is not an ordinary file");
@@ -260,7 +261,7 @@ final class OfficialExtensionUpdates {
         ExtensionHost.checkJar(file);
     }
 
-    private static Release parseRelease(JsonObject object){
+    static Release parseRelease(JsonObject object){
         if(object.get("draft").getAsBoolean()||object.get("prerelease").getAsBoolean())return null;
         String tag=object.get("tag_name").getAsString();
         if(!tag.matches("[a-zA-Z0-9_.-]+")||object.get("published_at").isJsonNull())return null;
@@ -276,7 +277,7 @@ final class OfficialExtensionUpdates {
         return new Release(published,Map.copyOf(assets));
     }
 
-    private static JsonElement json(String url)throws Exception{
+    static JsonElement json(String url)throws Exception{
         var response=HTTP.send(HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(25))
                 .header("Accept","application/vnd.github+json").header("User-Agent","Frame-Editor").build(),HttpResponse.BodyHandlers.ofInputStream());
         try(var stream=response.body()){

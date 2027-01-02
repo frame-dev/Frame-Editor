@@ -171,9 +171,9 @@ Windows ZIP includes an EXE and Java runtime; macOS ZIP includes an app bundle; 
 
 For custom formatters and examples for Rustfmt, StyLua and Ruff, see [Formatter contributions](../docs/EXTENSION-API.md#7-formatter-contributions).
 
-### Automatic extension updates
+### Reviewed extension updates and rollback
 
-Frame checks the official repository's stable releases on startup and provides a **Check updates** command in Extensions. An installed official adapter must have its exact published artifact filename and a SHA-256 matching a known earlier stable release. The new JAR must match the latest release asset SHA-256 before it can replace the old one. Existing trusted hashes are advanced only in profiles that trusted those same old bytes; disabled and independently changed profiles are not enabled or trusted automatically. Failed activation rolls back to the prior JAR and trust manifest. Unrecognized, renamed, custom and locally built JARs are left alone. The `autoUpdateExtensions` setting controls automatic checks independently of managed language-server updates; manual checks remain available.
+Frame checks the official repository's stable releases on startup and provides a **Check updates** command in Extensions. An installed official adapter must have its exact published artifact filename and a SHA-256 matching a known earlier stable release. A newer or older compatible indexed release can replace the old one only after an explicit review of its exact SHA-256. Startup checks only notify. Existing trusted hashes are advanced only in profiles that trusted those same old bytes; disabled and independently changed profiles are not enabled or trusted automatically. Failed activation rolls back to the prior JAR and trust manifest. Unrecognized, renamed, custom and locally built JARs are left alone. The `autoUpdateExtensions` setting controls automatic availability checks independently of managed language-server updates; manual review remains available. Rollback does not trigger a forced update.
 
 ### Official Extension Browser
 
