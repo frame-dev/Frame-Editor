@@ -51,3 +51,25 @@ Example:
 For additional coverage, the official existing npm pins were installed in separate test-only directories using empty npm user/global configuration, disabled lifecycle scripts and isolated cache: vscode-langservers-extracted 4.10.0, yaml-language-server 2.0.0, pyright 1.1.414, TypeScript 5.9.3 + typescript-language-server 6.1.0, intelephense 1.18.5 and bash-language-server 5.8.1. This is explicit test-only provisioning, not an update to the user's normal tools. Use --npm-prefix with that isolated fixture. No account-dependent provider features are probed.
 
 The Java focused suite compiles **all 18 language/formatter modules** from their actual sources, activates their real API-1 JARs in a separate profile, checks every optional declaration against the official LanguagePacks inventory, confirms actual registered runner/formatter modes and profile unload, and tests the real capability report with bundled Properties protocol/diagnostics. An opt-in native npm suite opens nine synthetic source files through the actual Frame editor, attaches the real pinned clients and checks initialized capabilities/document-symbol requests. A separate Rust fallback check verifies the real managed artifact download and initialize when a usable external analyzer is absent.
+
+
+## Native receipts and limitations (2027-01-02)
+
+Full sanitized per-language availability and initialize advertisements: [Windows x64](language-audit/windows-x64.json), [macOS arm64](language-audit/macos-arm64.json), [Arch Hyprland x64](language-audit/arch-x64.json). The pinned-fixture direct probe records 12 initialized language IDs out of 25 on each platform; other entries identify the actual lookup/source status. This is a snapshot of tested environments, not a platform-support prohibition or a promise that the unprobed managed packages fail.
+
+| Language/runtime group | Windows x64 | macOS arm64 | Arch Hyprland x64 |
+| --- | --- | --- | --- |
+| YAML, JSON, Python, JS, TS, HTML, CSS, PHP, Shell | All nine direct pinned npm probes initialized; same nine real Frame-client sessions and document-symbol queries passed | Same nine | Same nine, using the existing verified Frame-local Node via temporary PATH instead of a global Node install |
+| C, C++ clangd | Not resolved in direct inventory | Both initialized | Both initialized |
+| XML / LemMinX | Managed JVM JAR initialized | Not resolved in direct inventory | Managed JVM JAR initialized |
+| Markdown / Marksman | Managed native executable initialized | Not resolved in direct inventory | Not resolved in direct inventory |
+| Swift / SourceKit-LSP | Existing SDK located and initialized | Existing SDK located and initialized | Not resolved |
+| Rust / rust-analyzer | Confirmed rustup proxy missing component; genuine checksum-pinned managed fallback initialized through Frame | Missing proxy component in direct inventory; genuine managed fallback initialized through Frame | Not resolved in direct inventory; genuine managed fallback initialized through Frame |
+| Java Properties | Actual bundled Frame stdio capabilities, symbols/completion and diagnostic receipt passed | Same | Same |
+| Java / JDT LS | Earlier current 4.1 focused actual JDT library completion and Maven live reindex/cold annotation import tests passed; six optional cases not run | Host-managed JDT separate from direct probe; published 1.0.6 native baseline, no new 4.1 JDT project matrix claimed | Same |
+| C# | Existing managed toolchain wrapper inventoried, no shared wrapper executed by this audit | Not resolved in direct inventory | Not resolved in direct inventory |
+| Go, Dart, Kotlin, Lua, TOML, Ruby, Zig | Direct server not resolved in this run; toolchain PATH presence is recorded per language | Same | Same |
+
+In the actual Frame tests, all nine npm sessions advertised completion and document symbols; the exact operation sets differ. JSON, HTML and CSS also advertised pull diagnostics; Frame explicitly reports that separately instead of promising pull support. PHP edition, language SDKs, project dependencies and individual semantic operations still need project-specific validation in later roadmap items.
+
+Exact implementation 73255ae74877746d5c1bd3ef245b215d034f690f. Windows final focused 21/21, including nine real npm Frame-client sessions and actual downloaded/checksummed Rust fallback; final affected wording/path guard 7/7. Earlier Windows core/JDT group 26/32 (six pre-existing optional skips). macOS and Arch exact 20/21 each, with the Rust fallback opt-in deliberately run separately 1/1 per native platform; zero failures/errors. The 18 language/formatter JAR activation inventory, native capability UI, 125% visual fixtures and bundled Properties real protocol passed on all three. The audit script's disconnected-pipe cleanup was corrected at 888991f7309919321de6a260162b148803c8dd63; its two Python regressions passed on each native platform, and the actual Arch baseline rerun produced all 25 entries without aborting. No full GitHub matrix or publication launched.
