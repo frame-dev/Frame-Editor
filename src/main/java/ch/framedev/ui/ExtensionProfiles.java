@@ -146,6 +146,15 @@ final class ExtensionProfiles {
         commit(name,next,nextPreferences);
     }
 
+    /** Import preferences into a new inactive profile, without copying trust or switching the current workspace. */
+    void importPreferences(String name, ProfilePreferences imported) throws IOException {
+        name=validateName(name);
+        if(profiles.keySet().stream().anyMatch(name::equalsIgnoreCase))throw new IllegalArgumentException("A profile with that name exists.");
+        var next=copy();next.put(name,new LinkedHashMap<>());
+        var nextPreferences=new LinkedHashMap<>(preferences);
+        if(!imported.isEmpty())nextPreferences.put(name,imported);
+        commit(active,next,nextPreferences);
+    }
     void rename(String name) throws IOException {
         name = validateName(name);
         if (name.equals(active)) return;

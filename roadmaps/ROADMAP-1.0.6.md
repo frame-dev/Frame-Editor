@@ -38,7 +38,7 @@ Status: in progress (2027-01-02). 1.0.5 Build 31 is published. Current focus: po
 
 ## 5. Portable profiles
 
-- [ ] Add explicit profile export/import for selected theme, keyboard shortcuts, editor preferences and compatible extension settings; use a versioned, documented portable format, validate imported data and show a preview before applying.
+- [ ] Add explicit profile export/import for selected theme, keyboard shortcuts, editor preferences and compatible extension settings; use a versioned, documented portable format, validate imported data and show a preview before applying. In progress: strict bounded versioned JSON workbench preferences format, duplicate/unknown fields and invalid input rejected, export refuses overwrite and import creates an inactive profile with empty extension trust in one atomic manifest transaction. Windows three focused core tests passed, no failures/skips; GUI selection/preview, compatible extension settings, documentation and native round trips remain open.
 - [ ] Exclude credentials, tokens, private chats, account sessions, machine-specific executable paths and trust approvals by default. Never silently activate imported extensions; verify compatibility and require fresh review where necessary.
 - [ ] Support safe conflict handling, new-profile import and rollback without overwriting the current profile or dirty documents. Verify cross-platform Windows/macOS/Linux round trips, invalid data and older format migration.
 

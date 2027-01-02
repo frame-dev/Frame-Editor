@@ -61,6 +61,18 @@ class ExtensionProfilesTest {
         assertEquals(List.of("Default", "Custom tooling"), ExtensionProfiles.open(root).names());
     }
 
+    @Test void portableImportCreatesInactiveProfileWithoutTrust(@TempDir Path root)throws Exception{
+        var profiles=ExtensionProfiles.open(root);
+        profiles.enable("fixture.jar","a".repeat(64));
+        var imported=new ch.framedev.config.ProfilePreferences(Map.of("theme","Nord","wordWrap",true),Map.of("save","ctrl S"));
+        profiles.importPreferences("Imported",imported);
+        assertEquals("Default",profiles.active());
+        assertEquals(Map.of("fixture.jar","a".repeat(64)),profiles.enabled());
+        assertTrue(profiles.enabled("Imported").isEmpty());
+        assertEquals(imported,ExtensionProfiles.open(root).preferences("Imported"));
+        assertThrows(IllegalArgumentException.class,()->profiles.importPreferences("imported",imported));
+        assertEquals("Default",ExtensionProfiles.open(root).active());
+    }
     @Test void preferencesInheritAndFollowAtomicProfileLifecycle(@TempDir Path root)throws Exception {
         var profiles=ExtensionProfiles.open(root);
         Path manifest=root.resolve("profiles.json");
