@@ -25,25 +25,50 @@ class LanguageServerLifecycleTest {
         while(children.stream().anyMatch(LanguageServerLifecycleTest::alive) && System.nanoTime()<deadline) Thread.sleep(25);
     }
 
-    @Test void retirementWaitsForOwnedDescendant(@TempDir Path root) throws Exception {
+    @Test void retirementWaitsForOwnedDescendant(@TempDir Path scratch) throws Exception {
+        Path root=Files.createDirectory(scratch.resolve("workspace"));
         Path log=root.resolve("launch.log");
         Path file=Files.writeString(root.resolve("example.txt"),"example");
         var args=new ArrayList<>(command(log).get("test"));
         args.set(args.size()-1,"descendant");
         ProcessHandle owned=null;
+        long serverPid=-1;
         try {
             try(var servers=new LanguageServers();
                     var doc=servers.connect(file,root,"test",Map.of("test",args))) {
                 complete(doc,"unsaved");
                 long pid=Long.parseLong(Files.readString(root.resolve("launch.log.child")).strip());
                 owned=ProcessHandle.of(pid).orElseThrow();
+                serverPid=Long.parseLong(Files.readAllLines(log).getFirst());
                 assertTrue(owned.isAlive(),"Fixture starts an actual live descendant");
             }
             LanguageServers.awaitShutdowns();
             assertNotNull(owned);
             assertFalse(owned.isAlive(),"Retirement must not complete while an owned descendant is alive");
+            assertFalse(alive(serverPid),"Retired server must be dead too");
+            // Windows can report process exit before its inherited directory handles
+            // finish closing. Assert actual recursive workspace deletion, with bounded
+            // retry for a transient native sharing violation; never ignore a real lock.
+            deleteReleasedWorkspace(root);
+            assertFalse(Files.exists(root),"Retired workspace must be removable");
         } finally {
             if (owned != null && owned.isAlive()) owned.destroyForcibly();
+        }
+    }
+
+    private static void deleteReleasedWorkspace(Path root) throws Exception {
+        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+        while(true) {
+            try {
+                List<Path> paths;
+                try(var walk=Files.walk(root)) { paths=walk.sorted(Comparator.reverseOrder()).toList(); }
+                for(Path path:paths) Files.deleteIfExists(path);
+                return;
+            } catch(java.nio.file.FileSystemException sharing) {
+                if(!System.getProperty("os.name").startsWith("Windows") || System.nanoTime()>=deadline)
+                    throw sharing;
+                Thread.sleep(50);
+            }
         }
     }
 
