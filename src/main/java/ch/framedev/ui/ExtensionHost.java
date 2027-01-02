@@ -27,6 +27,7 @@ final class ExtensionHost implements AutoCloseable {
     private ExtensionProfiles profiles;
     private boolean updateRunning,closed;
     private long lastUpdateCheck;
+    private final ExtensionDeveloperMode developer=new ExtensionDeveloperMode();
     private final Map<String, String> trustedLoaded = new LinkedHashMap<>();
     private final Map<String, String> failedHashes = new LinkedHashMap<>();
     private final Map<String, String> activationFailures = new LinkedHashMap<>();
@@ -371,6 +372,7 @@ final class ExtensionHost implements AutoCloseable {
 
     /** Apply only the trust manifest of the selected profile, keeping unchanged extensions live. */
     private void reconcile() {
+        if(developer.enabled()&&!Objects.equals(developer.profile(),profiles.active()))endDeveloperMode();
         var desired = enabled();
         var failures = new ArrayList<String>();
         var newlyFailed = new ArrayList<String>();
@@ -386,6 +388,7 @@ final class ExtensionHost implements AutoCloseable {
         }
         boolean changed = false;
         for (String name : List.copyOf(loaded.keySet())) {
+            if(Objects.equals(name,developer.activeName()))continue;
             if (!verified.containsKey(name) || !Objects.equals(trustedLoaded.get(name), verified.get(name))) {
                 unload(name);
                 changed = true;
@@ -451,7 +454,8 @@ final class ExtensionHost implements AutoCloseable {
         editor.refreshLanguageSupport();
     }
 
-    private void activateInternal(Path jar) throws Exception {
+    private void activateInternal(Path jar) throws Exception { activateInternal(jar,null); }
+    private void activateInternal(Path jar,String developerId) throws Exception {
         String name = jar.getFileName().toString();
         if (loaded.containsKey(name)) return;
         checkJar(jar);
@@ -487,7 +491,12 @@ final class ExtensionHost implements AutoCloseable {
                 plugins.add(plugin);
                 if (plugin.apiVersion() != 1 || !plugin.id().matches("[a-zA-Z0-9_.-]+"))
                     throw new IOException("Unsupported extension API or invalid extension ID");
-                String settingsOwnerId = plugin.id();
+                if(developerId!=null&&(!developerId.equals(plugin.id())||plugins.size()!=1))
+                    throw new IOException("Test JAR must contain one provider matching its reviewed identity");
+                if(loaded.values().stream().flatMap(entry->entry.plugins().stream()).anyMatch(existing->existing.id().equals(plugin.id()))
+                        &&(developerId!=null||developer.active()!=null&&developer.active().metadata().id().equals(plugin.id())))
+                    throw new IOException("Extension identity already active");
+                String settingsOwnerId = developerId==null?plugin.id():"developer:"+plugin.id();
                 var schema = new LinkedHashMap<String,ExtensionSetting<?>>();
                 var schemaVersion = new int[1];
                 plugin.activate(new ExtensionContext() {
@@ -637,7 +646,7 @@ final class ExtensionHost implements AutoCloseable {
                     private final List<java.util.function.Consumer<DocumentEvent>> ownDocumentListeners=new ArrayList<>();
                     private void requireUi(){lifetime.check();if(!SwingUtilities.isEventDispatchThread())throw new IllegalStateException("Editor document/UI access requires the Swing event thread");}
                     private String key(String id){if(id==null||!id.matches("[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,79}")||id.contains(".."))throw new IllegalArgumentException("Invalid extension resource ID");return id;}
-                    private String namespace(){return UUID.nameUUIDFromBytes(plugin.id().getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();}
+                    private String namespace(){return UUID.nameUUIDFromBytes(settingsOwnerId.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();}
                     private ExtensionContext.DocumentSnapshot snapshot(ch.framedev.editor.DocumentTab d){
                         return new ExtensionContext.DocumentSnapshot(documentIds.computeIfAbsent(d,ignored->UUID.randomUUID().toString()),
                                 Optional.ofNullable(d.path),d.language,d.area.getText(),d.revision,d.readOnly());
@@ -1047,6 +1056,7 @@ final class ExtensionHost implements AutoCloseable {
                     public void openLanguageExtensions(String language) { lifetime.check(); ServerManager.show(editor,language); }
                     public void registerTheme(String yaml) throws IOException {
                         lifetime.check();
+                        if(developerId!=null)throw new IOException("Persistent theme installation is unavailable during developer testing");
                         var theme = new ch.framedev.theme.Theme(Yaml.parse(yaml));
                         var existing = editor.config.themes.get(theme.name());
                         if (existing == null && stagedThemes.containsKey(theme.name())) existing = stagedThemes.get(theme.name()).theme();
@@ -1299,7 +1309,7 @@ final class ExtensionHost implements AutoCloseable {
     void createProfile(String name, boolean copy) throws IOException {
         var previous=profiles.preferences();profiles.create(name, copy);invalidateWork();reconcile();applyChangedProfilePreferences(previous);
     }
-    void renameProfile(String name) throws IOException { profiles.rename(name);invalidateWork(); }
+    void renameProfile(String name) throws IOException { endDeveloperMode();profiles.rename(name);invalidateWork(); }
     void deleteProfile() throws IOException {
         var previous=profiles.preferences();profiles.deleteActive();invalidateWork();reconcile();applyChangedProfilePreferences(previous);
     }
@@ -1521,6 +1531,42 @@ final class ExtensionHost implements AutoCloseable {
         if(profiles==null){show();return;}
         OfficialExtensionBrowser.show(editor,this,directory,()->{});
     }
+    void beginDeveloperMode() throws IOException {
+        if(closed||profiles==null)throw new IOException("Extension profiles unavailable");
+        developer.begin(profiles.active());
+    }
+    ExtensionDeveloperMode developerMode(){return developer;}
+    void unloadDeveloper() {
+        String name=developer.activeName();
+        if(name==null)return;
+        unload(name);developer.unloaded();applyLanguages();editor.refreshLanguageSupport();refreshContextActions();
+    }
+    void endDeveloperMode(){
+        if(!developer.enabled())return;
+        unloadDeveloper();developer.end();
+    }
+    void activateDeveloper(ExtensionDeveloperMode.Review review)throws Exception {
+        if(closed||profiles==null)throw new IOException("Editor closed or profile unavailable");
+        if(!installedByIdentity(review.metadata().id()).isEmpty())
+            throw new IOException("A regular extension with this identity is installed; keep development separate");
+        if(loaded.values().stream().flatMap(e->e.plugins().stream()).anyMatch(p->p.id().equals(review.metadata().id()))
+                &&(developer.active()==null||!developer.active().metadata().id().equals(review.metadata().id())))
+            throw new IOException("An extension with this identity is active");
+        Path snapshot=developer.stage(review,profiles.active());
+        unloadDeveloper();
+        try{
+            activateInternal(snapshot,review.metadata().id());
+            developer.activated(snapshot,review);
+            applyLanguages();editor.refreshLanguageSupport();refreshContextActions();
+            // Test artifacts do not gain persistent trust or auto-run onEnable/provisioner jobs.
+        }catch(Exception failure){
+            unload(snapshot.getFileName().toString());ExtensionDeveloperMode.cleanup(snapshot);
+            applyLanguages();editor.refreshLanguageSupport();
+            developer.record("Activation failed; test extension unloaded ("+failure.getClass().getSimpleName()+").");
+            throw failure;
+        }
+    }
+    void showDeveloperMode(){ExtensionDeveloperDialog.show(editor,this);}
     void show() {
         if (profiles == null) {
             try { profiles = ExtensionProfiles.open(directory); reconcile(); if(!profiles.preferences().isEmpty())editor.reload(); }
@@ -1568,6 +1614,7 @@ final class ExtensionHost implements AutoCloseable {
         header.setBorder(BorderFactory.createEmptyBorder(px(12), px(12), px(8), px(12)));
         var controls = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         controls.add(new JLabel("Profile"));
+        controls.add(ProjectTools.button("Developer mode",()->ExtensionDeveloperDialog.show(dialog,this)));
         controls.add(profile);
         controls.add(ProjectTools.button("New", () -> {
             var name = new JTextField(20);
@@ -1592,9 +1639,9 @@ final class ExtensionHost implements AutoCloseable {
                 change.accept(this::deleteProfile);
         }));
         var portability=new JPanel(new FlowLayout(FlowLayout.LEFT,6,0));
-        portability.add(ProjectTools.button("Export profile",()->change.accept(()->PortableProfileDialog.exportProfile(dialog,editor,profiles.active(),settingOwners.values().stream().flatMap(List::stream).toList()))));
+        portability.add(ProjectTools.button("Export profile",()->change.accept(()->PortableProfileDialog.exportProfile(dialog,editor,profiles.active(),settingOwners.values().stream().flatMap(List::stream).filter(o->!o.id().startsWith("developer:")).toList()))));
         portability.add(ProjectTools.button("Import profile",()->change.accept(()->PortableProfileDialog.importProfile(dialog,editor,profiles))));
-        portability.add(ProjectTools.button("Apply extension preferences",()->change.accept(()->PortableProfileDialog.applyExtensionPreferences(dialog,editor,()->settingOwners.values().stream().flatMap(List::stream).toList()))));
+        portability.add(ProjectTools.button("Apply extension preferences",()->change.accept(()->PortableProfileDialog.applyExtensionPreferences(dialog,editor,()->settingOwners.values().stream().flatMap(List::stream).filter(o->!o.id().startsWith("developer:")).toList()))));
         var profileActions=new JPanel(new BorderLayout());profileActions.add(controls,BorderLayout.NORTH);profileActions.add(portability,BorderLayout.SOUTH);
         header.add(profileActions, BorderLayout.NORTH);
         header.add(note, BorderLayout.SOUTH);
@@ -1671,5 +1718,5 @@ final class ExtensionHost implements AutoCloseable {
     }
     void attachInlineTyping(ch.framedev.editor.DocumentTab tab){inlineSuggestions.attachTyping(tab);}
     void detachInlineTyping(ch.framedev.editor.DocumentTab tab){inlineSuggestions.detachTyping(tab);}
-    @Override public void close() { closed=true; inlineSuggestions.close();for (String name : List.copyOf(loaded.keySet())) unload(name); applyLanguages(); }
+    @Override public void close() { closed=true; endDeveloperMode(); inlineSuggestions.close();for (String name : List.copyOf(loaded.keySet())) unload(name); applyLanguages(); }
 }

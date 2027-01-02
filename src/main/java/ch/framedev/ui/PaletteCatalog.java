@@ -126,6 +126,7 @@ switchProfile|Switch extension profile|Choose another existing profile|profile w
 @Extensions
 extensions|Manage extensions|Review installed extensions and per-profile trust|plugins addons marketplace install disable
 browseExtensions|Browse official extensions|Open the official extension catalog|marketplace discover plugins
+extensionDeveloperMode|Extension developer mode|Review, test and reload a locally built extension|extension sdk development local jar
 checkExtensionUpdates|Check extension updates|Check installed official extensions for verified updates|update extensions adapters
 @Help & Status
 diagnostics|Diagnostics and status|Open the workbench diagnostic status overview|health troubleshooting

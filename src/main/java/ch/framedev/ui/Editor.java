@@ -279,6 +279,7 @@ public class Editor extends JFrame {
         actions.register("extensions", "Extensions", extensions::show);
         actions.register("switchProfile","Switch extension profile…",extensions::chooseProfile);
         actions.register("browseExtensions","Browse official extensions…",extensions::browseOfficial);
+        actions.register("extensionDeveloperMode","Extension developer mode…",extensions::showDeveloperMode);
         actions.register("checkExtensionUpdates","Check extension updates",()->extensions.checkOfficialUpdates(true));
         actions.register("recent", "Recent projects…", sessions::choose);
         actions.register("new", "New", () -> open(null));
