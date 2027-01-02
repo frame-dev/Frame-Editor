@@ -19,7 +19,7 @@ class InlineGhostRenderingTest {
         Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
         String original="class Splash {\n    void release() {\n        \n        keep();\n    }\n}\n";
         Path file=Files.writeString(root.resolve("Splash.java"),original);
-        for(String name:java.util.List.of("ShadesOfPurple","Light")){
+        for(String name:java.util.List.of("ShadesOfPurple","Light","Abyss","Aurora","Cobalt","Dark","Ember","Glacier","Midnight","Nord","Orchid","Parchment","Rosewater")){
             edt(()->{
                 Theme theme;
                 try(var stream=Yaml.openResource("themes/"+name+".yml")){
@@ -61,11 +61,13 @@ class InlineGhostRenderingTest {
                     int middle=area.getLineStartOffset(8)+6;area.setCaretPosition(middle);
                     area.inlineSuggestionInteraction(e->false,()->{},()->true);
                     area.getCaret().setVisible(false);
-                    String middleProposal="proposed fragment\nsecond proposed row";
-                    assertTrue(area.showInlinePreview(middle,middleProposal));
+                    String middleProposal="var names = List.of(\"Coding\", \"Gaming\");\n        names.forEach(System.out::println);";
+                    assertTrue(area.showInlinePreview(middle,middleProposal,"Codex"));
                     frame.validate();
                     assertTrue(area.inlinePreviewVisible());
                     assertExpanded(tab,middleProposal);
+                    assertTrue(hasLabel((Container)tab.pane.getColumnHeader().getView(),"Codex"));
+                    assertTrue(hasLabel((Container)tab.pane.getColumnHeader().getView(),"Tab Accept"));
                     assertEquals(dense,area.getText());snapshotPane(tab,name+"-midline");
                     area.clearInlineSuggestion();assertNull(tab.pane.getColumnHeader());
 
@@ -103,6 +105,10 @@ class InlineGhostRenderingTest {
             });
         }
         assertEquals(original,Files.readString(file));
+    }
+    private static boolean hasLabel(Container parent,String text){
+        for(Component child:parent.getComponents()){if(child instanceof JLabel label&&label.getText().contains(text))return true;
+            if(child instanceof Container nested&&hasLabel(nested,text))return true;}return false;
     }
     private static JScrollPane assertExpanded(DocumentTab tab,String text){
         assertNotNull(tab.pane.getColumnHeader());

@@ -53,6 +53,8 @@ class ExtensionInlineSuggestionTest {
                         });
                         context.registerCommand("offer","Deliver inline",()->System.setProperty("frame.test.inline.result",
                             Boolean.toString(request!=null&&context.showInlineSuggestion(request," world"))));
+                        context.registerCommand("multi","Deliver multiline",()->System.setProperty("frame.test.inline.result",
+                            Boolean.toString(request!=null&&context.showInlineSuggestion(request," first\\nsecond\\nthird"))));
                         context.registerCommand("cancel","Cancel inline",()->context.cancelInlineSuggestion(request));
                     }
                 }
@@ -112,6 +114,17 @@ class ExtensionInlineSuggestionTest {
                     assertTrue(invoke(editor,"begin"));assertTrue(invoke(editor,"offer"));
                     editor.actions.get("extension.inlinefixture.cancel").actionPerformed(null);
                     assertFalse(area.inlinePreviewVisible());assertEquals(5,Integer.getInteger(CANCEL,0));
+
+                    // True extension API delivery, multi-line insertion at a caret in
+                    // the middle of real source. Preview retains original text; Tab
+                    // accepts every byte without adding an indentation or line.
+                    area.setCaretPosition(2);
+                    assertTrue(invoke(editor,"begin"));assertTrue(invoke(editor,"multi"));
+                    assertTrue(area.inlinePreviewVisible());assertEquals("hello",area.getText());
+                    assertTrue(key(area,KeyEvent.VK_TAB,0));
+                    assertEquals("he first\nsecond\nthirdllo",area.getText());
+                    assertFalse(area.inlinePreviewVisible());assertEquals(5,Integer.getInteger(CANCEL,0));
+                    area.undoLastAction();assertEquals("hello",area.getText());area.setCaretPosition(5);
 
                     assertTrue(invoke(editor,"begin"));assertTrue(invoke(editor,"offer"));
                     host.disableExtension("fixture.jar");
