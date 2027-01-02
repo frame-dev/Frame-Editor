@@ -54,6 +54,10 @@ The following keys correspond to the current host implementation, not planned ro
 | `settings.private` | `dataDirectory`, `readSetting`, `writeSetting` |
 | `settings.typed` | `registerSetting`, `settingValue`, `ExtensionSetting` |
 | `settings.configuration-page` | `registerConfiguration`, `showConfiguration`, `ConfigurationPage` |
+| `views.tree` | `registerTreeView`, `publishTree`, bounded typed explorer-adjacent tree dock |
+| `status.items` | `registerStatusItem`, `publishStatus`, scope-owned compact status menu |
+| `editor.markers` | `registerMarkerProvider`, `publishMarkers`, exact-revision decorations |
+| `diagnostics.extension` | MarkerKind.DIAGNOSTIC, separately attributed diagnostics dock and guarded navigation |
 | `views.tool-panel` | `showToolPanel`, `showRightToolPanel`, `hideToolPanel`, initial dock position |
 | `views.console` | `openConsole`, `ExtensionConsole` operations, explicit process argument vector and cleanup |
 | `notifications.actions` | `status`, `notifyUser` and lifecycle-owned actions |
@@ -75,7 +79,7 @@ The following keys correspond to the current host implementation, not planned ro
 | `lifecycle.explicit-enable` | `onExplicitEnable`, only explicit user enable |
 | `lifecycle.ui-dispatch` | `runOnUiThread`, stale disabled-extension callbacks ignored |
 
-The six preexisting public top-level types are `FrameExtension`, `ExtensionContext`, `ExtensionConsole`, `ExtensionSetting`, `NotificationContent`, and `ProjectRunner`, including their public nested interfaces, records and enums. `ExtensionCapabilities` and `ExtensionContext.capabilities()` are the additive negotiation surface. Their host inventory is not a manifest trust token. It deliberately does **not** advertise future arbitrary tree/decorations, debugger protocols, test providers, or external provider-specific features: those need their own later implementation and contract revision.
+The six preexisting public top-level types are `FrameExtension`, `ExtensionContext`, `ExtensionConsole`, `ExtensionSetting`, `NotificationContent`, and `ProjectRunner`, including their public nested interfaces, records and enums. `ExtensionCapabilities` and `ExtensionContext.capabilities()` are the additive negotiation surface. Their host inventory is not a manifest trust token. It deliberately does **not** advertise future arbitrary filesystem Explorer mutations or direct editor internals, debugger protocols, test providers, or external provider-specific features: those need their own later implementation and contract revision.
 
 ## Scoped work and reviewed edits (1.0.7)
 
@@ -118,6 +122,25 @@ Identical implementation checkpoint 4c4aef9c9076761eca9626c68a3a0d1069f63419 was
 Each run comprised ExtensionExampleJarLifecycleTest (6), CommandPaletteTest (4), frozen API binary contract (2), ExtensionApiContractTest (2), ExtensionMetadataTest (4). Actual generated third-party ServiceLoader JARs exercised alias/category/description search and Enter through the native palette, contextual selection, a rejected duplicate command ID without overriding the owner, an unavailable Save shortcut and a free assigned shortcut, isolated command failure, legacy invocation, profile disable/re-enable, stale action identity rejection, and uninstall. The real compiled official Python adapter's metadata and pre-existing actual JAR examples also passed. All test editor profiles were isolated.
 
 The initial Mac run at fa5b9bb exposed path aliases (/var/folders versus /private/var/folders) in the earlier project-scoped eligibility and test comparison. It was fixed by real-path containment for project-document actions, canonical review labels, and canonical fixture file comparisons. The corrected matching checkpoint passed all 54 focused test cases. The complete release matrix and native product acceptance remain separate; no full GitHub run or publication was started here.
+
+## Scoped presentation resources (1.0.7)
+
+Evaluation and deliberate boundaries:
+
+| Need | Public interface decision |
+|---|---|
+| Explorer tree nodes | Do not inject arbitrary nodes into the filesystem Explorer or hand out its private JTree/model. Its entries, context menus, refresh workers and file mutations assume actual filesystem paths. A typed extension-owned tree dock alongside the Explorer provides custom hierarchy using immutable TreeNode data and local commands; no synthetic node impersonates a file. |
+| Status elements | The legacy status(String) remains a transient message. A new compact extension status menu exposes registered scope-owned plain-text values and optional owner-local commands without permitting arbitrary components to push out the editor status bar. |
+| Views | Keep the existing showToolPanel/hideToolPanel/console APIs for custom trusted Java Swing content. No new duplicate generic component factory or private dock API. Typed tree and diagnostic views cover stable common use cases. |
+| Decorations and diagnostics | Use an immutable UTF-16 EditorMarker model, exact current revision and owned highlighter tags. Do not expose RSyntaxTextArea or LSP parser internals. Extension diagnostics have their own attributed dock, navigation and severity; they never enter LSP Quick Fix requests or impersonate server diagnostics. |
+
+Register tree views, status items and marker providers during activation only; resources become visible only after successful provider activation. Each provider owns at most eight registrations of each kind. Tree views require an explicit project and a current WorkspaceSnapshot; each tree publication admits up to 256 unique nodes and eight levels of depth, with bounded labels and optional local command IDs. Invalid/duplicate publication is rejected without replacing the current tree. The associated open command is in the existing menu and Command Palette. Enter or explicit double-click invokes only the selected current node's own enabled registered action. Status items use the exact current workspace/profile generation (a null project is valid); blank text clears the value. The status button aggregates only published values, and its menu activates an item only when its local command is eligible.
+
+Marker publication uses a current WorkspaceSnapshot and an exact owner-issued open editable DocumentSnapshot. A document inside the selected project is checked by canonical containment; untitled editable documents may be marked in the current generation. A provider can publish at most 128 nonempty valid UTF-16 ranges per document across at most 16 open documents. A publication replaces only its owner's marks for that document; empty clears them. Bounds and revision/content/path/scope are rechecked, so stale or invalid requests do not modify existing marks. Highlight colors are derived from the current editor background and severity. A diagnostic also appears in the provider's own diagnostic dock with a guarded Go To action, separate from LSP Problems and code actions. No source or file content changes as a side effect of presentation. Editing, closing or saving a document invalidates its owned markers; project/profile transitions clear all published data and close typed docks, and disabling/uninstalling removes only owner resources and registered commands. An extension must republish current data after transition. These are lifecycle guards for trusted Java APIs, not a sandbox against arbitrary Java code.
+
+### Native evidence
+
+Identical code checkpoint b55d3988ee21a8ae07b48f8acf10530fd8b3f3f9 was verified on the user's actual Windows PC JDK 25, macOS arm64 JDK 27, and Arch Hyprland JDK 25 via XWayland DISPLAY=:0. Each platform passed 19/19 focused tests, no failures/errors/skips (57/57 total). The real dynamically compiled ServiceLoader presentation JAR exercised a project-only tree command, duplicate node rejection, typed tree dock and keyboard activation of its owner command, published status and popup action, two exact-range owned highlights and one separately attributed diagnostic, invalid range rejection, diagnostic navigation, untouched disk/buffer contents, unrelated highlighter preservation, edit invalidation, stale scope/revision rejection, profile disable/re-enable and uninstall. The 329-entry frozen API-1 binary contract, legacy/example and metadata-contributed JAR test set remained green. Isolated test fixtures restore their actual original test profile to avoid order dependence. No full GitHub test or release was started.
 
 ## Compatibility policy
 
