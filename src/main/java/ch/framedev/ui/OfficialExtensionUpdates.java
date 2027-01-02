@@ -8,7 +8,7 @@ import java.nio.file.*;
 import java.time.*;
 import java.util.*;
 
-/** Only known, checksum-verified releases of the official repository are automatic update sources. */
+/** Only known, checksum-verified releases of the official repository are reviewed update sources. */
 final class OfficialExtensionUpdates {
     static final Set<String> NAMES=Set.of("cpp","csharp","dart","go","html-css","javascript-typescript","kotlin","lua","markdown","php","python","ruby","rust","shell","swift","toml","zig").stream()
             .map(id->"frame-"+id+"-lsp-1.0-SNAPSHOT.jar").collect(java.util.stream.Collectors.toUnmodifiableSet());
@@ -41,23 +41,47 @@ final class OfficialExtensionUpdates {
 
     static Map<String,Indexed> parseIndex(JsonObject index,Release release)throws IOException{
         try{
-            if(index.get("schema").getAsInt()!=1)throw new IllegalArgumentException("Unsupported extension index schema");
+            if(!index.get("schema").isJsonPrimitive()||!index.get("schema").getAsJsonPrimitive().isNumber()||!"1".equals(index.get("schema").getAsString())||index.getAsJsonArray("extensions").size()>100)throw new IllegalArgumentException("Unsupported extension index schema or too many entries");
             var result=new LinkedHashMap<String,Indexed>();
             for(var item:index.getAsJsonArray("extensions")){
-                var e=item.getAsJsonObject();String id=e.get("id").getAsString();
+                var e=item.getAsJsonObject();String id=requiredString(e,"id");
                 if(!IDS.contains(id))continue;
-                String name=e.get("asset").getAsString(),hash=e.get("sha256").getAsString();
+                String name=requiredString(e,"asset"),hash=requiredString(e,"sha256");
                 Asset asset=release.assets().get(name);
-                if(asset==null||!id.equals(identity(name))||!hash.equals(asset.hash()))throw new IllegalArgumentException("Extension index asset/hash mismatch: "+id);
+                if(asset==null||!hash.matches("[0-9a-f]{64}")||!id.equals(identity(name))||!hash.equals(asset.hash()))throw new IllegalArgumentException("Extension index asset/hash mismatch: "+id);
                 var props=new Properties();
                 for(String key:List.of("id","version","author","minFrameVersion","maxFrameVersion","minApiVersion","maxApiVersion",
                         "platforms","architectures","minJavaVersion","requiresCapabilities","declaresCapabilities","category","description","dependencies","optionalDependencies"))
-                    if(e.has(key))props.setProperty(key,e.get(key).getAsString());
+                    if(e.has(key)){var value=e.get(key);if(Set.of("minApiVersion","maxApiVersion","minJavaVersion").contains(key)){if(!value.isJsonPrimitive()||!value.getAsString().matches("[0-9]{1,9}"))throw new IllegalArgumentException("Invalid numeric field: "+key);}else requiredString(e,key);props.setProperty(key,value.getAsString());}
                 var m=ExtensionMetadata.parse(props);
                 if(result.put(id,new Indexed(m,asset))!=null)throw new IllegalArgumentException("Duplicate extension identity "+id);
             }
             return Map.copyOf(result);
         }catch(RuntimeException error){throw new IOException("Invalid official extension index",error);}
+    }
+    private static String requiredString(JsonObject object,String key){
+        var value=object.get(key);if(value==null||!value.isJsonPrimitive()||!value.getAsJsonPrimitive().isString())throw new IllegalArgumentException("Expected string: "+key);return value.getAsString();
+    }
+    /** Reject duplicate keys rather than allowing Gson's tree parser to silently keep the last value. */
+    static JsonElement strictJson(String text)throws IOException{
+        try(var reader=new com.google.gson.stream.JsonReader(new StringReader(text))){
+            reader.setStrictness(Strictness.STRICT);reader.setNestingLimit(24);
+            var result=readJson(reader,new int[]{0});
+            if(reader.peek()!=com.google.gson.stream.JsonToken.END_DOCUMENT)throw new IOException("Trailing JSON data");
+            return result;
+        }catch(IllegalArgumentException|IllegalStateException e){throw new IOException("Invalid official JSON",e);}
+    }
+    private static JsonElement readJson(com.google.gson.stream.JsonReader reader,int[] nodes)throws IOException{
+        if(++nodes[0]>500000)throw new IOException("Official JSON exceeds node limit");
+        return switch(reader.peek()){
+            case BEGIN_OBJECT -> {var o=new JsonObject();reader.beginObject();while(reader.hasNext()){String key=reader.nextName();if(o.has(key))throw new IOException("Duplicate JSON property: "+key);o.add(key,readJson(reader,nodes));}reader.endObject();yield o;}
+            case BEGIN_ARRAY -> {var a=new JsonArray();reader.beginArray();while(reader.hasNext())a.add(readJson(reader,nodes));reader.endArray();yield a;}
+            case NUMBER -> new JsonPrimitive(new java.math.BigDecimal(reader.nextString()));
+            case STRING -> new JsonPrimitive(reader.nextString());
+            case BOOLEAN -> new JsonPrimitive(reader.nextBoolean());
+            case NULL -> {reader.nextNull();yield JsonNull.INSTANCE;}
+            default -> throw new IOException("Invalid official JSON value");
+        };
     }
     static boolean newerCompatible(Indexed candidate,ExtensionMetadata installed,String frame){
         var m=candidate.metadata();
@@ -70,7 +94,7 @@ final class OfficialExtensionUpdates {
         try{
             download(asset.url(),temp,1024*1024);
             if(!ExtensionHost.digest(temp).equals(asset.hash()))throw new IOException("Official extension index checksum mismatch");
-            return parseIndex(JsonParser.parseString(Files.readString(temp)).getAsJsonObject(),release);
+            return parseIndex(strictJson(Files.readString(temp)).getAsJsonObject(),release);
         }finally{Files.deleteIfExists(temp);}
     }
 
@@ -101,12 +125,14 @@ final class OfficialExtensionUpdates {
         return latest.values().stream().sorted(Comparator.comparing(item->item.metadata().id())).toList();
     }
 
-    static Path stageInstall(Path directory,Indexed candidate)throws Exception{
+    static Path stageInstall(Path directory,Indexed candidate)throws Exception{return stageInstall(directory,candidate,OfficialExtensionUpdates::download);}
+    @FunctionalInterface interface Transfer{void download(URI url,Path destination,long limit)throws Exception;}
+    static Path stageInstall(Path directory,Indexed candidate,Transfer transfer)throws Exception{
         if(!newerCompatible(candidate,null,ExtensionMetadata.frameVersion()))throw new IOException("Extension is incompatible");
         if(!Objects.equals(identity(candidate.asset().name()),candidate.metadata().id()))throw new IOException("Unknown extension asset identity");
         Path staged=Files.createTempFile(directory,".official-install-",".tmp");
         try{
-            download(candidate.asset().url(),staged,64L*1024*1024);
+            transfer.download(candidate.asset().url(),staged,64L*1024*1024);
             verify(staged,candidate.asset().hash());
             if(!candidate.metadata().equals(ExtensionMetadata.read(staged)))throw new IOException("Official index and JAR metadata mismatch");
             return staged;
@@ -266,13 +292,13 @@ final class OfficialExtensionUpdates {
         String tag=object.get("tag_name").getAsString();
         if(!tag.matches("[a-zA-Z0-9_.-]+")||object.get("published_at").isJsonNull())return null;
         Instant published=Instant.parse(object.get("published_at").getAsString());
-        var assets=new LinkedHashMap<String,Asset>();
+        var assets=new LinkedHashMap<String,Asset>();var seenOfficial=new HashSet<String>();
         for(var item:object.getAsJsonArray("assets")){
             var a=item.getAsJsonObject();String name=a.get("name").getAsString();
-            if((!officialName(name)&&!name.equals(INDEX))||!a.has("digest")||a.get("digest").isJsonNull())continue;
+            if(!officialName(name)&&!name.equals(INDEX))continue;if(!seenOfficial.add(name))throw new IllegalArgumentException("Duplicate official release asset: "+name);if(!a.has("digest")||a.get("digest").isJsonNull())continue;
             String digest=a.get("digest").getAsString(),url=a.get("browser_download_url").getAsString();
             if(!digest.matches("sha256:[0-9a-f]{64}")||!url.equals(REPO+tag+"/"+name))continue;
-            assets.put(name,new Asset(name,digest.substring(7),URI.create(url)));
+            if(assets.putIfAbsent(name,new Asset(name,digest.substring(7),URI.create(url)))!=null)throw new IllegalArgumentException("Duplicate official release asset: "+name);
         }
         return new Release(published,Map.copyOf(assets));
     }
@@ -284,19 +310,25 @@ final class OfficialExtensionUpdates {
             if(response.statusCode()!=200)throw new IOException("GitHub release lookup: HTTP "+response.statusCode());
             var bytes=stream.readNBytes(16*1024*1024+1);
             if(bytes.length>16*1024*1024)throw new IOException("Release metadata too large");
-            return JsonParser.parseString(new String(bytes,java.nio.charset.StandardCharsets.UTF_8));
+            return strictJson(java.nio.charset.StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString());
         }
     }
 
     private static void download(URI url,Path file,long limit)throws Exception{
         var response=HTTP.send(HttpRequest.newBuilder(url).timeout(Duration.ofSeconds(50)).header("User-Agent","Frame-Editor").build(),HttpResponse.BodyHandlers.ofInputStream());
-        try(var stream=response.body();var out=Files.newOutputStream(file)){
+        try(var stream=response.body();var out=Files.newOutputStream(file,StandardOpenOption.WRITE,StandardOpenOption.TRUNCATE_EXISTING,LinkOption.NOFOLLOW_LINKS)){
             if(response.statusCode()!=200)throw new IOException("Extension download: HTTP "+response.statusCode());
-            long total=0;byte[] buffer=new byte[8192];
-            var meter=ch.framedev.config.DownloadProgress.begin(response.headers().firstValueAsLong("Content-Length").orElse(-1));
-            for(int count;(count=stream.read(buffer))!=-1;){total+=count;if(total>limit)throw new IOException("Extension archive too large");out.write(buffer,0,count);meter.update(total);}
-            meter.finish(total);
-            ch.framedev.config.DownloadProgress.phase("Verifying extension checksum...");
+            copyDownload(stream,out,limit,response.headers().firstValueAsLong("Content-Length").orElse(-1));
         }
+    }
+    static void copyDownload(InputStream stream,OutputStream out,long limit,long expected)throws IOException{
+        if(expected>limit)throw new IOException("Extension archive too large");
+        long total=0;byte[] buffer=new byte[8192];var meter=ch.framedev.config.DownloadProgress.begin(expected);
+        while(true){
+            if(Thread.currentThread().isInterrupted())throw new java.io.InterruptedIOException("Extension download cancelled");
+            int count=stream.read(buffer);if(count<0)break;total+=count;if(total>limit)throw new IOException("Extension archive too large");out.write(buffer,0,count);meter.update(total);
+        }
+        if(expected>=0&&total!=expected)throw new IOException("Incomplete extension download: expected "+expected+" bytes, got "+total);
+        meter.finish(total);ch.framedev.config.DownloadProgress.phase("Verifying extension checksum...");
     }
 }

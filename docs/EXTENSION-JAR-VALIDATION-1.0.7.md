@@ -16,3 +16,5 @@ Invalid, self-referencing, duplicate and reversed ranges are rejected. Static va
 ## Native verification
 
 Exact implementation checkpoint 598578c178d86020d22721a931a0c1ca3483dcd7: Windows 13/13, macOS 13/13 and Arch Hyprland 13/13 focused tests, no errors or skips. ExtensionJarValidatorTest, ExtensionMetadataTest, ExtensionDeveloperModeTest and ExtensionsDialogLayoutTest. Actual file chooser validation and installation of a compiled legacy provider leaves it disabled until explicit reviewed activation; disabling and native close still work at narrow sizes. The synthetic compiled modern provider's static initializer is not executed during validation/install. Invalid packages leave no destination and no existing JAR is overwritten.
+
+See [artifact integrity and activation isolation](EXTENSION-INTEGRITY-1.0.7.md) for runtime snapshots, exact review and interrupted-install protections. Frame rejects external Manifest Class-Path entries; the JAR fingerprint does not cover external dependencies.

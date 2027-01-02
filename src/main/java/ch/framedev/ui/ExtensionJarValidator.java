@@ -22,6 +22,7 @@ final class ExtensionJarValidator {
     static Result inspect(Path jar)throws IOException {
         if(!Files.isRegularFile(jar,LinkOption.NOFOLLOW_LINKS)||Files.size(jar)>MAX_JAR)throw new IOException("Select an ordinary JAR no larger than 256 MiB");
         try(var file=new JarFile(jar.toFile(),false)) {
+            ExtensionArtifact.requireClosedClasspath(file);
             Set<String> names=new HashSet<>();
             var entries=file.entries();
             while(entries.hasMoreElements()) {

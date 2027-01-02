@@ -33,7 +33,7 @@ final class OfficialExtensionBrowser {
                 if(!Files.isRegularFile(path,LinkOption.NOFOLLOW_LINKS)&&!linked)continue;
                 ExtensionMetadata metadata=null;String problem=null,digest=null;
                 if(linked)problem="Linked JAR; manage its source manually.";
-                else try{metadata=ExtensionMetadata.read(path);ExtensionHost.checkJar(path);if((metadata!=null||official!=null)&&Files.size(path)<=256L*1024*1024)digest=ExtensionHost.digest(path);}catch(IOException error){problem="Invalid or unreadable Frame JAR/metadata; inspect or replace the file manually.";}
+                else try{ExtensionHost.checkJar(path);metadata=ExtensionMetadata.read(path);if((metadata!=null||official!=null)&&Files.size(path)<=256L*1024*1024)digest=ExtensionHost.digest(path);}catch(IOException error){problem="Invalid or unreadable Frame JAR/metadata; inspect or replace the file manually.";}
                 var local=new Local(name,metadata,problem,official!=null,linked,digest);
                 var identities=new LinkedHashSet<String>();if(official!=null)identities.add(official);if(metadata!=null)identities.add(metadata.id());
                 for(String id:identities)result.computeIfAbsent(id,ignored->new ArrayList<>()).add(local);
@@ -158,7 +158,7 @@ final class OfficialExtensionBrowser {
             boolean localMissing=local!=null&&local.compatible()&&requiresDependencyPlan(local.metadata(),host.activeProfile(),values,installed,host::extensionStatus);
             install.setEnabled(ready&&catalogFresh[0]&&compatible&&names.isEmpty()&&!missing);
             enable.setEnabled(ready&&catalogFresh[0]&&local!=null&&local.manageable()&&local.compatible()&&local.digest()!=null&&!localMissing&&!profileState.apply(names).equals("Enabled"));
-            uninstall.setEnabled(ready&&catalogFresh[0]&&local!=null&&local.manageable());
+            uninstall.setEnabled(ready&&catalogFresh[0]&&local!=null&&local.manageable()&&local.digest()!=null);
             planButton.setEnabled(ready&&catalogFresh[0]&&selected!=null&&(!selected.metadata().dependencies().isEmpty()||local!=null&&local.metadata()!=null&&!local.metadata().dependencies().isEmpty()));
             reload.setEnabled(!busy[0]);historyButton.setEnabled(!busy[0]&&selected!=null);
             if(selected==null){detail.setText(values.isEmpty()?"No verified catalog loaded. Select Refresh to retry.":"No matches. Change search or filter.");return;}
@@ -347,10 +347,10 @@ final class OfficialExtensionBrowser {
         });
         uninstall.addActionListener(e->{
             var entry=list.getSelectedValue();if(entry==null||!uninstall.isEnabled())return;var names=locals.apply(entry);if(names.size()!=1)return;
-            String name=names.getFirst().name();
-            if(JOptionPane.showConfirmDialog(dialog,"Uninstall "+name+" from all profiles? Extension settings and other profiles will be retained.","Uninstall extension",JOptionPane.YES_NO_OPTION,JOptionPane.WARNING_MESSAGE)!=JOptionPane.YES_OPTION)return;
+            String name=names.getFirst().name(),hash=names.getFirst().digest(),reviewedProfile=host.activeProfile();
+            if(JOptionPane.showConfirmDialog(dialog,"Uninstall "+name+" from all profiles?\nSHA-256: "+hash+"\nExtension settings and other profiles will be retained.","Uninstall extension",JOptionPane.YES_NO_OPTION,JOptionPane.WARNING_MESSAGE)!=JOptionPane.YES_OPTION)return;
             String message;
-            try{host.uninstallExtension(name);message="Uninstalled.";changed.run();}
+            try{host.uninstallReviewedExtension(name,hash,reviewedProfile);message="Uninstalled.";changed.run();}
             catch(Exception error){message="Uninstall failed: "+issue(error,"Inspect Extensions; close other Frame windows if the JAR is locked.");}
             refreshInstalled.accept(message);
         });

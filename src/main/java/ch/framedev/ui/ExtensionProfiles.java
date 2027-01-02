@@ -4,7 +4,7 @@ import ch.framedev.editor.TextFileIO;
 import ch.framedev.config.ProfilePreferences;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
+
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -21,6 +21,7 @@ import java.util.*;
 /** Per-profile trust manifests; installed extension JARs remain shared. */
 final class ExtensionProfiles {
     static final String DEFAULT = "Default";
+    private static final long MANIFEST_LIMIT=4L*1024*1024;
     private final Path file;
     private String active;
     private Map<String, Map<String, String>> profiles;
@@ -53,15 +54,16 @@ final class ExtensionProfiles {
     static ExtensionProfiles open(Path directory) throws IOException {
         Files.createDirectories(directory);
         Path file = directory.resolve("profiles.json");
+        if(Files.exists(file,java.nio.file.LinkOption.NOFOLLOW_LINKS)&&(!Files.isRegularFile(file,java.nio.file.LinkOption.NOFOLLOW_LINKS)||Files.size(file)>MANIFEST_LIMIT))throw new IOException("Extension profile manifest must be an ordinary file no larger than 4 MiB");
         TextFileIO.Version expected = TextFileIO.version(file);
         if (expected.exists()) {
             try {
-                String manifest = Files.readString(file);
+                String manifest;try(var in=Files.newInputStream(file,java.nio.file.LinkOption.NOFOLLOW_LINKS)){byte[] bytes=in.readNBytes((int)MANIFEST_LIMIT+1);if(bytes.length>MANIFEST_LIMIT)throw new IOException("Extension profile manifest exceeds size limit");manifest=StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString();}
                 if (!expected.equals(TextFileIO.version(file)) || !hash(manifest).equals(expected.sha256()))
                     throw changed();
-                var root = JsonParser.parseString(manifest).getAsJsonObject();
-                if (root.get("schema").getAsInt() != 1) throw new IllegalArgumentException("Unknown profile format");
-                String active = root.get("active").getAsString();
+                var root = OfficialExtensionUpdates.strictJson(manifest).getAsJsonObject();
+                if (!root.get("schema").isJsonPrimitive()||!root.get("schema").getAsJsonPrimitive().isNumber()||!"1".equals(root.get("schema").getAsString())) throw new IllegalArgumentException("Unknown profile format");
+                if(!root.get("active").isJsonPrimitive()||!root.get("active").getAsJsonPrimitive().isString())throw new IllegalArgumentException("Invalid active profile");String active = root.get("active").getAsString();
                 var profiles = new LinkedHashMap<String, Map<String, String>>();
                 for (var entry : root.getAsJsonObject("profiles").entrySet()) {
                     String name = validateName(entry.getKey());
@@ -69,7 +71,7 @@ final class ExtensionProfiles {
                         throw new IllegalArgumentException("Invalid or duplicate profile name");
                     var map = new LinkedHashMap<String, String>();
                     for (var item : entry.getValue().getAsJsonObject().entrySet()) {
-                        String hash = item.getValue().getAsString();
+                        if(!item.getValue().isJsonPrimitive()||!item.getValue().getAsJsonPrimitive().isString())throw new IllegalArgumentException("Invalid trust fingerprint type");String hash = item.getValue().getAsString();
                         if (!safeJar(item.getKey()) || !validHash(hash))
                             throw new IllegalArgumentException("Invalid extension trust record");
                         map.put(item.getKey(), hash);
@@ -93,7 +95,8 @@ final class ExtensionProfiles {
         // Legacy file is left unchanged, so migration does not destroy prior trust records.
         var legacy = new LinkedHashMap<String, String>();
         Path enabled = directory.resolve("enabled.txt");
-        if (Files.isRegularFile(enabled)) {
+        if(Files.exists(enabled,java.nio.file.LinkOption.NOFOLLOW_LINKS)&&(!Files.isRegularFile(enabled,java.nio.file.LinkOption.NOFOLLOW_LINKS)||Files.size(enabled)>MANIFEST_LIMIT))throw new IOException("Legacy extension trust file is not an ordinary bounded file");
+        if (Files.isRegularFile(enabled,java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
             for (String line : Files.readAllLines(enabled)) {
                 String[] parts = line.split("\\t", 2);
                 if (parts.length == 2 && safeJar(parts[0]) && validHash(parts[1])) legacy.put(parts[0], parts[1]);
@@ -246,12 +249,12 @@ final class ExtensionProfiles {
             nextPreferences.forEach((name,value)->workbench.add(name,value.toJson()));
             root.add("workbenchPreferences",workbench);
         }
-        String manifest = new GsonBuilder().setPrettyPrinting().create().toJson(root) + "\n";
+        String manifest = new GsonBuilder().setPrettyPrinting().create().toJson(root) + "\n";if(manifest.getBytes(StandardCharsets.UTF_8).length>MANIFEST_LIMIT)throw new IOException("Extension profile manifest exceeds size limit");
         // Serialize only the short commit across Frame windows/processes. A simple
         // version comparison alone has a race between rechecking and replacing the
         // file. Never wait on the EDT or delete another window's lock file.
         Path lockPath = file.resolveSibling(".profiles.lock");
-        try (var channel = FileChannel.open(lockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
+        try (var channel = FileChannel.open(lockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE,java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
             FileLock lock;
             try { lock = channel.tryLock(); }
             catch (OverlappingFileLockException occupied) { throw busy(); }
@@ -275,7 +278,9 @@ final class ExtensionProfiles {
         }
     }
 
+    void requireCurrent() throws IOException {checkCurrent();}
     private void checkCurrent() throws IOException {
+        if(Files.exists(file,java.nio.file.LinkOption.NOFOLLOW_LINKS)&&(!Files.isRegularFile(file,java.nio.file.LinkOption.NOFOLLOW_LINKS)||Files.size(file)>MANIFEST_LIMIT))throw changed();
         if (!expected.equals(TextFileIO.version(file))) throw changed();
     }
 

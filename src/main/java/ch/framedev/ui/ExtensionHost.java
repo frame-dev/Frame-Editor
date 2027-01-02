@@ -127,7 +127,7 @@ final class ExtensionHost implements AutoCloseable {
     private final Set<ConfigurationKey> openingConfigurations = new HashSet<>();
     private final Map<String,List<FormatterEntry>> formatters = new LinkedHashMap<>();
     List<FormatterEntry> formatters(String language) { return formatters.values().stream().flatMap(List::stream).filter(f -> f.language().equalsIgnoreCase(language)).toList(); }
-    private record Loaded(URLClassLoader loader, Lifetime lifetime, List<FrameExtension> plugins, List<String> actions, List<ProvisionTask> provisioners, Map<String,String> panels, Map<String,ExtensionConsolePanel> consoles,List<Runnable> enableActions) {}
+    private record Loaded(URLClassLoader loader,Path runtimeSnapshot, Lifetime lifetime, List<FrameExtension> plugins, List<String> actions, List<ProvisionTask> provisioners, Map<String,String> panels, Map<String,ExtensionConsolePanel> consoles,List<Runnable> enableActions) {}
     private final Map<String,List<java.util.function.Consumer<ExtensionContext.WorkspaceEvent>>> workbenchEvents=new LinkedHashMap<>();
     private Path eventProject,eventFile;
     private long workGeneration;
@@ -253,7 +253,7 @@ final class ExtensionHost implements AutoCloseable {
     void checkOfficialUpdates(boolean manual){checkOfficialUpdates(manual,()->OfficialExtensionUpdates.catalog(directory));}
     void checkOfficialUpdates(boolean manual,OfficialExtensionBrowser.Catalog source){
         if(closed||profiles==null)return;
-        if(manual){OfficialExtensionBrowser.show(editor,this,directory,()->{});return;}
+        if(manual){reconcile();OfficialExtensionBrowser.show(editor,this,directory,()->{});return;}
         if(updateRunning||!Boolean.TRUE.equals(editor.config.settings.data().getOrDefault("autoUpdateExtensions",true))
                 ||System.currentTimeMillis()-lastUpdateCheck<86400000L)return;
         boolean candidates;
@@ -315,24 +315,29 @@ final class ExtensionHost implements AutoCloseable {
     }
     void applyOfficialUpdate(OfficialExtensionUpdates.Staged staged)throws Exception{applyOfficialReplacement(staged,false);}
     void applyOfficialReplacement(OfficialExtensionUpdates.Staged staged,boolean allowRollback)throws Exception{
+        if(closed||profiles==null)throw new IOException("Extension profiles unavailable");profiles.requireCurrent();
         var update=staged.update();String name=update.name();
         if(!OfficialExtensionUpdates.officialName(name))throw new IOException("Not an official extension artifact");
         Path current=directory.resolve(name);
         if(!matchesOrdinaryFile(current,update.oldHash()))throw new IOException("Installed extension changed while checking updates");
         OfficialExtensionUpdates.verify(staged.file(),update.asset().hash());
         if(!OfficialExtensionUpdates.compatibleReplacement(current,staged.file(),update.asset(),allowRollback))throw new IOException("Extension update is incompatible or identity/version does not match");
-        Path backup=Files.createTempFile(directory,".official-backup-",".tmp");
+        Path backup=Files.createTempFile(directory,".official-backup-",".tmp");Path privateStage=null;
         Set<String> migrated=Set.of();boolean retainBackup=false,replaced=false;
         boolean activeTrusted=update.oldHash().equals(enabled().get(name)),wasLoaded=loaded.containsKey(name);
         try{
-            Files.copy(current,backup,StandardCopyOption.REPLACE_EXISTING);
+            Path staging=Files.createTempDirectory(directory,".official-publish-");privateStage=staging.resolve(name);ExtensionArtifact.copyVerified(staged.file(),privateStage,update.asset().hash());
+            if(!OfficialExtensionUpdates.compatibleReplacement(current,privateStage,update.asset(),allowRollback))throw new IOException("Verified replacement metadata changed");
+            Files.copy(current,backup,StandardCopyOption.REPLACE_EXISTING,LinkOption.NOFOLLOW_LINKS);
             if(!matchesOrdinaryFile(backup,update.oldHash()))throw new IOException("Installed extension changed during backup");
             unload(name);
             // Extension shutdown may execute provider code; another window may also
             // replace files. Revalidate both paths after unloading, before replacement.
             if(!matchesOrdinaryFile(current,update.oldHash()))throw new IOException("Installed extension changed during shutdown");
             OfficialExtensionUpdates.verify(staged.file(),update.asset().hash());
-            replaceFile(staged.file(),current);replaced=true;
+            profiles.requireCurrent();if(!installedByIdentity(OfficialExtensionUpdates.identity(name)).equals(List.of(name)))throw new IOException("Installed extension identity changed during review");OfficialExtensionUpdates.verify(privateStage,update.asset().hash());
+            replaceFile(privateStage,current);replaced=true;
+            if(!matchesOrdinaryFile(current,update.asset().hash()))throw new IOException("Installed replacement path changed");
             migrated=profiles.replaceVerifiedDigest(name,update.oldHash(),update.asset().hash(),null);
             failedHashes.remove(name);activationFailures.remove(name);reconcile();
             if(activeTrusted&&!loaded.containsKey(name))throw new IOException("Updated extension failed activation");
@@ -351,10 +356,10 @@ final class ExtensionHost implements AutoCloseable {
                 if(wasLoaded&&!loaded.containsKey(name))throw new IOException("Previous extension could not be reactivated");
             }catch(Exception rollback){retainBackup=true;failure.addSuppressed(rollback);throw new IOException("Extension update rollback needs attention: "+backup,failure);}
             throw failure;
-        }finally{if(!retainBackup)discardStage(backup);}
+        }finally{ExtensionArtifact.cleanup(privateStage);if(!retainBackup)discardStage(backup);}
     }
     private static boolean matchesOrdinaryFile(Path path,String hash)throws IOException{
-        return Files.isRegularFile(path,LinkOption.NOFOLLOW_LINKS)&&digest(path).equals(hash);
+        return Files.isRegularFile(path,LinkOption.NOFOLLOW_LINKS)&&Files.size(path)<=ExtensionArtifact.MAX_BYTES&&digest(path).equals(hash);
     }
 
     private static void replaceFile(Path source,Path destination)throws IOException{
@@ -384,6 +389,7 @@ final class ExtensionHost implements AutoCloseable {
     /** Apply only the trust manifest of the selected profile, keeping unchanged extensions live. */
     private void reconcile() {
         if(developer.enabled()&&!Objects.equals(developer.profile(),profiles.active()))endDeveloperMode();
+        try{profiles.requireCurrent();}catch(IOException stale){endDeveloperMode();for(String name:List.copyOf(loaded.keySet()))unload(name);applyLanguages();editor.refreshLanguageSupport();editor.status.setText("Extension profile changed on disk; reopen Frame Editor to review.");return;}
         var desired = enabled();
         var failures = new ArrayList<String>();
         var newlyFailed = new ArrayList<String>();
@@ -392,7 +398,7 @@ final class ExtensionHost implements AutoCloseable {
         for (var entry : desired.entrySet()) {
             Path jar = directory.resolve(entry.getKey());
             try {
-                if (Files.isRegularFile(jar) && digest(jar).equals(entry.getValue()))
+                if (matchesOrdinaryFile(jar,entry.getValue()))
                     verified.put(entry.getKey(), entry.getValue());
                 else failures.add(entry.getKey());
             } catch (IOException ex) { failures.add(entry.getKey()); }
@@ -408,6 +414,13 @@ final class ExtensionHost implements AutoCloseable {
         var verifiedMetadata=new LinkedHashMap<String,ExtensionMetadata>();
         for(String name:verified.keySet())try{verifiedMetadata.put(name,ExtensionMetadata.read(directory.resolve(name)));}
         catch(IOException ex){/* Invalid metadata is reported by the authoritative activation check below. */}
+        var duplicates=new HashSet<String>();var identities=new HashMap<String,String>();
+        for(var item:verifiedMetadata.entrySet())if(item.getValue()!=null){String first=identities.putIfAbsent(item.getValue().id(),item.getKey());if(first!=null){duplicates.add(first);duplicates.add(item.getKey());}}
+        for(String name:duplicates){
+            if(loaded.containsKey(name)){unload(name);changed=true;}
+            verified.remove(name);verifiedMetadata.remove(name);failures.add(name);
+            activationFailures.put(name,"Duplicate trusted extension identity; disable duplicate artifacts before enabling.");
+        }
         // A disabled/removed or re-versioned dependency invalidates already loaded dependents.
         // Iterate so transitive dependents are unloaded without executing any new code.
         boolean removed;
@@ -431,7 +444,7 @@ final class ExtensionHost implements AutoCloseable {
                 // Wait for pending prerequisites. A cycle/missing dependency leaves the entry disabled rather than running uncertain code.
                 if(requiredDependencyFailure(metadata,verifiedMetadata)!=null)continue;
                 try{
-                    activateInternal(directory.resolve(name));trustedLoaded.put(name,entry.getValue());
+                    activateVerified(directory.resolve(name),entry.getValue(),true);trustedLoaded.put(name,entry.getValue());
                     failedHashes.remove(name);activationFailures.remove(name);changed=true;progress=true;
                 }catch(Exception|LinkageError|ServiceConfigurationError|AssertionError ex){
                     rethrowFatal(ex);failedHashes.put(name,entry.getValue());activationFailures.put(name,failureMessage(ex));
@@ -458,7 +471,7 @@ final class ExtensionHost implements AutoCloseable {
     static String digest(Path path) throws IOException {
         try {
             var md = MessageDigest.getInstance("SHA-256");
-            try (var in = Files.newInputStream(path)) {
+            try (var in = Files.newInputStream(path,LinkOption.NOFOLLOW_LINKS)) {
                 byte[] bytes = new byte[8192];
                 for (int length; (length = in.read(bytes)) >= 0;) md.update(bytes,0,length);
             }
@@ -466,18 +479,25 @@ final class ExtensionHost implements AutoCloseable {
         } catch (java.security.NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
     }
     static void checkJar(Path jar) throws IOException {
+        if(!Files.isRegularFile(jar,LinkOption.NOFOLLOW_LINKS)||Files.size(jar)>ExtensionArtifact.MAX_BYTES)throw new IOException("Extension must be an ordinary bounded JAR");
         try (JarFile file = new JarFile(jar.toFile())) {
+            ExtensionArtifact.requireClosedClasspath(file);
             if (file.getJarEntry(PROVIDERS) == null) throw new IOException("Not a Frame extension: missing " + PROVIDERS);
         }
     }
     void activate(Path jar) throws Exception {
-        activateInternal(jar);
+        activateVerified(jar,digest(jar),false);
         applyLanguages();
         editor.refreshLanguageSupport();
     }
 
-    private void activateInternal(Path jar) throws Exception { activateInternal(jar,null); }
-    private void activateInternal(Path jar,String developerId) throws Exception {
+    private void activateVerified(Path source,String digest,boolean persistentTrust)throws Exception{
+        if(loaded.containsKey(source.getFileName().toString()))return;
+        Path snapshot=ExtensionArtifact.snapshot(source,digest);
+        try{if(!matchesOrdinaryFile(source,digest))throw new IOException("Installed artifact changed before activation");if(persistentTrust){profiles.requireCurrent();if(!digest.equals(enabled().get(source.getFileName().toString())))throw new IOException("Extension trust changed before activation");var providers=new LinkedHashMap<String,ExtensionMetadata>();for(var entry:loaded.entrySet())if(trustedLoaded.containsKey(entry.getKey())&&entry.getValue().runtimeSnapshot()!=null)providers.put(entry.getKey(),ExtensionMetadata.read(entry.getValue().runtimeSnapshot()));String dependencyProblem=requiredDependencyFailure(ExtensionMetadata.read(snapshot),providers);if(dependencyProblem!=null)throw new IOException(dependencyProblem);}activateInternal(snapshot,null,snapshot);}
+        catch(Exception|LinkageError|ServiceConfigurationError|AssertionError error){ExtensionArtifact.cleanup(snapshot);throw error;}
+    }
+    private void activateInternal(Path jar,String developerId,Path runtimeSnapshot) throws Exception {
         String name = jar.getFileName().toString();
         if (loaded.containsKey(name)) return;
         checkJar(jar);
@@ -516,7 +536,7 @@ final class ExtensionHost implements AutoCloseable {
                 if(developerId!=null&&(!developerId.equals(plugin.id())||plugins.size()!=1))
                     throw new IOException("Test JAR must contain one provider matching its reviewed identity");
                 if(loaded.values().stream().flatMap(entry->entry.plugins().stream()).anyMatch(existing->existing.id().equals(plugin.id()))
-                        &&(developerId!=null||developer.active()!=null&&developer.active().metadata().id().equals(plugin.id())))
+                        ||plugins.stream().filter(existing->existing.id().equals(plugin.id())).count()>1)
                     throw new IOException("Extension identity already active");
                 String settingsOwnerId = developerId==null?plugin.id():"developer:"+plugin.id();
                 var schema = new LinkedHashMap<String,ExtensionSetting<?>>();
@@ -1133,7 +1153,7 @@ final class ExtensionHost implements AutoCloseable {
                 editor.config.themes.put(item.theme().name(),item.theme());
             }
             lifetime.initializing = false;
-            loaded.put(name, new Loaded(loader, lifetime, plugins, commands,List.copyOf(stagedProvisioners),panels,consoles,List.copyOf(stagedEnableActions)));
+            loaded.put(name, new Loaded(loader,runtimeSnapshot, lifetime, plugins, commands,List.copyOf(stagedProvisioners),panels,consoles,List.copyOf(stagedEnableActions)));
             languages.put(name,contributed);
             npmInstallers.put(name,npm);
             nativeInstallers.put(name,artifacts);
@@ -1152,7 +1172,7 @@ final class ExtensionHost implements AutoCloseable {
         } catch (Exception | LinkageError | ServiceConfigurationError | AssertionError ex) {
             rethrowFatal(ex);
             lifetime.stop();presentation.remove(name);
-            removeCommands(commands);
+            if(!loaded.containsKey(name))removeCommands(commands);
             for (var item : installedThemes.reversed()) {
                 try {
                     editor.config.themes.remove(item.theme().name(),item.theme());
@@ -1161,7 +1181,8 @@ final class ExtensionHost implements AutoCloseable {
                     ex.addSuppressed(cleanup);
                 }
             }
-            closePluginResources(name,plugins,loader);
+            if(loaded.containsKey(name)){try{unload(name);}catch(RuntimeException cleanup){ex.addSuppressed(cleanup);}}
+            else {try{List.copyOf(consoles.values()).forEach(ExtensionConsolePanel::close);consoles.clear();List.copyOf(panels.values()).forEach(editor.terminals::removeTool);panels.clear();}catch(RuntimeException cleanup){ex.addSuppressed(cleanup);}finally{closePluginResources(name,plugins,loader);}}
             throw new IOException("Extension activation failed: " + failureMessage(ex), ex);
         }
     }
@@ -1220,14 +1241,14 @@ final class ExtensionHost implements AutoCloseable {
         entry.lifetime().stop();presentation.remove(name);
         inlineSuggestions.cancelJar(name);
         closeConfigurationWindows(name);
-        entry.consoles().values().forEach(ExtensionConsolePanel::close);
+        List.copyOf(entry.consoles().values()).forEach(ExtensionConsolePanel::close);
         entry.consoles().clear();
-        entry.panels().values().forEach(editor.terminals::removeTool);
+        List.copyOf(entry.panels().values()).forEach(editor.terminals::removeTool);
         entry.panels().clear();
         boolean workbench=hasWorkbench(entry.actions());
         removeCommands(entry.actions());
         if(workbench)refreshWorkbenchHeader();
-        closePluginResources(name,entry.plugins(),entry.loader());
+        try{closePluginResources(name,entry.plugins(),entry.loader());}finally{ExtensionArtifact.cleanup(entry.runtimeSnapshot());}
     }
     boolean languageEnabled(String language) {
         String id = ch.framedev.config.LanguagePacks.id(language);
@@ -1355,6 +1376,7 @@ final class ExtensionHost implements AutoCloseable {
         enableWithDigest(name,approvedDigest);
     }
     private void enableWithDigest(String name,String hash)throws IOException{
+        try{profiles.requireCurrent();}catch(IOException stale){reconcile();throw stale;}
         boolean alreadyLoaded=loaded.containsKey(name);
         profiles.enable(name,hash);
         // An explicit Enable is a retry; unrelated profile mutations do not repeatedly activate broken code.
@@ -1374,9 +1396,9 @@ final class ExtensionHost implements AutoCloseable {
     List<String> installedByIdentity(String id)throws IOException{
         try(var files=Files.list(directory)){
             var result=new ArrayList<String>();
-            for(var path:files.filter(Files::isRegularFile).filter(p->safeName(p.getFileName().toString())).toList()){
+            for(var path:files.filter(p->Files.isRegularFile(p,LinkOption.NOFOLLOW_LINKS)||Files.isSymbolicLink(p)).filter(p->safeName(p.getFileName().toString())).toList()){
                 String name=path.getFileName().toString();
-                if(id.equals(OfficialExtensionUpdates.identity(name))){result.add(name);continue;}
+                if(id.equals(OfficialExtensionUpdates.identity(name))){result.add(name);continue;}if(Files.isSymbolicLink(path))continue;
                 try{var metadata=ExtensionMetadata.read(path);if(metadata!=null&&id.equals(metadata.id()))result.add(name);}
                 catch(IOException ignored){}
             }
@@ -1392,23 +1414,41 @@ final class ExtensionHost implements AutoCloseable {
         OfficialExtensionUpdates.verify(staged,candidate.asset().hash());
         if(!candidate.metadata().equals(ExtensionMetadata.read(staged)))throw new IOException("Official index and JAR mismatch");
         if(!installedByIdentity(id).isEmpty()||Files.exists(directory.resolve(name),LinkOption.NOFOLLOW_LINKS))throw new IOException("An extension with that identity is already installed");
-        // Installation is intentionally separate from enabling trusted JVM code.
-        Path target=directory.resolve(name);Files.move(staged,target);
-        try{profiles.removeEverywhere(name);}catch(Exception error){
-            try{
-                // Do not delete a path replaced by another Frame window or user.
+        publishDisabled(staged,name,candidate.asset().hash(),candidate.metadata());
+        return name;
+    }
+    void installLocal(Path source)throws Exception{
+        String name=source.getFileName().toString();if(!safeName(name))throw new IOException("Use a simple .jar filename");
+        if(closed||profiles==null)throw new IOException("Extension profiles unavailable");
+        String hash=digest(source);publishDisabled(source,name,hash,null);
+    }
+    /** Clear stale name-based trust BEFORE publishing bytes. A process interrupted before
+     * or after the move leaves no automatic trust grant for the newly installed artifact. */
+    private void publishDisabled(Path source,String name,String hash,ExtensionMetadata expected)throws Exception{
+        Path target=directory.resolve(name);
+        if(Files.exists(target,LinkOption.NOFOLLOW_LINKS))throw new IOException("Extension filename already installed");
+        Path temp=Files.createTempDirectory(directory,".extension-publish-");Path copy=temp.resolve(name);
+        boolean moved=false;
+        try{
+            ExtensionArtifact.copyVerified(source,copy,hash);
+            var inspected=ExtensionJarValidator.inspect(copy);
+            if(expected!=null&&!expected.equals(inspected.metadata()))throw new IOException("Official index and verified JAR mismatch");
+            profiles.removeEverywhere(name);
+            profiles.requireCurrent();
+            if(expected!=null&&!installedByIdentity(expected.id()).isEmpty())throw new IOException("An extension with that identity appeared during installation");
+            if(!matchesOrdinaryFile(copy,hash))throw new IOException("Verified installation stage changed");
+            Files.move(copy,target);moved=true;
+            if(!matchesOrdinaryFile(target,hash))throw new IOException("Installed path changed while publishing");
+            profiles.requireCurrent();
+        }catch(Exception error){
+            if(moved)try{
                 if(Files.exists(target,LinkOption.NOFOLLOW_LINKS)){
-                    if(!Files.isRegularFile(target,LinkOption.NOFOLLOW_LINKS)||!digest(target).equals(candidate.asset().hash()))
-                        throw new IOException("Installed path changed during rollback");
+                    if(!matchesOrdinaryFile(target,hash))throw new IOException("Installed path changed during rollback");
                     Files.delete(target);
                 }
-            }catch(IOException rollback){
-                error.addSuppressed(rollback);
-                throw new IOException("Installation rollback needs attention; inspect "+target.getFileName()+" in Extensions",error);
-            }
+            }catch(IOException rollback){error.addSuppressed(rollback);throw new IOException("Installation rollback needs attention; inspect "+target.getFileName()+" in Extensions",error);}
             throw error;
-        }
-        return name;
+        }finally{ExtensionArtifact.cleanup(copy);}
     }
     /** Complete the one-step browser action only for the exact reviewed digest and profile.
      * Installation remains successful/disabled if the profile changed during download.
@@ -1433,21 +1473,31 @@ final class ExtensionHost implements AutoCloseable {
 
     void uninstallExtension(String name)throws IOException{
         if(!safeName(name)||!Files.isRegularFile(directory.resolve(name),LinkOption.NOFOLLOW_LINKS))throw new IOException("Installed extension not found");
-        Path current=directory.resolve(name),backup=Files.createTempFile(directory,".uninstall-",".tmp");
-        boolean replaced=false;
+        uninstallReviewedExtension(name,digest(directory.resolve(name)),profiles.active());
+    }
+    void uninstallReviewedExtension(String name,String approvedDigest,String reviewedProfile)throws IOException{
+        if(!safeName(name)||profiles==null||!profiles.active().equals(reviewedProfile))throw new IOException("Extension selection/profile changed");
+        profiles.requireCurrent();
+        Path current=directory.resolve(name);if(!matchesOrdinaryFile(current,approvedDigest))throw new IOException("Extension changed after uninstall review");
+        Path backup=Files.createTempFile(directory,".uninstall-",".tmp");
+        boolean removed=false;
         try{
             unload(name);
-            Files.move(current,backup,StandardCopyOption.REPLACE_EXISTING);replaced=true;
+            profiles.requireCurrent();
+            if(!matchesOrdinaryFile(current,approvedDigest))throw new IOException("Installed extension changed during shutdown");
+            Files.move(current,backup,StandardCopyOption.REPLACE_EXISTING);removed=true;
+            if(!matchesOrdinaryFile(backup,approvedDigest))throw new IOException("Uninstall backup changed");
             profiles.removeEverywhere(name);
         }catch(IOException failure){
-            if(replaced)try{Files.move(backup,current);replaced=false;}catch(IOException rollback){failure.addSuppressed(rollback);throw new IOException("Extension uninstall rollback needs attention: "+backup,failure);}
+            if(removed)try{
+                if(Files.exists(current,LinkOption.NOFOLLOW_LINKS)||!matchesOrdinaryFile(backup,approvedDigest))throw new IOException("Uninstall path or backup changed; refusing to overwrite");
+                Files.move(backup,current);removed=false;
+            }catch(IOException rollback){failure.addSuppressed(rollback);throw new IOException("Extension uninstall rollback needs attention: "+backup,failure);}
             reconcile();throw failure;
-        }finally{if(!replaced)Files.deleteIfExists(backup);}
+        }finally{if(!removed)Files.deleteIfExists(backup);}
         failedHashes.remove(name);activationFailures.remove(name);
-        applyLanguages();editor.refreshLanguageSupport();
-        Files.deleteIfExists(backup);
+        applyLanguages();editor.refreshLanguageSupport();Files.deleteIfExists(backup);
     }
-
     private record SettingsChoice(String label,ExtensionSettings.Owner typed,ConfigurationEntry custom){
         @Override public String toString(){return label;}
     }
@@ -1551,11 +1601,11 @@ final class ExtensionHost implements AutoCloseable {
     }
     void browseOfficial(){
         if(profiles==null){show();return;}
-        OfficialExtensionBrowser.show(editor,this,directory,()->{});
+        reconcile();OfficialExtensionBrowser.show(editor,this,directory,()->{});
     }
     void beginDeveloperMode() throws IOException {
         if(closed||profiles==null)throw new IOException("Extension profiles unavailable");
-        developer.begin(profiles.active());
+        profiles.requireCurrent();developer.begin(profiles.active());
     }
     ExtensionDeveloperMode developerMode(){return developer;}
     void unloadDeveloper() {
@@ -1568,7 +1618,7 @@ final class ExtensionHost implements AutoCloseable {
         unloadDeveloper();developer.end();
     }
     void activateDeveloper(ExtensionDeveloperMode.Review review)throws Exception {
-        if(closed||profiles==null)throw new IOException("Editor closed or profile unavailable");
+        if(closed||profiles==null)throw new IOException("Editor closed or profile unavailable");profiles.requireCurrent();
         if(!installedByIdentity(review.metadata().id()).isEmpty())
             throw new IOException("A regular extension with this identity is installed; keep development separate");
         if(loaded.values().stream().flatMap(e->e.plugins().stream()).anyMatch(p->p.id().equals(review.metadata().id()))
@@ -1577,7 +1627,7 @@ final class ExtensionHost implements AutoCloseable {
         Path snapshot=developer.stage(review,profiles.active());
         unloadDeveloper();
         try{
-            activateInternal(snapshot,review.metadata().id());
+            activateInternal(snapshot,review.metadata().id(),null);
             developer.activated(snapshot,review);
             applyLanguages();editor.refreshLanguageSupport();refreshContextActions();
             // Test artifacts do not gain persistent trust or auto-run onEnable/provisioner jobs.
@@ -1593,7 +1643,7 @@ final class ExtensionHost implements AutoCloseable {
         if (profiles == null) {
             try { profiles = ExtensionProfiles.open(directory); reconcile(); if(!profiles.preferences().isEmpty())editor.reload(); }
             catch (IOException ex) { editor.error(ex); return; }
-        }
+        } else reconcile();
         var dialog = new JDialog(editor, "Extensions", true);
         dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
         dialog.getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
@@ -1621,7 +1671,7 @@ final class ExtensionHost implements AutoCloseable {
                 var names = new TreeSet<String>();
                 names.addAll(enabled().keySet());
                 try (var paths = Files.list(directory)) {
-                    paths.filter(Files::isRegularFile).filter(p -> safeName(p.getFileName().toString()))
+                    paths.filter(p->Files.isRegularFile(p,LinkOption.NOFOLLOW_LINKS)||Files.isSymbolicLink(p)).filter(p -> safeName(p.getFileName().toString()))
                             .forEach(p -> names.add(p.getFileName().toString()));
                 } catch (IOException ex) { editor.error(ex); }
                 names.forEach(model::addElement);
@@ -1681,7 +1731,7 @@ final class ExtensionHost implements AutoCloseable {
                         ? (Files.isRegularFile(directory.resolve(name)) ? "Needs review" : "Missing") : "Disabled";
                 String details=name; String metadataProblem=null;
                 try {
-                    if(Files.isRegularFile(directory.resolve(name))){
+                    if(Files.isSymbolicLink(directory.resolve(name))){state="Linked JAR";metadataProblem="Linked artifacts cannot be trusted; manage the original file manually.";}else if(Files.isRegularFile(directory.resolve(name),LinkOption.NOFOLLOW_LINKS)){
                         var metadata=ExtensionMetadata.read(directory.resolve(name));
                         if(metadata!=null){
                             details=metadata.id()+" "+metadata.version()+" - "+metadata.author();
@@ -1723,7 +1773,7 @@ final class ExtensionHost implements AutoCloseable {
                 Path source = picker.getSelectedFile().toPath();
                 String name = source.getFileName().toString();
                 if (!safeName(name)) throw new IOException("Use a simple .jar filename");
-                ExtensionJarValidator.install(source,directory.resolve(name));
+                installLocal(source);
                 checkOfficialUpdates(false);
                 refresh.run();
                 list.setSelectedValue(name,true);
@@ -1732,13 +1782,13 @@ final class ExtensionHost implements AutoCloseable {
         essential.add(ProjectTools.button("Enable", () -> {
             String name = list.getSelectedValue();
             if (name == null || loaded.containsKey(name)) return;
-            boolean setupSwift=name.equals("frame-swift-lsp.jar")&&ch.framedev.config.WindowsSwiftSetup.needsInstall();
-            if (JOptionPane.showConfirmDialog(dialog, "Enable " + name + " in '" + profiles.active()
-                    + "'? Java plugins run with your normal account permissions. Only enable trusted code."+(setupSwift?ch.framedev.config.WindowsSwiftSetup.NOTICE:""),
-                    "Trust extension", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION) return;
             try {
-                change.accept(() -> {enableExtension(name);if(setupSwift&&extensionStatus(name).equals("Enabled"))editor.setupApprovedSwift();});
-
+                boolean setupSwift=name.equals("frame-swift-lsp.jar")&&ch.framedev.config.WindowsSwiftSetup.needsInstall();
+                Path source=directory.resolve(name);checkJar(source);String reviewedDigest=digest(source),reviewedProfile=profiles.active();
+                if (JOptionPane.showConfirmDialog(dialog, "Enable " + name + " in '" + reviewedProfile
+                        + "'?\nSHA-256: "+reviewedDigest+"\nJava plugins run with your normal account permissions. Only enable trusted code."+(setupSwift?ch.framedev.config.WindowsSwiftSetup.NOTICE:""),
+                        "Trust extension", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION) return;
+                change.accept(() -> {enableReviewedExtension(name,reviewedDigest,reviewedProfile);if(setupSwift&&extensionStatus(name).equals("Enabled"))editor.setupApprovedSwift();});
             } catch (Exception ex) { editor.error(ex); }
         }));
         buttons.add(ProjectTools.button("Extension settings", () -> showExtensionSettings(dialog,list.getSelectedValue())));
@@ -1747,7 +1797,11 @@ final class ExtensionHost implements AutoCloseable {
             if (name != null) change.accept(() -> disableExtension(name));
         }));
         buttons.add(ProjectTools.button("Uninstall", () -> {
-            String name=list.getSelectedValue();if(name!=null&&JOptionPane.showConfirmDialog(dialog,"Uninstall "+name+" from all profiles? Extension settings and other extensions will be retained.","Uninstall extension",JOptionPane.YES_NO_OPTION,JOptionPane.WARNING_MESSAGE)==JOptionPane.YES_OPTION)change.accept(()->uninstallExtension(name));
+            String name=list.getSelectedValue();if(name==null)return;
+            try{
+                String hash=digest(directory.resolve(name)),reviewedProfile=profiles.active();
+                if(JOptionPane.showConfirmDialog(dialog,"Uninstall "+name+" from all profiles?\nSHA-256: "+hash+"\nExtension settings and other extensions will be retained.","Uninstall extension",JOptionPane.YES_NO_OPTION,JOptionPane.WARNING_MESSAGE)==JOptionPane.YES_OPTION)change.accept(()->uninstallReviewedExtension(name,hash,reviewedProfile));
+            }catch(IOException error){editor.error(error);}
         }));
         essential.add(ProjectTools.button("Close", dialog::dispose));
         var footer=new JPanel(new BorderLayout(0,px(6)));
